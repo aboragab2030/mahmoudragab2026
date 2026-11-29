@@ -65,7 +65,17 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
   const [files, setFiles] = useState<DriveFileItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyJson, setOnlyJson] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(() => {
+    try {
+      if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('drive-auth')) {
+        return {
+          type: 'success',
+          message: 'افتح قسم التكامل مع Google Drive داخل لوحة التحكم في هذا التبويب، ثم اضغط زر تسجيل الدخول لإكمال الربط.',
+        };
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<DriveFileItem | null>(null);
   const [confirmRestoreFile, setConfirmRestoreFile] = useState<DriveFileItem | null>(null);
 
@@ -114,7 +124,32 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     return () => unsubscribe();
   }, [loadFiles]);
 
+  const isInsidePreviewIframe = (): boolean => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  };
+
   const handleGoogleLogin = async () => {
+    // Preview iframes block both popups and top-level navigation; hand the sign-in
+    // off to a full browser tab (same pattern as the WhatsApp anchor links).
+    if (isInsidePreviewIframe()) {
+      setFeedback({
+        type: 'success',
+        message: 'فتحنا لك التطبيق في تبويب جديد بمتصفحك. أكمل تسجيل الدخول بحساب Google من هناك (زر Sign in with Google) — النوافذ المنبثقة تعمل بشكل طبيعي خارج المعاينة.',
+      });
+      const base = window.location.origin + window.location.pathname;
+      const a = document.createElement('a');
+      a.href = `${base}?drive-auth=1`;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
     setIsSigningIn(true);
     setFeedback(null);
     try {
