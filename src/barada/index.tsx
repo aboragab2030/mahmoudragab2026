@@ -49,7 +49,7 @@ import { InstapaySubmittedDialog, submitInstapay, type InstapaySubmissionInput, 
 import { INSTAPAY_STATUS_LABELS, type InstapayStatus } from './instapayRules';
 import { usePaymobEnabled, startPaymobCheckout, PaymobResultDialog, PaymobSettingsPanel } from './PaymobFeature';
 import { StaffManagement } from './StaffManagement';
-import { canAccessSection, firstAccessibleSection, hasPatientPermission, hasStaffBookingPermission, type DashboardSection } from './permissions';
+import { canAccessSection, firstAccessibleSection, hasEmrPermission, hasPatientPermission, hasStaffBookingPermission, type DashboardSection } from './permissions';
 import { AccountingHub } from './AccountingHub';
 import { PatientManagementModal } from './PatientManagementModal';
 import { StaffBookingModal, type StaffBookingSubmitPayload } from './StaffBookingModal';
@@ -64,6 +64,7 @@ import { MedicalVideosPublicView } from './MedicalVideosPublicView';
 import { mapCategoryRow, mapMedicalVideoRow } from './medicalVideos';
 import { PublicEvaluationView } from './PublicEvaluationView';
 import { GeneralEvaluationHub } from './GeneralEvaluationHub';
+import { EmrHub, type EmrDeepLinkContext } from './EmrHub';
 
 // Constants for input validation
 const MAX_AI_MESSAGE_LENGTH = 500;
@@ -2143,6 +2144,7 @@ const AdminPanel = ({
   };
   
   const [activeTab, setActiveTab] = useState<DashboardSection>('overview');
+  const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
   const [contactLogs, setContactLogs] = useState<any[]>([]);
   const [contactLogsLoading, setContactLogsLoading] = useState(false);
   const [contactStaffFilter, setContactStaffFilter] = useState('');
@@ -2782,6 +2784,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     {canAccessSection(currentUser, 'doctors') && (<button onClick={() => setActiveTab('doctors')} className={tabClass('doctors')}><Users size={18} /> {t.doctors}</button>)}
                     {canAccessSection(currentUser, 'bookings') && (<button onClick={() => setActiveTab('bookings')} className={tabClass('bookings')}><CalendarDays size={18} /> {t.myBookings}</button>)}
                     {canAccessSection(currentUser, 'operations') && (<button onClick={() => setActiveTab('operations')} className={tabClass('operations')}><Scissors size={18} /> سجل العمليات</button>)}
+                    {canAccessSection(currentUser, 'emr') && (<button onClick={() => { setEmrTargetContext(null); setActiveTab('emr'); }} className={tabClass('emr')}><Stethoscope size={18} /> الملف الطبي الإلكتروني</button>)}
                     {canAccessSection(currentUser, 'reminders') && (<button onClick={() => setActiveTab('reminders')} className={tabClass('reminders')}><Smartphone size={18} /> التذكيرات</button>)}
                     {canAccessSection(currentUser, 'patient-stats') && (<button onClick={() => setActiveTab('patient-stats')} className={tabClass('patient-stats')}><PieChart size={18} /> إحصائيات المرضى</button>)}
                     {canAccessSection(currentUser, 'intelligence') && (<button onClick={() => setActiveTab('intelligence')} className={tabClass('intelligence')}><Brain size={18} /> الذكاء الإداري</button>)}
@@ -2915,6 +2918,26 @@ const handlePrint = (title: string, contentHtml: string) => {
                                 <User size={15}/>
                             </button>
                         )}
+                        {hasEmrPermission(currentUser, 'emr_view') && (
+                            <button
+                              onClick={() => {
+                                setEmrTargetContext({
+                                  patientId: booking.patientId,
+                                  patientPhone: booking.phone,
+                                  patientName: booking.patientName,
+                                  bookingId: booking.databaseId,
+                                  doctorName: booking.doctorName,
+                                  visitDate: booking.date,
+                                  encounterType: 'consultation',
+                                });
+                                setActiveTab('emr');
+                              }}
+                              className="p-2 bg-[#087F8C]/10 text-[#087F8C] rounded-lg hover:bg-[#087F8C]/20"
+                              title="فتح الملف الطبي الإلكتروني"
+                            >
+                              <Stethoscope size={15} />
+                            </button>
+                        )}
                         {hasStaffBookingPermission(currentUser, 'staff_bookings_edit') && (
                             <button onClick={() => onEditBooking(booking)} className="p-2 bg-[#087F8C]/10 text-[#087F8C] rounded-lg hover:bg-[#087F8C]/20" title="تعديل الحجز"><Edit2 size={15}/></button>
                         )}
@@ -2953,6 +2976,15 @@ const handlePrint = (title: string, contentHtml: string) => {
                             setIsPatientModalOpen(false);
                             setStaffBookingPrefillPatient(patient);
                             setIsStaffBookingOpen(true);
+                          }}
+                          onOpenEmr={(patient) => {
+                            setIsPatientModalOpen(false);
+                            setEmrTargetContext({
+                              patientId: patient.id,
+                              patientPhone: patient.phone,
+                              patientName: patient.fullName,
+                            });
+                            setActiveTab('emr');
                           }}
                         />
                     </div>
@@ -3353,6 +3385,21 @@ const handlePrint = (title: string, contentHtml: string) => {
                     onPrintReport={handlePrint}
                   />
                 )}
+                {activeTab === 'emr' && (
+                  <EmrHub
+                    currentUser={currentUser}
+                    currentUserUuid={currentUserUuid || ''}
+                    currentUserName={currentUser.name}
+                    doctors={doctors}
+                    allBookings={allBookings}
+                    operations={operations}
+                    initialContext={emrTargetContext}
+                    onClearInitialContext={() => setEmrTargetContext(null)}
+                    cardClass={cardClass}
+                    inputClass={inputClass}
+                    onPrintReport={handlePrint}
+                  />
+                )}
                 {activeTab === 'reminders' && (
                   <div className="space-y-6 animate-in fade-in duration-300">
                      <div className={cardClass}>
@@ -3608,6 +3655,25 @@ const handlePrint = (title: string, contentHtml: string) => {
                                        <td className="p-3.5 text-sm font-bold text-[#172B3A] fv-num">{op.date}</td>
                                        <td className="p-3.5"><span className={`px-2.5 py-1 rounded-md text-[10px] font-black ${op.status === 'confirmed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80' : op.status === 'cancelled' ? 'bg-red-50 text-red-700 border border-red-200/80' : 'bg-amber-50 text-amber-700 border border-amber-200/80'}`}>{op.status === 'confirmed' ? 'تمت بنجاح' : op.status === 'cancelled' ? 'ملغاة' : 'مجدولة'}</span></td>
                                        <td className="p-3.5 flex justify-center gap-1.5">
+                                          {hasEmrPermission(currentUser, 'emr_view') && (
+                                            <button
+                                              onClick={() => {
+                                                setEmrTargetContext({
+                                                  patientPhone: op.patientPhone,
+                                                  patientName: op.patientName,
+                                                  operationId: op.dbId,
+                                                  doctorName: op.doctorName,
+                                                  visitDate: op.date,
+                                                  encounterType: 'postop',
+                                                });
+                                                setActiveTab('emr');
+                                              }}
+                                              className="p-2 text-[#087F8C] bg-[#087F8C]/10 hover:bg-[#087F8C]/20 rounded-lg cursor-pointer transition-colors"
+                                              title="فتح الملف الطبي الإلكتروني"
+                                            >
+                                              <Stethoscope size={16} />
+                                            </button>
+                                          )}
                                           <button onClick={() => handleStartEditOp(op)} className="p-2 text-[#1769AA] hover:bg-[#1769AA]/10 rounded-lg cursor-pointer transition-colors" title="تعديل"><Edit2 size={16}/></button>
                                           <button onClick={() => handleToggleOpStatus(op.id, op.status === 'confirmed' ? 'pending' : 'confirmed')} className={`p-2 rounded-lg cursor-pointer transition-colors ${op.status === 'confirmed' ? 'text-amber-600 hover:bg-amber-50' : 'text-emerald-600 hover:bg-emerald-50'}`}>{op.status === 'confirmed' ? <RotateCcw size={16}/> : <CheckCircle size={16}/>}</button>
                                           {currentUser.role === 'admin' && (<button onClick={() => setDeletingOpIdModal(op.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors" title="حذف"><Trash2 size={16}/></button>)}

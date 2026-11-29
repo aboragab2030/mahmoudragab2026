@@ -8,6 +8,7 @@ const MIGRATION_FILES = [
   "0024_unified_patient_billing_and_payment_sync.sql",
   "0025_payment_delete_and_notifications.sql",
   "0026_patient_experience_evaluation_system.sql",
+  "0027_ophthalmology_emr_system.sql",
 ];
 
 function loadMigrationSqlList(): string[] {

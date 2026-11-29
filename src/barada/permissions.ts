@@ -3,7 +3,7 @@
 // server only lets the manager change passwords, roles and payment keys.
 
 export type DashboardSection =
-  | 'overview' | 'doctors' | 'bookings' | 'operations' | 'reminders' | 'patient-stats'
+  | 'overview' | 'doctors' | 'bookings' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
   | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
   | 'complaints' | 'general-evaluation' | 'settings' | 'backup' | 'reports' | 'users' | 'paymob-settings';
 
@@ -133,6 +133,32 @@ export const GENERAL_EVALUATION_PERMISSIONS: { id: string; label: string; group:
   { id: 'general_evaluation_view_doctor_ratings', label: 'عرض تقارير وتقييمات الأطباء', group: 'التقييم العام' },
 ];
 
+export const EMR_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'emr_view', label: 'عرض الملف الطبي الإلكتروني', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_create', label: 'إنشاء سجل وزيارة طبية جديدة', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_edit', label: 'تعديل بيانات الزيارة والملف الطبي', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_view_patient_history', label: 'عرض الخط الزمني والتاريخ الطبي للمريض', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_medical_history', label: 'إدارة التاريخ المرضي والحساسية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_diagnoses', label: 'إدارة التشخيصات الطبية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_examinations', label: 'إدارة الفحص الإكلينيكي للعين', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_visual_acuity', label: 'إدارة قياسات حدة الإبصار', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_refraction', label: 'إدارة قياسات الانكسار والنظارة', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_iop', label: 'إدارة قياسات ضغط العين (IOP)', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_investigations', label: 'طلب وإدارة الفحوصات والأشعة', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_lab_results', label: 'إدارة نتائج التحاليل المعملية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_prescriptions', label: 'إصدار وإدارة الروشتات والعلاج', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_medications_catalog', label: 'إدارة قاموس الأدوية والعلاجات', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_procedures_catalog', label: 'إدارة قاموس الإجراءات الطبية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_clinical_notes', label: 'كتابة وتعديل ملاحظات الطبيب', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_finalize_clinical_notes', label: 'اعتماد وإغلاق الملاحظات الطبية نهائياً', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_attachments', label: 'رفع وإدارة المرفقات الطبية الخاصة', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_view_operations_history', label: 'عرض سجل العمليات المرتبط بالملف الطبي', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_print', label: 'طباعة التقارير والروشتات الطبية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_export', label: 'تصدير التقارير الطبية', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_catalogs', label: 'إدارة القواميس الطبية والتشخيصات والقوالب', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_manage_settings', label: 'إدارة إعدادات الملف الطبي الإلكتروني', group: 'الملف الطبي الإلكتروني' },
+];
+
 export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string }[] = [
   { id: 'view_overview', label: 'نظرة عامة' },
   { id: 'manage_doctors', label: 'إدارة الأطباء' },
@@ -140,6 +166,7 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   ...PATIENT_PERMISSIONS,
   ...STAFF_BOOKING_PERMISSIONS,
   { id: 'manage_operations', label: 'إدارة سجل العمليات' },
+  ...EMR_PERMISSIONS,
   { id: 'manage_reminders', label: 'إدارة التذكيرات' },
   { id: 'view_reports', label: 'إحصائيات المرضى' },
   { id: 'view_intelligence', label: 'الذكاء الإداري' },
@@ -169,6 +196,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
     ...PATIENT_PERMISSIONS.map(p => p.id),
   ],
   operations: ['manage_operations'],
+  emr: EMR_PERMISSIONS.map(p => p.id),
   reminders: ['manage_reminders'],
   'patient-stats': ['view_reports'],
   reports: ['view_reports'],
@@ -202,7 +230,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
 
 // Side menu order, used to pick the first section a staff member may open.
 export const SECTION_ORDER: DashboardSection[] = [
-  'overview', 'doctors', 'bookings', 'operations', 'reminders', 'patient-stats', 'intelligence',
+  'overview', 'doctors', 'bookings', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
   'payments', 'accounting', 'contact-logs', 'partners', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
   'settings', 'backup', 'paymob-settings',
 ];
@@ -294,3 +322,15 @@ export function hasGeneralEvaluationPermission(user: PermissionUser, perm: strin
   if (perms.includes(perm)) return true;
   return perms.includes('general_evaluation_manage') && GENERAL_EVALUATION_MANAGE_IMPLIED.has(perm);
 }
+
+/**
+ * Strict permission check for Electronic Medical Records (الملف الطبي الإلكتروني).
+ * Never auto-granted by booking, patient profile, or accounting permissions.
+ */
+export function hasEmrPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return perms.includes(perm);
+}
+

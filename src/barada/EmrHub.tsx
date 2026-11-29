@@ -1,0 +1,961 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  BookOpen,
+  CalendarDays,
+  Download,
+  FileText,
+  FolderOpen,
+  History,
+  RefreshCw,
+  Scissors,
+  Search,
+  Settings,
+  Stethoscope,
+  TestTube2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { withMinSpin } from '@/lib/refreshSpin';
+import { normalizePhone } from './bookingValidation';
+import { EmrCatalogManager } from './EmrCatalogManager';
+import { ENCOUNTER_TYPE_LABELS } from './emrCatalogSeeds';
+
+const INVESTIGATION_STATUS_LABELS: Record<string, string> = {
+  requested: 'مطلوب',
+  scheduled: 'مجدول',
+  completed: 'مكتمل النتيجة',
+  cancelled: 'ملغي',
+};
+import {
+  EmrPatientFileView,
+  type EmrBookingSummary,
+  type EmrOperationSummary,
+} from './EmrPatientFileView';
+import {
+  loadAllEmrCatalogs,
+  loadEmrOverviewSummary,
+  recordEmrAudit,
+} from './emrService';
+import type {
+  EmrDiagnosisCatalogItem,
+  EmrEncounter,
+  EmrFollowup,
+  EmrInvestigation,
+  EmrInvestigationCatalogItem,
+  EmrMedicationCatalogItem,
+  EmrNoteTemplate,
+  EmrProcedureCatalogItem,
+  EmrSettings,
+  EncounterType,
+} from './emrTypes';
+import {
+  ensurePatientForStaffBooking,
+  listPatients,
+  searchPatientsInMemory,
+  type PatientRecord,
+  type StaffActor,
+} from './patientsService';
+import { hasEmrPermission, type PermissionUser } from './permissions';
+
+export interface EmrDeepLinkContext {
+  patientId?: string;
+  patientPhone?: string;
+  patientName?: string;
+  bookingId?: string;
+  operationId?: string;
+  doctorName?: string;
+  visitDate?: string;
+  encounterType?: EncounterType;
+}
+
+interface EmrHubProps {
+  currentUser: PermissionUser;
+  currentUserUuid: string;
+  currentUserName: string;
+  doctors: Array<{ id: number; name: string }>;
+  allBookings: EmrBookingSummary[];
+  operations: EmrOperationSummary[];
+  initialContext?: EmrDeepLinkContext | null;
+  onClearInitialContext?: () => void;
+  cardClass: string;
+  inputClass: string;
+  onPrintReport: (title: string, html: string) => void;
+}
+
+type HubTab = 'overview' | 'patients' | 'worklist' | 'catalogs' | 'settings';
+
+export function EmrHub({
+  currentUser,
+  currentUserUuid,
+  currentUserName,
+  doctors,
+  allBookings,
+  operations,
+  initialContext,
+  onClearInitialContext,
+  cardClass,
+  inputClass,
+  onPrintReport,
+}: EmrHubProps) {
+  const actor: StaffActor = useMemo(
+    () => ({ userId: currentUserUuid || undefined, name: currentUserName || 'طبيب / موظف' }),
+    [currentUserUuid, currentUserName],
+  );
+
+  const canView = hasEmrPermission(currentUser, 'emr_view');
+  const canExport = hasEmrPermission(currentUser, 'emr_export');
+  const canManageCatalogs =
+    hasEmrPermission(currentUser, 'emr_manage_catalogs') ||
+    hasEmrPermission(currentUser, 'emr_manage_medications_catalog') ||
+    hasEmrPermission(currentUser, 'emr_manage_procedures_catalog');
+  const canManageSettings = hasEmrPermission(currentUser, 'emr_manage_settings');
+
+  const [activeSubTab, setActiveSubTab] = useState<HubTab>('overview');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null);
+  const [activeContext, setActiveContext] = useState<EmrDeepLinkContext | null>(null);
+
+  // Overview & worklist data
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [totalEncounters, setTotalEncounters] = useState(0);
+  const [pendingInvestigations, setPendingInvestigations] = useState(0);
+  const [upcomingFollowups, setUpcomingFollowups] = useState(0);
+  const [recentEncounters, setRecentEncounters] = useState<EmrEncounter[]>([]);
+  const [recentFollowups, setRecentFollowups] = useState<EmrFollowup[]>([]);
+  const [recentInvestigations, setRecentInvestigations] = useState<EmrInvestigation[]>([]);
+
+  // Worklist filters
+  const [worklistDoctor, setWorklistDoctor] = useState('');
+  const [worklistDate, setWorklistDate] = useState('');
+
+  // Catalogs & settings
+  const [diagnoses, setDiagnoses] = useState<EmrDiagnosisCatalogItem[]>([]);
+  const [investigationsCatalog, setInvestigationsCatalog] = useState<EmrInvestigationCatalogItem[]>([]);
+  const [medications, setMedications] = useState<EmrMedicationCatalogItem[]>([]);
+  const [procedures, setProcedures] = useState<EmrProcedureCatalogItem[]>([]);
+  const [templates, setTemplates] = useState<EmrNoteTemplate[]>([]);
+  const [emrSettings, setEmrSettings] = useState<EmrSettings>({
+    id: 1,
+    allowMultipleEncountersPerBooking: false,
+    requireDiagnosisBeforeFinalize: false,
+    requireAllergyCheckOnPrescription: true,
+    defaultIopMethod: 'goldmann',
+    showClinicLogoOnPrint: true,
+    customExamSchema: [],
+    updatedAt: '',
+  });
+
+  const loadData = useCallback(async (manualSpin = false) => {
+    if (manualSpin) setRefreshing(true);
+    setLoading(true);
+    try {
+      const work = async () => {
+        const [patientList, catalogs, summary] = await Promise.all([
+          listPatients(),
+          loadAllEmrCatalogs(),
+          loadEmrOverviewSummary(),
+        ]);
+        setPatients(patientList);
+        setDiagnoses(catalogs.diagnoses);
+        setInvestigationsCatalog(catalogs.investigations);
+        setMedications(catalogs.medications);
+        setProcedures(catalogs.procedures);
+        setTemplates(catalogs.templates);
+        setEmrSettings(catalogs.settings);
+
+        setTotalRecords(summary.totalRecords);
+        setTotalEncounters(summary.totalEncounters);
+        setPendingInvestigations(summary.pendingInvestigations);
+        setUpcomingFollowups(summary.upcomingFollowups);
+        setRecentEncounters(summary.recentEncounters);
+        setRecentFollowups(summary.recentFollowups);
+        setRecentInvestigations(summary.recentInvestigations);
+      };
+
+      if (manualSpin) {
+        await withMinSpin(work);
+      } else {
+        await work();
+      }
+    } catch (err) {
+      console.error('Error loading EMR Hub:', err);
+      toast.error('تعذر تحميل بيانات الملف الطبي الإلكتروني');
+    } finally {
+      setLoading(false);
+      if (manualSpin) setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData(false);
+  }, [loadData]);
+
+  // Resolve incoming deep link from Bookings / Operations / Patient Modal
+  useEffect(() => {
+    if (!initialContext) return;
+    let cancelled = false;
+    const resolveContext = async () => {
+      try {
+        const list = patients.length > 0 ? patients : await listPatients();
+        if (cancelled) return;
+        const normCtxPhone = initialContext.patientPhone ? normalizePhone(initialContext.patientPhone) : '';
+        let matched =
+          (initialContext.patientId ? list.find((p) => p.id === initialContext.patientId) : undefined) ||
+          (normCtxPhone
+            ? list.find(
+                (p) =>
+                  normalizePhone(p.phone) === normCtxPhone ||
+                  (p.phone2 && normalizePhone(p.phone2) === normCtxPhone),
+              )
+            : undefined);
+
+        if (!matched && initialContext.patientName && initialContext.patientPhone) {
+          const createdOrFound = await ensurePatientForStaffBooking(
+            {
+              fullName: initialContext.patientName,
+              phone: initialContext.patientPhone,
+            },
+            actor,
+          );
+          if (createdOrFound) {
+            matched = createdOrFound;
+            setPatients((prev) =>
+              prev.some((p) => p.id === createdOrFound.id) ? prev : [createdOrFound, ...prev],
+            );
+          }
+        }
+
+        if (cancelled) return;
+        if (matched) {
+          setSelectedPatient(matched);
+          setActiveContext(initialContext);
+        } else {
+          toast.error('تعذر تحديد ملف المريض المطلوب لفتح الملف الطبي');
+          onClearInitialContext?.();
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to resolve EMR deep link:', err);
+          toast.error('حدث خطأ أثناء فتح الملف الطبي للمريض');
+        }
+      }
+    };
+    void resolveContext();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialContext, patients, actor, onClearInitialContext]);
+
+  const patientMap = useMemo(() => {
+    const map = new Map<string, PatientRecord>();
+    for (const p of patients) map.set(p.id, p);
+    return map;
+  }, [patients]);
+
+  const filteredPatients = useMemo(() => {
+    return searchPatientsInMemory(patients, searchQuery);
+  }, [patients, searchQuery]);
+
+  const filteredWorklistEncounters = useMemo(() => {
+    return recentEncounters.filter((enc) => {
+      if (worklistDoctor && enc.doctorName !== worklistDoctor) return false;
+      if (worklistDate && enc.visitDate !== worklistDate) return false;
+      return true;
+    });
+  }, [recentEncounters, worklistDoctor, worklistDate]);
+
+  const openPatientEmr = (patient: PatientRecord, ctx: EmrDeepLinkContext | null = null) => {
+    setSelectedPatient(patient);
+    setActiveContext(ctx);
+  };
+
+  const handleExportSummary = async () => {
+    if (!canExport) return;
+    try {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        exportedBy: actor.name,
+        summary: {
+          totalRecords,
+          totalEncounters,
+          pendingInvestigations,
+          upcomingFollowups,
+        },
+        recentEncounters,
+        recentFollowups,
+        recentInvestigations,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `barada_emr_summary_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      await recordEmrAudit({
+        actor,
+        actionType: 'EMR_SUMMARY_EXPORTED',
+        entityType: 'emr_overview',
+        newValues: { encountersCount: recentEncounters.length },
+      });
+      toast.success('تم تصدير ملخص الملف الطبي الإلكتروني بنجاح');
+    } catch {
+      toast.error('تعذر تصدير الملخص');
+    }
+  };
+
+  if (!canView) {
+    return (
+      <div className={cardClass}>
+        <p className="text-sm font-bold text-red-600 text-center py-8">
+          ليست لديك صلاحية الوصول إلى الملف الطبي الإلكتروني.
+        </p>
+      </div>
+    );
+  }
+
+  // If a patient file is open, render the unified longitudinal EMR workspace
+  if (selectedPatient) {
+    const normPatientPhone = normalizePhone(selectedPatient.phone);
+    const normPatientPhone2 = selectedPatient.phone2 ? normalizePhone(selectedPatient.phone2) : '';
+
+    const patientBookings = allBookings.filter((b) => {
+      if (b.patientId && b.patientId === selectedPatient.id) return true;
+      const bPhone = normalizePhone(b.phone);
+      return Boolean(bPhone && (bPhone === normPatientPhone || (normPatientPhone2 && bPhone === normPatientPhone2)));
+    });
+
+    const patientOperations = operations.filter((op) => {
+      const opPhone = normalizePhone(op.patientPhone);
+      return Boolean(opPhone && (opPhone === normPatientPhone || (normPatientPhone2 && opPhone === normPatientPhone2)));
+    });
+
+    return (
+      <EmrPatientFileView
+        patient={selectedPatient}
+        currentUser={currentUser}
+        actor={actor}
+        doctors={doctors}
+        patientBookings={patientBookings}
+        patientOperations={patientOperations}
+        diagnosesCatalog={diagnoses}
+        investigationsCatalog={investigationsCatalog}
+        medicationsCatalog={medications}
+        proceduresCatalog={procedures}
+        noteTemplates={templates}
+        emrSettings={emrSettings}
+        cardClass={cardClass}
+        inputClass={inputClass}
+        initialContext={
+          activeContext
+            ? {
+                bookingId: activeContext.bookingId,
+                operationId: activeContext.operationId,
+                doctorName: activeContext.doctorName,
+                visitDate: activeContext.visitDate,
+                encounterType: activeContext.encounterType,
+              }
+            : null
+        }
+        onBack={() => {
+          setSelectedPatient(null);
+          setActiveContext(null);
+          onClearInitialContext?.();
+          void loadData(false);
+        }}
+        onPrintReport={onPrintReport}
+      />
+    );
+  }
+
+  const subTabClass = (tab: HubTab) =>
+    `px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+      activeSubTab === tab
+        ? 'bg-[#087F8C] text-white shadow-xs'
+        : 'bg-[#F5FAFC] text-[#718394] border border-[#DFEAF0] hover:bg-white hover:text-[#172B3A]'
+    }`;
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-300">
+      {/* Header Bar */}
+      <div className={cardClass}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-gradient-to-br from-[#087F8C] to-[#1769AA] rounded-2xl text-white shadow-sm">
+              <Stethoscope size={24} />
+            </div>
+            <div>
+              <h2 className="text-xl font-black text-[#172B3A]">الملف الطبي الإلكتروني</h2>
+              <p className="text-xs text-[#718394] font-bold mt-0.5">
+                السجل الطبي التخصصي لطب وجراحة العيون — ملف طولي موحد لكل مريض ومرتبط بالحجوزات والعمليات
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport && (
+              <button
+                type="button"
+                onClick={handleExportSummary}
+                className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 hover:bg-white cursor-pointer"
+              >
+                <Download size={15} /> تصدير ملخص JSON
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadData(true)}
+              disabled={refreshing}
+              className="bg-[#F5FAFC] text-[#1769AA] border border-[#DFEAF0] px-4 py-2.5 rounded-xl text-xs font-black flex items-center gap-1.5 hover:bg-white disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} /> تحديث
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-navigation */}
+        <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-[#DFEAF0]">
+          <button type="button" onClick={() => setActiveSubTab('overview')} className={subTabClass('overview')}>
+            <Activity size={15} /> نظرة عامة
+          </button>
+          <button type="button" onClick={() => setActiveSubTab('patients')} className={subTabClass('patients')}>
+            <Users size={15} /> ملفات المرضى الطبية ({patients.length})
+          </button>
+          <button type="button" onClick={() => setActiveSubTab('worklist')} className={subTabClass('worklist')}>
+            <TestTube2 size={15} /> سجل الزيارات والفحوصات والمتابعات
+          </button>
+          {canManageCatalogs && (
+            <button type="button" onClick={() => setActiveSubTab('catalogs')} className={subTabClass('catalogs')}>
+              <BookOpen size={15} /> إدارة القواميس الطبية
+            </button>
+          )}
+          {canManageSettings && (
+            <button type="button" onClick={() => setActiveSubTab('settings')} className={subTabClass('settings')}>
+              <Settings size={15} /> الإعدادات
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Overview Tab */}
+      {activeSubTab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#718394]">الملفات الطبية المفعلة</span>
+                <FolderOpen size={18} className="text-[#087F8C]" />
+              </div>
+              <div className="text-2xl font-black text-[#172B3A] mt-2 fv-num">{totalRecords}</div>
+              <p className="text-[11px] text-[#718394] mt-1">من أصل {patients.length} مريض مسجل</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#718394]">إجمالي الزيارات السريرية</span>
+                <Stethoscope size={18} className="text-[#1769AA]" />
+              </div>
+              <div className="text-2xl font-black text-[#172B3A] mt-2 fv-num">{totalEncounters}</div>
+              <p className="text-[11px] text-[#718394] mt-1">كشوفات ومتابعات وما بعد العمليات</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#718394]">فحوصات بانتظار النتيجة</span>
+                <TestTube2 size={18} className="text-amber-600" />
+              </div>
+              <div className="text-2xl font-black text-amber-700 mt-2 fv-num">{pendingInvestigations}</div>
+              <p className="text-[11px] text-[#718394] mt-1">تصوير عيون / تحاليل مطلوبة</p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#718394]">متابعات مجدولة قادمة</span>
+                <CalendarDays size={18} className="text-emerald-600" />
+              </div>
+              <div className="text-2xl font-black text-emerald-700 mt-2 fv-num">{upcomingFollowups}</div>
+              <p className="text-[11px] text-[#718394] mt-1">مواعيد متابعة طبية مفتوحة</p>
+            </div>
+          </div>
+
+          {/* Quick Patient Finder */}
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-base font-black text-[#172B3A] flex items-center gap-2">
+                <Search size={18} className="text-[#087F8C]" /> فتح ملف مريض سريعاً
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('patients')}
+                className="text-xs font-bold text-[#087F8C] hover:underline cursor-pointer"
+              >
+                عرض جميع المرضى ({patients.length})
+              </button>
+            </div>
+            <div className="relative mb-4">
+              <Search className="absolute right-3.5 top-3 text-[#718394]" size={18} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث باسم المريض، رقم الهاتف، رقم الملف الطبي، أو الرقم القومي..."
+                className={`${inputClass} pr-10`}
+              />
+            </div>
+
+            {loading ? (
+              <p className="text-xs text-[#718394] font-bold py-6 text-center">جاري تحميل بيانات المرضى...</p>
+            ) : filteredPatients.length === 0 ? (
+              <p className="text-xs text-[#718394] font-bold py-6 text-center">لا توجد نتائج مطابقة للبحث.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {filteredPatients.slice(0, 9).map((p) => {
+                  const normP = normalizePhone(p.phone);
+                  const bCount = allBookings.filter(
+                    (b) => b.patientId === p.id || (normP && normalizePhone(b.phone) === normP),
+                  ).length;
+                  const opCount = operations.filter(
+                    (o) => normP && normalizePhone(o.patientPhone) === normP,
+                  ).length;
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-4 rounded-2xl bg-[#F5FAFC] border border-[#DFEAF0] hover:bg-white hover:border-[#087F8C]/50 transition-all flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] font-black fv-mono">
+                            {p.fileNumber}
+                          </span>
+                          <div className="flex gap-1.5 text-[10px] font-bold text-[#718394] fv-num">
+                            <span>{bCount} حجز</span>
+                            {opCount > 0 && <span>• {opCount} عملية</span>}
+                          </div>
+                        </div>
+                        <h4 className="text-sm font-black text-[#172B3A]">{p.fullName}</h4>
+                        <p className="text-xs text-[#718394] fv-num mt-0.5" dir="ltr">
+                          {p.phone}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openPatientEmr(p)}
+                        className="w-full fv-btn-primary py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Stethoscope size={14} /> فتح الملف الطبي الإلكتروني
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Recent Activity Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className={cardClass}>
+              <h3 className="text-base font-black text-[#172B3A] mb-4 flex items-center gap-2">
+                <History size={18} className="text-[#087F8C]" /> أحدث الزيارات السريرية
+              </h3>
+              {recentEncounters.length === 0 ? (
+                <p className="text-xs text-[#718394] py-6 text-center">لا توجد زيارات طبية مسجلة بعد.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {recentEncounters.slice(0, 6).map((enc) => {
+                    const pat = patientMap.get(enc.patientId);
+                    return (
+                      <div
+                        key={enc.id}
+                        className="p-3.5 rounded-xl bg-[#F5FAFC] border border-[#DFEAF0] flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-xs font-black text-[#172B3A]">
+                            {pat?.fullName || 'مريض'}
+                            <span className="mr-2 px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] text-[#087F8C]">
+                              {ENCOUNTER_TYPE_LABELS[enc.encounterType]}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#718394] mt-1 fv-num">
+                            {enc.visitDate} • {enc.doctorName || '—'}
+                            {enc.chiefComplaint ? ` • ${enc.chiefComplaint.slice(0, 40)}` : ''}
+                          </div>
+                        </div>
+                        {pat && (
+                          <button
+                            type="button"
+                            onClick={() => openPatientEmr(pat)}
+                            className="px-3 py-1.5 bg-white border border-[#DFEAF0] text-[#087F8C] rounded-lg text-[11px] font-black hover:border-[#087F8C] shrink-0 cursor-pointer"
+                          >
+                            عرض الملف
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className={cardClass}>
+              <h3 className="text-base font-black text-[#172B3A] mb-4 flex items-center gap-2">
+                <CalendarDays size={18} className="text-[#1769AA]" /> المتابعات المجدولة والفحوصات
+              </h3>
+              {recentFollowups.length === 0 && recentInvestigations.length === 0 ? (
+                <p className="text-xs text-[#718394] py-6 text-center">لا توجد متابعات أو فحوصات حالية.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {recentFollowups.slice(0, 4).map((fu) => {
+                    const pat = patientMap.get(fu.patientId);
+                    return (
+                      <div
+                        key={fu.id}
+                        className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-xs font-black text-[#172B3A]">
+                            متابعة: {pat?.fullName || 'مريض'}
+                          </div>
+                          <div className="text-[11px] text-emerald-800 mt-0.5 fv-num">
+                            موعد {fu.scheduledDate} • {fu.reason || 'متابعة دورية'}
+                          </div>
+                        </div>
+                        {pat && (
+                          <button
+                            type="button"
+                            onClick={() => openPatientEmr(pat)}
+                            className="px-3 py-1.5 bg-white border border-emerald-200 text-emerald-700 rounded-lg text-[11px] font-black shrink-0 cursor-pointer"
+                          >
+                            فتح
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {recentInvestigations
+                    .filter((inv) => inv.status === 'requested' || inv.status === 'scheduled')
+                    .slice(0, 4)
+                    .map((inv) => {
+                      const pat = patientMap.get(inv.patientId);
+                      return (
+                        <div
+                          key={inv.id}
+                          className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-xs font-black text-[#172B3A]">
+                              فحص: {inv.testName} ({pat?.fullName || 'مريض'})
+                            </div>
+                            <div className="text-[11px] text-amber-800 mt-0.5">
+                              الحالة: {INVESTIGATION_STATUS_LABELS[inv.status] || inv.status}
+                            </div>
+                          </div>
+                          {pat && (
+                            <button
+                              type="button"
+                              onClick={() => openPatientEmr(pat)}
+                              className="px-3 py-1.5 bg-white border border-amber-200 text-amber-800 rounded-lg text-[11px] font-black shrink-0 cursor-pointer"
+                            >
+                              إدخال النتيجة
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Patients Directory Tab */}
+      {activeSubTab === 'patients' && (
+        <div className={cardClass}>
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+            <div>
+              <h3 className="text-lg font-black text-[#172B3A]">سجل ملفات المرضى الطبية الموحد</h3>
+              <p className="text-xs text-[#718394] font-semibold">
+                يتم ربط كل مريض بملف طبي إلكتروني واحد (1:1) يجمع كافة الكشوفات والفحوصات والعمليات.
+              </p>
+            </div>
+            <div className="relative w-full md:w-80">
+              <Search className="absolute right-3.5 top-3 text-[#718394]" size={18} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="بحث بالاسم، الهاتف، رقم الملف، الرقم القومي..."
+                className={`${inputClass} pr-10`}
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-[#DFEAF0]">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
+                <tr>
+                  <th className="p-3.5 font-bold">رقم الملف</th>
+                  <th className="p-3.5 font-bold">اسم المريض</th>
+                  <th className="p-3.5 font-bold">الهاتف</th>
+                  <th className="p-3.5 font-bold">السن / العنوان</th>
+                  <th className="p-3.5 font-bold">الحجوزات والعمليات</th>
+                  <th className="p-3.5 font-bold text-center">الملف الطبي</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DFEAF0]">
+                {filteredPatients.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-[#718394] font-bold">
+                      لا توجد ملفات مرضى مطابقة للبحث.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredPatients.map((p) => {
+                    const normP = normalizePhone(p.phone);
+                    const bCount = allBookings.filter(
+                      (b) => b.patientId === p.id || (normP && normalizePhone(b.phone) === normP),
+                    ).length;
+                    const opCount = operations.filter(
+                      (o) => normP && normalizePhone(o.patientPhone) === normP,
+                    ).length;
+                    return (
+                      <tr key={p.id} className="hover:bg-[#F5FAFC] transition-colors">
+                        <td className="p-3.5 fv-mono font-bold text-[#087F8C]">{p.fileNumber}</td>
+                        <td className="p-3.5 font-black text-[#172B3A]">
+                          <div>{p.fullName}</div>
+                          {p.nationalId && (
+                            <div className="text-[10px] text-[#718394] fv-mono">قومي: {p.nationalId}</div>
+                          )}
+                        </td>
+                        <td className="p-3.5 fv-num" dir="ltr">
+                          {p.phone}
+                          {p.phone2 ? ` / ${p.phone2}` : ''}
+                        </td>
+                        <td className="p-3.5 text-[#718394]">
+                          {p.age ? `${p.age} سنة` : '—'}
+                          {p.address ? ` • ${p.address}` : ''}
+                        </td>
+                        <td className="p-3.5 fv-num">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold ml-1">
+                            <UserCheck size={12} /> {bCount} حجز
+                          </span>
+                          {opCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#1769AA]/10 text-[#1769AA] font-bold">
+                              <Scissors size={12} /> {opCount} عملية
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => openPatientEmr(p)}
+                            className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <FileText size={14} /> فتح الملف الطبي
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Worklist Tab */}
+      {activeSubTab === 'worklist' && (
+        <div className="space-y-6">
+          <div className={cardClass}>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+              <h3 className="text-lg font-black text-[#172B3A]">سجل الزيارات السريرية والفحوصات</h3>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={worklistDoctor}
+                  onChange={(e) => setWorklistDoctor(e.target.value)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A]"
+                >
+                  <option value="">كل الأطباء</option>
+                  {doctors.map((d) => (
+                    <option key={d.id} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={worklistDate}
+                  onChange={(e) => setWorklistDate(e.target.value)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A] fv-num"
+                />
+                {(worklistDoctor || worklistDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorklistDoctor('');
+                      setWorklistDate('');
+                    }}
+                    className="text-xs font-bold text-red-600 px-2 hover:underline cursor-pointer"
+                  >
+                    مسح الفلاتر
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-[#DFEAF0]">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
+                  <tr>
+                    <th className="p-3 font-bold">التاريخ</th>
+                    <th className="p-3 font-bold">المريض</th>
+                    <th className="p-3 font-bold">النوع</th>
+                    <th className="p-3 font-bold">الطبيب</th>
+                    <th className="p-3 font-bold">الشكوى / التقييم</th>
+                    <th className="p-3 font-bold">حالة التوثيق</th>
+                    <th className="p-3 font-bold text-center">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DFEAF0]">
+                  {filteredWorklistEncounters.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-[#718394] font-bold">
+                        لا توجد زيارات مطابقة.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredWorklistEncounters.map((enc) => {
+                      const pat = patientMap.get(enc.patientId);
+                      return (
+                        <tr key={enc.id} className="hover:bg-[#F5FAFC]">
+                          <td className="p-3 fv-num font-bold text-[#172B3A]">{enc.visitDate}</td>
+                          <td className="p-3 font-bold text-[#172B3A]">{pat?.fullName || 'مريض'}</td>
+                          <td className="p-3">{ENCOUNTER_TYPE_LABELS[enc.encounterType]}</td>
+                          <td className="p-3 font-bold text-[#087F8C]">{enc.doctorName || '—'}</td>
+                          <td className="p-3 max-w-xs truncate">{enc.chiefComplaint || enc.clinicalAssessment || '—'}</td>
+                          <td className="p-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                enc.clinicalNotesStatus === 'finalized'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                              }`}
+                            >
+                              {enc.clinicalNotesStatus === 'finalized' ? 'معتمد ومغلق' : 'مسودة'}
+                            </span>
+                          </td>
+                          <td className="p-3 text-center">
+                            {pat && (
+                              <button
+                                type="button"
+                                onClick={() => openPatientEmr(pat)}
+                                className="px-3 py-1.5 rounded-lg bg-[#087F8C]/10 text-[#087F8C] font-black hover:bg-[#087F8C]/20 cursor-pointer"
+                              >
+                                فتح الملف
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className={cardClass}>
+            <h3 className="text-base font-black text-[#172B3A] mb-4">طلبات الفحوصات والتصوير الأخيرة</h3>
+            <div className="overflow-x-auto rounded-2xl border border-[#DFEAF0]">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
+                  <tr>
+                    <th className="p-3 font-bold">المريض</th>
+                    <th className="p-3 font-bold">اسم الفحص</th>
+                    <th className="p-3 font-bold">الحالة</th>
+                    <th className="p-3 font-bold">النتيجة</th>
+                    <th className="p-3 font-bold text-center">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DFEAF0]">
+                  {recentInvestigations.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-[#718394] font-bold">
+                        لا توجد فحوصات مسجلة.
+                      </td>
+                    </tr>
+                  ) : (
+                    recentInvestigations.map((inv) => {
+                      const pat = patientMap.get(inv.patientId);
+                      return (
+                        <tr key={inv.id} className="hover:bg-[#F5FAFC]">
+                          <td className="p-3 font-bold">{pat?.fullName || 'مريض'}</td>
+                          <td className="p-3 font-bold text-[#087F8C]">{inv.testName}</td>
+                          <td className="p-3">{INVESTIGATION_STATUS_LABELS[inv.status] || inv.status}</td>
+                          <td className="p-3">{inv.resultText || inv.interpretationNotes || '—'}</td>
+                          <td className="p-3 text-center">
+                            {pat && (
+                              <button
+                                type="button"
+                                onClick={() => openPatientEmr(pat)}
+                                className="px-3 py-1.5 rounded-lg bg-[#087F8C]/10 text-[#087F8C] font-black cursor-pointer"
+                              >
+                                عرض
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Catalogs Tab */}
+      {activeSubTab === 'catalogs' && canManageCatalogs && (
+        <EmrCatalogManager
+          currentUser={currentUser}
+          actor={actor}
+          cardClass={cardClass}
+          inputClass={inputClass}
+          diagnoses={diagnoses}
+          investigations={investigationsCatalog}
+          medications={medications}
+          procedures={procedures}
+          templates={templates}
+          settings={emrSettings}
+          mode="catalogs"
+          onReload={() => loadData(false)}
+        />
+      )}
+
+      {/* Settings Tab */}
+      {activeSubTab === 'settings' && canManageSettings && (
+        <EmrCatalogManager
+          currentUser={currentUser}
+          actor={actor}
+          cardClass={cardClass}
+          inputClass={inputClass}
+          diagnoses={diagnoses}
+          investigations={investigationsCatalog}
+          medications={medications}
+          procedures={procedures}
+          templates={templates}
+          settings={emrSettings}
+          mode="settings"
+          onReload={() => loadData(false)}
+        />
+      )}
+    </div>
+  );
+}

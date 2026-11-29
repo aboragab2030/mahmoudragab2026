@@ -7,6 +7,7 @@ import {
   Phone,
   RefreshCw,
   Search,
+  Stethoscope,
   User,
   UserCheck,
   UserPlus,
@@ -38,6 +39,7 @@ import {
   type StaffActor,
 } from './patientsService';
 import {
+  hasEmrPermission,
   hasPatientBillingPermission,
   hasPatientPermission,
   hasStaffBookingPermission,
@@ -86,6 +88,7 @@ interface PatientManagementModalProps {
   inputClass: string;
   onPatientSaved?: (patient: PatientRecord) => void;
   onCreateBookingForPatient?: (patient: PatientRecord) => void;
+  onOpenEmr?: (patient: PatientRecord) => void;
 }
 
 const EMPTY_FORM: SavePatientInput = {
@@ -113,6 +116,7 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
   inputClass,
   onPatientSaved,
   onCreateBookingForPatient,
+  onOpenEmr,
 }) => {
   const [patients, setPatients] = useState<PatientRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -669,6 +673,18 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
                       className="fv-btn-primary px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5"
                     >
                       <CalendarDays size={14} /> إضافة حجز للمريض
+                    </button>
+                  )}
+                  {onOpenEmr && hasEmrPermission(currentUser, 'emr_view') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenEmr(selectedPatient);
+                      }}
+                      className="px-4 py-2.5 bg-[#087F8C]/10 border border-[#087F8C]/30 text-[#087F8C] rounded-xl text-xs font-black flex items-center gap-1.5 hover:bg-[#087F8C]/20 cursor-pointer"
+                    >
+                      <Stethoscope size={14} /> فتح الملف الطبي الإلكتروني
                     </button>
                   )}
                 </div>

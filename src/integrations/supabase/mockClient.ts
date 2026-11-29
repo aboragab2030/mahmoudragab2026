@@ -2,6 +2,13 @@
 // Allows the application to boot and operate in AI Studio without an external Supabase connection.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
+import {
+  SEED_DIAGNOSES_CATALOG,
+  SEED_INVESTIGATIONS_CATALOG,
+  SEED_MEDICATIONS_CATALOG,
+  SEED_NOTE_TEMPLATES,
+  SEED_PROCEDURES_CATALOG,
+} from "@/barada/emrCatalogSeeds";
 
 type Row = Record<string, unknown>;
 type QueryResult = {
@@ -316,6 +323,100 @@ const createInitialTables = (): Record<string, Row[]> => ({
   patient_experience_rating_details: [],
   patient_non_return_reasons: [],
   patient_experience_followups: [],
+  emr_settings: [
+    {
+      id: 1,
+      allow_multiple_encounters_per_booking: false,
+      require_diagnosis_before_finalize: false,
+      require_allergy_check_on_prescription: true,
+      default_iop_method: "goldmann",
+      show_clinic_logo_on_print: true,
+      print_footer_note: null,
+      custom_exam_schema: [],
+      updated_by_staff_id: null,
+      updated_at: new Date().toISOString(),
+    },
+  ],
+  emr_medical_records: [],
+  emr_medical_history: [],
+  emr_encounters: [],
+  emr_diagnoses_catalog: SEED_DIAGNOSES_CATALOG.map((d) => ({
+    id: d.id,
+    code: d.code,
+    icd10_code: d.icd10Code,
+    category: d.category,
+    name_ar: d.nameAr,
+    name_en: d.nameEn,
+    description: d.description || null,
+    is_active: d.isActive,
+    is_system: d.isSystem,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_investigations_catalog: SEED_INVESTIGATIONS_CATALOG.map((i) => ({
+    id: i.id,
+    code: i.code,
+    category: i.category,
+    name_ar: i.nameAr,
+    name_en: i.nameEn,
+    default_unit: i.defaultUnit || null,
+    default_reference_range: i.defaultReferenceRange || null,
+    is_active: i.isActive,
+    is_system: i.isSystem,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_medications_catalog: SEED_MEDICATIONS_CATALOG.map((m) => ({
+    id: m.id,
+    code: m.code,
+    category: m.category,
+    generic_name: m.genericName,
+    name_ar: m.nameAr,
+    name_en: m.nameEn,
+    dosage_form: m.dosageForm,
+    default_route: m.defaultRoute,
+    allergy_keywords: m.allergyKeywords,
+    is_active: m.isActive,
+    is_system: m.isSystem,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_procedures_catalog: SEED_PROCEDURES_CATALOG.map((p) => ({
+    id: p.id,
+    code: p.code,
+    category: p.category,
+    name_ar: p.nameAr,
+    name_en: p.nameEn,
+    description: p.description || null,
+    is_active: p.isActive,
+    is_system: p.isSystem,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_note_templates: SEED_NOTE_TEMPLATES.map((t) => ({
+    id: t.id,
+    title: t.title,
+    category: t.category,
+    chief_complaint_template: t.chiefComplaintTemplate || null,
+    assessment_template: t.assessmentTemplate || null,
+    plan_template: t.planTemplate || null,
+    is_active: t.isActive,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_encounter_diagnoses: [],
+  emr_visual_acuity: [],
+  emr_refraction: [],
+  emr_iop_measurements: [],
+  emr_ophthalmic_examinations: [],
+  emr_attachments: [],
+  emr_investigations: [],
+  emr_prescriptions: [],
+  emr_prescription_items: [],
+  emr_encounter_procedures: [],
+  emr_followups: [],
+  emr_clinical_note_amendments: [],
+  emr_audit_logs: [],
 });
 
 const GENERAL_EVALUATION_PERMS_LIST = [
@@ -334,7 +435,7 @@ const GENERAL_EVALUATION_PERMS_LIST = [
 
 function checkMockPermission(
   uid: string,
-  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation",
+  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr",
   perm: string,
 ): boolean {
   if (!uid) return false;
@@ -346,6 +447,12 @@ function checkMockPermission(
   const perms = Array.isArray(profile.permissions) ? (profile.permissions as string[]) : [];
   if (domain === "general_evaluation" && perm === "*any*") {
     return GENERAL_EVALUATION_PERMS_LIST.some((p) => perms.includes(p));
+  }
+  if (domain === "emr") {
+    if (perm === "*any*") {
+      return perms.some((p) => p.startsWith("emr_"));
+    }
+    return perms.includes(perm);
   }
   if (perms.includes(perm)) return true;
   if (domain === "patient" && perms.includes("manage_bookings")) {
@@ -840,6 +947,35 @@ function makeQueryBuilder(tableName: string) {
         }
       }
 
+      if (tableName === "emr_medical_records") {
+        for (const item of items) {
+          if (rows.some((r) => r.patient_id === item.patient_id)) {
+            return { data: null, error: { code: "23505", message: "Patient already has a unified medical record" } };
+          }
+        }
+      }
+
+      if (tableName === "emr_encounters") {
+        for (const item of items) {
+          if (
+            item.booking_id &&
+            !item.allow_multiple_for_booking &&
+            rows.some((r) => r.booking_id === item.booking_id && !r.allow_multiple_for_booking)
+          ) {
+            return { data: null, error: { code: "23505", message: "Encounter already exists for this booking" } };
+          }
+        }
+      }
+
+      if (tableName === "emr_iop_measurements") {
+        for (const item of items) {
+          const val = Number(item.value_mmhg);
+          if (!Number.isFinite(val) || val < 0 || val > 90) {
+            return { data: null, error: { code: "23514", message: "IOP value out of valid physiological range (0 - 90 mmHg)" } };
+          }
+        }
+      }
+
       rows.push(...items);
       if (tableName === "profiles") syncProfilesToMockAuth(items);
       if (tableName === "patients") {
@@ -943,6 +1079,12 @@ function makeQueryBuilder(tableName: string) {
               nextRow.resolved_at = new Date().toISOString();
             }
           }
+          if (tableName === "emr_encounters" && rows[i].clinical_notes_status === "finalized") {
+            const noteFields = ["chief_complaint", "present_illness", "clinical_assessment", "clinical_plan", "doctor_private_notes", "clinical_notes_status"];
+            if (noteFields.some((f) => nextRow[f] !== rows[i][f])) {
+              return { data: null, error: { code: "P0001", message: "Finalized clinical notes cannot be silently overwritten; submit a documented amendment instead." } };
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
           if (tableName === "bookings" && nextRow.status === "cancelled" && prevStatus !== "cancelled") {
@@ -966,8 +1108,23 @@ function makeQueryBuilder(tableName: string) {
       const kept: Row[] = [];
       const removed: Row[] = [];
       for (const r of rows) {
-        if (filters.every((fn) => fn(r))) removed.push(r);
-        else kept.push(r);
+        if (filters.every((fn) => fn(r))) {
+          if (tableName === "emr_diagnoses_catalog" && tables.emr_encounter_diagnoses.some((d) => d.diagnosis_catalog_id === r.id)) {
+            return { data: null, error: { code: "23503", message: "Cannot delete diagnosis catalog entry referenced by patient records; deactivate instead." } };
+          }
+          if (tableName === "emr_investigations_catalog" && tables.emr_investigations.some((v) => v.catalog_id === r.id)) {
+            return { data: null, error: { code: "23503", message: "Cannot delete investigation catalog entry referenced by patient records; deactivate instead." } };
+          }
+          if (tableName === "emr_medications_catalog" && tables.emr_prescription_items.some((m) => m.medication_catalog_id === r.id)) {
+            return { data: null, error: { code: "23503", message: "Cannot delete medication catalog entry referenced by prescriptions; deactivate instead." } };
+          }
+          if (tableName === "emr_procedures_catalog" && tables.emr_encounter_procedures.some((p) => p.procedure_catalog_id === r.id)) {
+            return { data: null, error: { code: "23503", message: "Cannot delete procedure catalog entry referenced by patient records; deactivate instead." } };
+          }
+          removed.push(r);
+        } else {
+          kept.push(r);
+        }
       }
       tables[tableName] = kept;
       if (singleMode) return { data: removed[0] ?? null, error: null };
@@ -2578,6 +2735,201 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             data: checkMockPermission(String(params._uid || ""), "general_evaluation", "*any*"),
             error: null,
           };
+        case "has_emr_permission":
+          return {
+            data: checkMockPermission(String(params._uid || ""), "emr", String(params._perm || "")),
+            error: null,
+          };
+        case "has_any_emr_permission":
+          return {
+            data: checkMockPermission(String(params._uid || ""), "emr", "*any*"),
+            error: null,
+          };
+        case "get_or_create_emr_record": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_create")) {
+            return { data: null, error: { code: "42501", message: "Permission denied" } };
+          }
+          const patientId = String(params._patient_id || "");
+          const existing = tables.emr_medical_records.find((r) => r.patient_id === patientId);
+          if (existing) return { data: existing, error: null };
+          const patient = tables.patients.find((p) => p.id === patientId);
+          if (!patient) return { data: null, error: { code: "P0002", message: "Patient not found" } };
+          const nowIso = new Date().toISOString();
+          const actorName = String(params._actor_name || "موظف");
+          const rec: Row = {
+            id: crypto.randomUUID(),
+            patient_id: patientId,
+            mrn: String(patient.file_number || `EMR-${patientId.slice(-8)}`),
+            blood_group: null,
+            emergency_contact_name: null,
+            emergency_contact_phone: null,
+            general_summary: null,
+            is_active: true,
+            created_by_staff_id: uid || null,
+            created_by_staff_name: actorName,
+            updated_by_staff_id: uid || null,
+            updated_by_staff_name: actorName,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          tables.emr_medical_records.push(rec);
+          tables.emr_medical_history.push({
+            id: crypto.randomUUID(),
+            medical_record_id: rec.id,
+            patient_id: patientId,
+            conditions: {
+              diabetes: false,
+              hypertension: false,
+              cardiovascular: false,
+              autoimmune: false,
+              neurological: false,
+              thyroid: false,
+              renal: false,
+            },
+            drug_allergies: [],
+            other_allergies: null,
+            previous_ocular_surgeries: null,
+            previous_ocular_trauma: null,
+            chronic_eye_conditions: null,
+            current_systemic_medications: null,
+            current_ocular_medications: null,
+            contact_lens_use: null,
+            smoking_status: "unknown",
+            family_ocular_history: {
+              glaucoma: false,
+              retinalDisease: false,
+              keratoconus: false,
+              highMyopia: false,
+              cataractEarly: false,
+            },
+            free_text_notes: null,
+            recorded_by_staff_id: uid || null,
+            recorded_by_staff_name: actorName,
+            recorded_at: nowIso,
+            updated_at: nowIso,
+          });
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: patientId,
+            medical_record_id: rec.id,
+            encounter_id: null,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "EMR_RECORD_CREATED",
+            entity_type: "emr_medical_record",
+            entity_id: String(rec.id),
+            reason: null,
+            previous_values: null,
+            new_values: { mrn: rec.mrn },
+            created_at: nowIso,
+          });
+          return { data: rec, error: null };
+        }
+        case "finalize_emr_clinical_note": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (uid && !checkMockPermission(uid, "emr", "emr_finalize_clinical_notes")) {
+            return { data: null, error: { code: "42501", message: "Permission denied: emr_finalize_clinical_notes required" } };
+          }
+          const encId = String(params._encounter_id || "");
+          const idx = tables.emr_encounters.findIndex((e) => e.id === encId);
+          if (idx < 0) return { data: null, error: { code: "P0002", message: "Encounter not found" } };
+          const enc = tables.emr_encounters[idx];
+          if (enc.clinical_notes_status === "finalized") return { data: enc, error: null };
+          const nowIso = new Date().toISOString();
+          const actorName = String(params._actor_name || "طبيب");
+          const updated: Row = {
+            ...enc,
+            clinical_notes_status: "finalized",
+            finalized_at: nowIso,
+            finalized_by_staff_id: uid || null,
+            finalized_by_staff_name: actorName,
+            updated_by_staff_id: uid || null,
+            updated_by_staff_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.emr_encounters[idx] = updated;
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: updated.patient_id,
+            medical_record_id: updated.medical_record_id,
+            encounter_id: encId,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "CLINICAL_NOTE_FINALIZED",
+            entity_type: "emr_encounter",
+            entity_id: encId,
+            reason: null,
+            previous_values: null,
+            new_values: { finalized_at: nowIso },
+            created_at: nowIso,
+          });
+          return { data: updated, error: null };
+        }
+        case "amend_emr_clinical_note": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (uid && !checkMockPermission(uid, "emr", "emr_manage_clinical_notes")) {
+            return { data: null, error: { code: "42501", message: "Permission denied: emr_manage_clinical_notes required" } };
+          }
+          const reason = String(params._reason || "").trim();
+          if (!reason) return { data: null, error: { code: "P0001", message: "Amendment reason is required" } };
+          const encId = String(params._encounter_id || "");
+          const idx = tables.emr_encounters.findIndex((e) => e.id === encId);
+          if (idx < 0) return { data: null, error: { code: "P0002", message: "Encounter not found" } };
+          const old = tables.emr_encounters[idx];
+          const nowIso = new Date().toISOString();
+          const actorName = String(params._actor_name || "طبيب");
+          const prevSnap = {
+            chief_complaint: old.chief_complaint ?? null,
+            present_illness: old.present_illness ?? null,
+            clinical_assessment: old.clinical_assessment ?? null,
+            clinical_plan: old.clinical_plan ?? null,
+            doctor_private_notes: old.doctor_private_notes ?? null,
+          };
+          const newSnap = {
+            chief_complaint: params._chief_complaint ?? null,
+            present_illness: params._present_illness ?? null,
+            clinical_assessment: params._clinical_assessment ?? null,
+            clinical_plan: params._clinical_plan ?? null,
+            doctor_private_notes: params._doctor_private_notes ?? null,
+          };
+          const updated: Row = {
+            ...old,
+            ...newSnap,
+            updated_by_staff_id: uid || null,
+            updated_by_staff_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.emr_encounters[idx] = updated;
+          tables.emr_clinical_note_amendments.push({
+            id: crypto.randomUUID(),
+            encounter_id: encId,
+            medical_record_id: old.medical_record_id,
+            patient_id: old.patient_id,
+            previous_snapshot: prevSnap,
+            amended_fields: newSnap,
+            reason,
+            amended_by_staff_id: uid || null,
+            amended_by_name: actorName,
+            amended_at: nowIso,
+          });
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: old.patient_id,
+            medical_record_id: old.medical_record_id,
+            encounter_id: encId,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "CLINICAL_NOTE_AMENDED",
+            entity_type: "emr_encounter",
+            entity_id: encId,
+            reason,
+            previous_values: prevSnap,
+            new_values: newSnap,
+            created_at: nowIso,
+          });
+          return { data: updated, error: null };
+        }
         case "backup_export":
           return {
             data: { format: "barrada-backup-v1", exported_at: new Date().toISOString(), tables },
@@ -2758,10 +3110,32 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     removeChannel: async () => "ok",
     removeAllChannels: async () => [],
     storage: {
-      from: () => ({
-        upload: async (path: string) => ({ data: { path }, error: null }),
-        getPublicUrl: (path: string) => ({ data: { publicUrl: path } }),
-        createSignedUrl: async (path: string) => ({ data: { signedUrl: path }, error: null }),
+      from: (bucketId?: string) => ({
+        upload: async (path: string) => {
+          if (bucketId === "emr-attachments") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (uid && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+              return { data: null, error: { message: "Permission denied" } };
+            }
+          }
+          return { data: { path }, error: null };
+        },
+        getPublicUrl: (path: string) => ({
+          data: { publicUrl: bucketId === "emr-attachments" ? "" : path },
+        }),
+        createSignedUrl: async (path: string, expiresIn = 300) => {
+          if (bucketId === "emr-attachments") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+              return { data: null, error: { message: "Permission denied" } };
+            }
+            return {
+              data: { signedUrl: `signed://emr-attachments/${path}?token=${encodeURIComponent(crypto.randomUUID())}&exp=${expiresIn}` },
+              error: null,
+            };
+          }
+          return { data: { signedUrl: path }, error: null };
+        },
         remove: async () => ({ data: [], error: null }),
       }),
     },

@@ -1,0 +1,1310 @@
+# ULTRA-STRICT MASTER DEVELOPMENT PROMPT
+# ELECTRONIC MEDICAL RECORD (EMR) — OPHTHALMOLOGY SPECIALIZED SYSTEM
+## Barrada Eye Compass | Google AI Studio
+
+### PROJECT INFORMATION
+
+Project Name: Barrada Eye Compass
+
+GitHub Repository:
+https://github.com/aboragab2030/mahmoudragab2026
+
+Live Application:
+https://barrada-eye-compass.lovable.app
+
+Development Environment: Google AI Studio
+
+---
+
+# 1. MAIN OBJECTIVE
+
+Develop and integrate a complete, professional, ophthalmology-specialized Electronic Medical Record (EMR) system into the EXISTING Barrada Eye Compass application.
+
+The new module must be named:
+
+**الملف الطبي الإلكتروني**
+
+It must be added as:
+
+1. A new independent section inside the existing Admin Dashboard.
+2. A new section in the existing Employee Permissions interface.
+3. An integrated medical records system linked to existing patients, appointments, doctors, and surgical operations.
+
+The system must provide one unified, longitudinal medical record for every patient.
+
+It must support the complete ophthalmology clinical workflow, including:
+
+- Patient medical history.
+- Ophthalmological examination.
+- Diagnoses.
+- Visual acuity measurements.
+- Intraocular pressure measurements.
+- Refraction measurements.
+- Clinical examination findings.
+- Medical tests and investigations.
+- Imaging and laboratory results.
+- Medications and treatment plans.
+- Medical procedures.
+- Surgical history.
+- Follow-up visits.
+- Medical attachments.
+- Doctor's notes.
+- Printable medical reports.
+
+This must be implemented as an enhancement to the existing application, NOT as a new or separate application.
+
+# 2. ABSOLUTE PROJECT PRESERVATION — NON-NEGOTIABLE
+
+The existing project is a production application with existing patients, appointments, operations, payments, accounting, contracting, complaints, employee permissions, and other modules.
+
+Preserve the entire existing project.
+
+STRICTLY PROHIBITED:
+
+- Redesigning the existing application.
+- Changing the existing theme, colors, typography, layout, or visual identity.
+- Modifying the homepage or existing navigation structure, except for changes explicitly requested in this task.
+- Changing the Admin Dashboard layout or existing sections.
+- Replacing existing components with new implementations.
+- Rebuilding the patient management system.
+- Changing existing booking workflows.
+- Changing the existing operations register.
+- Changing payments, accounting, or financial workflows.
+- Renaming existing files, components, routes, database tables, columns, or identifiers.
+- Deleting or overwriting existing patient records.
+- Creating duplicate patient or doctor records.
+- Breaking existing authentication, Supabase, RLS, Realtime, or integrations.
+- Modifying unrelated modules.
+
+### DEVELOPMENT METHOD
+
+Before writing code:
+
+1. Inspect the existing project structure.
+2. Identify the current patient database and patient identifiers.
+3. Inspect appointment and doctor relationships.
+4. Inspect the existing surgical operations module.
+5. Inspect employee roles and permissions.
+6. Inspect the existing Supabase database schema and RLS policies.
+7. Identify reusable forms, tables, modals, components, and services.
+
+Then implement the EMR using the existing architecture.
+
+Use minimum necessary changes and additive, backward-compatible migrations only.
+
+Do not create duplicate functionality when an equivalent feature already exists.
+
+# 3. NEW ADMIN DASHBOARD SECTION
+
+Add a new independent Admin Dashboard section:
+
+**الملف الطبي الإلكتروني**
+
+The section should include:
+
+1. Medical Records Overview.
+2. Patient Medical Files.
+3. Medical History.
+4. Ophthalmological Examinations.
+5. Diagnoses.
+6. Visual Acuity and Refraction.
+7. Intraocular Pressure.
+8. Medical Investigations and Imaging.
+9. Laboratory Results.
+10. Medications and Treatments.
+11. Medical Procedures.
+12. Surgical History.
+13. Follow-up Records.
+14. Medical Attachments.
+15. Doctor's Clinical Notes.
+16. Printable Medical Reports.
+17. Medical Catalog Management.
+
+All interfaces must follow the existing Admin Dashboard design system.
+
+Do not create a separate dashboard or change the existing layout.
+
+# 4. UNIFIED PATIENT MEDICAL FILE
+
+Every patient must have ONE unified electronic medical record linked to their existing patient record.
+
+Use the existing patient ID as the primary relationship.
+
+The medical record should include:
+
+### A. Patient Information
+
+- Patient full name.
+- Existing patient file number.
+- Phone number.
+- Date of birth or age, if available.
+- Gender, if already stored.
+- Relevant existing patient information.
+- Medical record creation date.
+- Last medical update.
+- Responsible doctor.
+
+Do not duplicate patient identity information unnecessarily.
+
+Always retrieve patient information from the existing patient database.
+
+### B. Medical History
+
+Support structured medical history entries:
+
+- Main complaint.
+- Current illness history.
+- Previous eye diseases.
+- Previous eye surgeries.
+- Previous eye injuries.
+- General medical diseases.
+- Diabetes.
+- Hypertension.
+- Cardiovascular conditions.
+- Autoimmune diseases.
+- Neurological conditions.
+- Other relevant medical conditions.
+- Previous medications.
+- Drug allergies.
+- Family medical history.
+- Family history of eye diseases.
+- Contact lens use.
+- Smoking history, if clinically relevant.
+- Other doctor-defined medical history.
+
+Allow structured selections and free-text notes.
+
+Each history entry must include its recording date and responsible user.
+
+# 5. OPHTHALMOLOGY DIAGNOSIS CATALOG
+
+Create a comprehensive, categorized ophthalmology diagnosis catalog.
+
+The catalog must be available as searchable dropdowns with category filtering.
+
+Do not limit the system to a few hardcoded diagnoses.
+
+Use a structured, expandable medical terminology catalog that can be managed by authorized administrators.
+
+### A. Cornea and External Eye Diseases
+
+Include examples such as:
+
+- Keratitis.
+- Bacterial keratitis.
+- Viral keratitis.
+- Fungal keratitis.
+- Corneal ulcer.
+- Corneal opacity.
+- Corneal scar.
+- Keratoconus.
+- Corneal dystrophy.
+- Corneal degeneration.
+- Dry eye disease.
+- Corneal edema.
+- Corneal abrasion.
+- Corneal foreign body.
+- Pterygium.
+- Pinguecula.
+- Conjunctivitis.
+- Allergic conjunctivitis.
+- Bacterial conjunctivitis.
+- Viral conjunctivitis.
+- Blepharitis.
+- Meibomian gland dysfunction.
+- Ocular surface disease.
+
+### B. Cataract and Lens Diseases
+
+- Age-related cataract.
+- Nuclear cataract.
+- Cortical cataract.
+- Posterior subcapsular cataract.
+- Congenital cataract.
+- Traumatic cataract.
+- Secondary cataract.
+- Posterior capsule opacification.
+- Aphakia.
+- Pseudophakia.
+- Lens dislocation.
+- Other lens disorders.
+
+### C. Glaucoma and Optic Nerve Diseases
+
+- Primary open-angle glaucoma.
+- Primary angle-closure glaucoma.
+- Ocular hypertension.
+- Normal-tension glaucoma.
+- Congenital glaucoma.
+- Secondary glaucoma.
+- Neovascular glaucoma.
+- Glaucoma suspect.
+- Optic neuropathy.
+- Optic disc abnormalities.
+- Optic neuritis.
+- Optic atrophy.
+
+### D. Retina and Vitreous Diseases
+
+- Diabetic retinopathy.
+- Non-proliferative diabetic retinopathy.
+- Proliferative diabetic retinopathy.
+- Diabetic macular edema.
+- Retinal detachment.
+- Retinal tear.
+- Retinal vein occlusion.
+- Central retinal vein occlusion.
+- Branch retinal vein occlusion.
+- Retinal artery occlusion.
+- Age-related macular degeneration.
+- Dry AMD.
+- Wet AMD.
+- Macular hole.
+- Epiretinal membrane.
+- Macular edema.
+- Vitreous hemorrhage.
+- Vitreous detachment.
+- Retinal dystrophy.
+- Retinitis.
+- Retinopathy of prematurity.
+- Central serous chorioretinopathy.
+- Other retinal disorders.
+
+### E. Refractive Errors
+
+- Myopia.
+- Hyperopia.
+- Astigmatism.
+- Presbyopia.
+- Anisometropia.
+- Aphakic refractive error.
+- Other refractive disorders.
+
+### F. Strabismus and Pediatric Ophthalmology
+
+- Esotropia.
+- Exotropia.
+- Hypertropia.
+- Hypotropia.
+- Intermittent strabismus.
+- Paralytic strabismus.
+- Amblyopia.
+- Refractive amblyopia.
+- Anisometropic amblyopia.
+- Congenital eye disorders.
+- Pediatric cataract.
+- Pediatric glaucoma.
+- Other pediatric eye disorders.
+
+### G. Eyelid and Lacrimal Diseases
+
+- Ptosis.
+- Entropion.
+- Ectropion.
+- Blepharochalasis.
+- Chalazion.
+- Hordeolum.
+- Eyelid lesions.
+- Eyelid tumors.
+- Lacrimal duct obstruction.
+- Dacryocystitis.
+- Epiphora.
+- Other eyelid and lacrimal disorders.
+
+### H. Neuro-Ophthalmology and Ocular Motility
+
+- Diplopia.
+- Nystagmus.
+- Cranial nerve palsy affecting eye movement.
+- Visual field defects.
+- Optic neuropathy.
+- Papilledema.
+- Other neuro-ophthalmic disorders.
+
+### I. Ocular Trauma and Emergencies
+
+- Blunt ocular trauma.
+- Penetrating ocular injury.
+- Chemical eye injury.
+- Corneal foreign body.
+- Hyphema.
+- Traumatic retinal detachment.
+- Orbital injury.
+- Other ocular trauma.
+
+### J. Uveitis and Inflammatory Diseases
+
+- Anterior uveitis.
+- Intermediate uveitis.
+- Posterior uveitis.
+- Panuveitis.
+- Scleritis.
+- Episcleritis.
+- Other inflammatory eye diseases.
+
+### Diagnosis Management Requirements
+
+For every diagnosis, support:
+
+- Arabic name.
+- English name.
+- Medical category.
+- Optional ICD-10 code.
+- Optional description.
+- Active/inactive status.
+
+Allow authorized administrators to:
+
+- Add new diagnoses.
+- Edit diagnosis names and descriptions.
+- Add new categories.
+- Search and filter diagnoses.
+- Activate or deactivate catalog entries.
+
+Never delete diagnoses already used in historical medical records. Deactivate them instead.
+
+Allow multiple diagnoses per patient and per visit.
+
+Support right eye, left eye, both eyes, or systemic/no specific eye where applicable.
+
+Allow the doctor to specify primary and secondary diagnoses.
+
+These catalog entries are selectable clinical terminology, not automatic diagnostic conclusions.
+
+# 6. OPHTHALMOLOGICAL EXAMINATION SYSTEM
+
+Create structured examination forms designed specifically for ophthalmology.
+
+The doctor must be able to record findings separately for:
+
+- Right eye (OD).
+- Left eye (OS).
+- Both eyes (OU), when appropriate.
+
+### A. Visual Acuity
+
+Support:
+
+- Uncorrected distance visual acuity.
+- Corrected distance visual acuity.
+- Near visual acuity.
+- Presenting visual acuity.
+- Best corrected visual acuity (BCVA).
+- Pinhole visual acuity.
+- Visual acuity with glasses.
+- Visual acuity with contact lenses.
+
+Support standard recording formats such as:
+
+- 6/6.
+- 6/9.
+- 6/12.
+- 6/18.
+- 6/24.
+- 6/36.
+- 6/60.
+- Counting fingers.
+- Hand movements.
+- Light perception.
+- No light perception.
+
+Allow custom values and notes.
+
+Store the eye, measurement type, date, and responsible examiner.
+
+Do not convert or interpret visual acuity values incorrectly.
+
+### B. Refraction Measurements
+
+Provide structured fields for:
+
+- Sphere (SPH).
+- Cylinder (CYL).
+- Axis.
+- Spherical equivalent, if calculated safely.
+- Add power.
+- Prism, where applicable.
+- Distance visual acuity.
+- Near visual acuity.
+
+Separate OD and OS.
+
+Support:
+
+- Objective refraction.
+- Subjective refraction.
+- Cycloplegic refraction.
+- Final prescription.
+
+Allow saving multiple refraction measurements over time.
+
+### C. Intraocular Pressure (IOP)
+
+Record separately for each eye:
+
+- Right eye IOP.
+- Left eye IOP.
+- Measurement value in mmHg.
+- Measurement date and time.
+- Measurement method.
+
+Methods may include:
+
+- Goldmann applanation tonometry.
+- Non-contact tonometry.
+- Rebound tonometry.
+- Other methods.
+
+Allow recording notes and examiner information.
+
+Do not automatically diagnose glaucoma from IOP values.
+
+### D. Slit Lamp Examination
+
+Provide structured fields for:
+
+- Lids and lashes.
+- Conjunctiva.
+- Cornea.
+- Anterior chamber.
+- Iris.
+- Pupil.
+- Lens.
+- Other anterior segment findings.
+
+Allow structured selections and free-text findings for each eye.
+
+### E. Fundus Examination
+
+Include:
+
+- Optic disc.
+- Cup-to-disc ratio.
+- Macula.
+- Retinal vessels.
+- Peripheral retina.
+- Vitreous.
+- Other fundus findings.
+
+Record OD and OS separately.
+
+Allow optional fundus image attachments.
+
+### F. Additional Clinical Examination
+
+Support optional fields for:
+
+- Extraocular movements.
+- Pupillary reactions.
+- Color vision.
+- Visual fields.
+- Ocular alignment.
+- Cover test.
+- Corneal sensation.
+- Tear film evaluation.
+- Other doctor-defined examinations.
+
+Allow doctors to add additional examination fields without changing the application structure.
+
+# 7. MEDICAL INVESTIGATIONS AND IMAGING CATALOG
+
+Create a comprehensive searchable catalog of ophthalmology investigations.
+
+Organize by category.
+
+### A. Ophthalmic Imaging
+
+Include:
+
+- OCT Macula.
+- OCT Optic Nerve.
+- OCT RNFL.
+- OCT Angiography (OCTA).
+- Fundus Photography.
+- Fundus Fluorescein Angiography (FFA).
+- Indocyanine Green Angiography (ICG).
+- B-scan Ultrasonography.
+- A-scan Ultrasonography.
+- Ultrasound Biomicroscopy (UBM).
+- Corneal Topography.
+- Corneal Tomography.
+- Pentacam.
+- Anterior Segment OCT.
+- Pachymetry.
+- Specular Microscopy.
+- Biometry.
+- Optical Biometry.
+- Keratometry.
+- Visual Field Testing.
+- Humphrey Visual Field.
+- Goldmann Perimetry.
+- Retinal Imaging.
+- Other imaging studies.
+
+### B. Functional and Diagnostic Tests
+
+Include:
+
+- Electroretinography (ERG).
+- Multifocal ERG.
+- Visual Evoked Potential (VEP).
+- Electrooculography (EOG).
+- Color Vision Testing.
+- Contrast Sensitivity.
+- Schirmer Test.
+- Tear Break-Up Time (TBUT).
+- Fluorescein Staining.
+- Amsler Grid.
+- Other ophthalmic tests.
+
+### C. General Laboratory Investigations
+
+Include selectable examples:
+
+- Complete Blood Count (CBC).
+- Blood Glucose.
+- HbA1c.
+- Kidney Function Tests.
+- Liver Function Tests.
+- Lipid Profile.
+- ESR.
+- CRP.
+- Coagulation Profile.
+- PT.
+- INR.
+- aPTT.
+- Electrolytes.
+- Thyroid Function Tests.
+- Urine Analysis.
+- Other laboratory investigations.
+
+Allow adding new tests and categories.
+
+### Investigation Record Requirements
+
+Each investigation must support:
+
+- Test name.
+- Category.
+- Related patient.
+- Related visit.
+- Related diagnosis.
+- Ordering doctor.
+- Request date.
+- Test date.
+- Result.
+- Result unit, when applicable.
+- Reference range, when applicable.
+- Interpretation notes.
+- Attached report or image.
+- Status: requested, scheduled, completed, cancelled.
+
+For imaging, allow attaching PDF reports and supported image files.
+
+Preserve previous test results.
+
+Never replace an old result when a new test is recorded.
+
+# 8. OPHTHALMOLOGY MEDICATION CATALOG
+
+Create a searchable and categorized medication catalog focused on ophthalmology.
+
+Do not rely on a small static list.
+
+Seed the catalog with common ophthalmic medication examples, including generic names and available brand names where verified.
+
+### A. Artificial Tears and Lubricants
+
+Examples:
+
+- Carboxymethylcellulose.
+- Hypromellose.
+- Sodium Hyaluronate.
+- Polyvinyl Alcohol.
+- Lubricating Eye Gels.
+- Lubricating Eye Ointments.
+
+### B. Antibiotics
+
+Examples:
+
+- Moxifloxacin.
+- Tobramycin.
+- Ofloxacin.
+- Ciprofloxacin.
+- Chloramphenicol.
+- Erythromycin.
+- Other ophthalmic antibiotics.
+
+### C. Anti-inflammatory and Steroid Medications
+
+Examples:
+
+- Prednisolone Acetate.
+- Dexamethasone.
+- Fluorometholone.
+- Loteprednol.
+- Ketorolac.
+- Bromfenac.
+- Nepafenac.
+- Other ophthalmic anti-inflammatory medications.
+
+### D. Anti-glaucoma Medications
+
+Examples:
+
+- Timolol.
+- Brimonidine.
+- Dorzolamide.
+- Brinzolamide.
+- Latanoprost.
+- Travoprost.
+- Bimatoprost.
+- Tafluprost.
+- Netarsudil.
+- Combination glaucoma medications.
+
+### E. Antiallergic Medications
+
+Examples:
+
+- Olopatadine.
+- Ketotifen.
+- Azelastine.
+- Other ophthalmic antiallergic medications.
+
+### F. Antiviral and Antifungal Medications
+
+Examples:
+
+- Acyclovir.
+- Ganciclovir.
+- Natamycin.
+- Other relevant ophthalmic antivirals and antifungals.
+
+### G. Mydriatics and Cycloplegics
+
+Examples:
+
+- Tropicamide.
+- Cyclopentolate.
+- Atropine.
+- Phenylephrine.
+
+### H. Other Ophthalmic Medication Categories
+
+Include expandable categories for:
+
+- Local anesthetics.
+- Diagnostic eye drops.
+- Miotics.
+- Hyperosmotic agents.
+- Postoperative medications.
+- Other ophthalmology-related medications.
+
+### Medication Catalog Management
+
+Each medication entry should support:
+
+- Generic name.
+- Arabic display name.
+- English name.
+- Brand name, if verified.
+- Active ingredient.
+- Medication category.
+- Dosage form.
+- Concentration.
+- Route of administration.
+- Active/inactive status.
+
+Allow authorized administrators to add, edit, search, and deactivate medications.
+
+Do not hardcode medication prices as clinical data.
+
+Do not invent brand names, concentrations, or formulations.
+
+# 9. PRESCRIPTION AND TREATMENT MANAGEMENT
+
+Allow the doctor to create a prescription linked to the patient's medical visit.
+
+For each prescribed medication, support:
+
+- Medication selection.
+- Concentration.
+- Dosage.
+- Number of drops or units.
+- Eye: OD / OS / OU / Other route.
+- Frequency.
+- Duration.
+- Start date.
+- End date.
+- Special instructions.
+- Doctor's notes.
+
+Support multiple medications in one prescription.
+
+Allow doctors to add a medication manually if it is not in the catalog, subject to appropriate permissions.
+
+Include allergy warnings based on recorded patient allergies.
+
+Do not automatically prescribe medications or determine doses.
+
+The treating doctor must review and authorize every prescription.
+
+Preserve prescription history and never silently overwrite a previously issued prescription.
+
+# 10. MEDICAL PROCEDURES CATALOG
+
+Create a comprehensive categorized ophthalmology procedures catalog.
+
+Include examples such as:
+
+### A. Cataract Procedures
+
+- Phacoemulsification.
+- Manual Small Incision Cataract Surgery (MSICS).
+- Extracapsular Cataract Extraction (ECCE).
+- Intracapsular Cataract Extraction (ICCE).
+- Intraocular Lens Implantation.
+- Secondary IOL Implantation.
+- YAG Laser Capsulotomy.
+
+### B. Refractive Surgery
+
+- LASIK.
+- Femto-LASIK.
+- PRK.
+- TransPRK.
+- SMILE.
+- Refractive Lens Exchange.
+- Other refractive procedures.
+
+### C. Retina and Vitreous Procedures
+
+- Pars Plana Vitrectomy.
+- Intravitreal Injection.
+- Retinal Laser Photocoagulation.
+- Panretinal Photocoagulation.
+- Retinal Detachment Repair.
+- Scleral Buckling.
+- Membrane Peeling.
+- Other vitreoretinal procedures.
+
+### D. Glaucoma Procedures
+
+- Trabeculectomy.
+- Glaucoma Drainage Device Implantation.
+- Laser Peripheral Iridotomy.
+- Selective Laser Trabeculoplasty.
+- Other glaucoma procedures.
+
+### E. Corneal Procedures
+
+- Corneal Cross-Linking.
+- Keratoplasty.
+- Penetrating Keratoplasty.
+- DALK.
+- DSAEK.
+- DMEK.
+- Pterygium Excision.
+- Other corneal procedures.
+
+### F. Strabismus and Pediatric Procedures
+
+- Strabismus Surgery.
+- Extraocular Muscle Surgery.
+- Other pediatric ophthalmic procedures.
+
+### G. Eyelid and Oculoplastic Procedures
+
+- Ptosis Repair.
+- Blepharoplasty.
+- Entropion Repair.
+- Ectropion Repair.
+- Chalazion Excision.
+- Other oculoplastic procedures.
+
+### H. Other Procedures
+
+Allow expandable categories and administrator-managed custom procedures.
+
+For each procedure, support:
+
+- Arabic name.
+- English name.
+- Category.
+- Description.
+- Related specialty.
+- Active/inactive status.
+
+Do not delete historical procedures that have already been used.
+
+# 11. DOCTOR'S CLINICAL NOTES
+
+Create a dedicated clinical notes area within every medical visit.
+
+Support:
+
+- Chief complaint.
+- History of present illness.
+- Examination findings.
+- Clinical assessment.
+- Primary diagnosis.
+- Secondary diagnoses.
+- Treatment plan.
+- Prescriptions.
+- Recommended investigations.
+- Recommended procedures.
+- Follow-up instructions.
+- Additional free-text notes.
+
+Allow doctors to save drafts and finalize notes.
+
+Once a medical note is finalized, preserve its original content.
+
+Corrections must be recorded as amendments with user ID, date, time, and reason.
+
+Do not silently overwrite signed or finalized medical notes.
+
+# 12. MEDICAL VISIT HISTORY AND TIMELINE
+
+Create a chronological medical timeline for every patient.
+
+Display:
+
+- Previous consultations.
+- Appointment date.
+- Attending doctor.
+- Chief complaint.
+- Diagnoses.
+- Visual acuity measurements.
+- IOP readings.
+- Examinations.
+- Investigations.
+- Prescriptions.
+- Medical procedures.
+- Operations.
+- Follow-up visits.
+- Attached medical reports.
+
+Allow authorized doctors to review previous medical visits before recording a new visit.
+
+Each new visit must create a new clinical encounter record.
+
+Never overwrite the medical findings of a previous visit.
+
+# 13. MEDICAL ATTACHMENTS
+
+Allow authorized users to attach:
+
+- OCT reports.
+- Fundus images.
+- Visual field reports.
+- Corneal topography.
+- Pentacam reports.
+- Ultrasound reports.
+- Laboratory results.
+- Medical prescriptions.
+- External medical reports.
+- PDF documents.
+- Supported medical images.
+
+Requirements:
+
+- Store files securely using the existing storage architecture where possible.
+- Link each attachment to the correct patient and medical visit.
+- Support file categories and descriptions.
+- Record uploader, upload date, and related doctor.
+- Provide controlled viewing and downloading.
+- Restrict access based on employee permissions.
+- Never expose private medical files through public URLs.
+- Use secure access controls and signed URLs where appropriate.
+- Validate file types and file sizes.
+
+Do not delete an attachment simply because it is replaced by a newer document.
+
+# 14. INTEGRATION WITH EXISTING APPOINTMENTS
+
+The EMR must be directly integrated with the existing booking and appointments module.
+
+### Required Workflow
+
+1. A patient books an appointment online or through an employee.
+2. The appointment remains in the existing booking system.
+3. When the patient attends, the authorized doctor or employee opens the existing patient record.
+4. The doctor opens the patient's existing medical record.
+5. A new medical visit/encounter is created and linked to that appointment.
+6. The doctor records examination findings, diagnoses, measurements, investigations, and treatment.
+7. The new encounter becomes part of the patient's medical history.
+
+### Critical Rules
+
+- Do not create a new patient record for every appointment.
+- Do not create a new appointment from the EMR automatically.
+- Do not modify existing appointment status rules.
+- Do not mark appointments as completed simply because a medical record was opened.
+- Allow authorized users to open the patient's EMR directly from the existing appointment details.
+- Preserve existing appointment data and workflows.
+
+If a patient has an appointment without a medical encounter, it must not be treated as a completed clinical visit.
+
+# 15. INTEGRATION WITH THE EXISTING SURGICAL OPERATIONS REGISTER
+
+Connect the EMR to the EXISTING surgical operations module.
+
+Do not create a separate operations system.
+
+### Integration Requirements
+
+- Display the patient's previous and upcoming operations inside the EMR timeline.
+- Allow authorized doctors to open the associated operation record.
+- Link operation indications and diagnoses to the relevant medical encounter.
+- Link preoperative examinations and investigations to the operation.
+- Link postoperative notes and follow-up visits to the original operation.
+- Display operation date, operating doctor, procedure, and status.
+- Preserve the existing operation record and its unique identifier.
+
+### Critical Rules
+
+- The EMR must not create duplicate operations.
+- The existing operations module remains responsible for operation scheduling and operational status.
+- The EMR remains responsible for the clinical medical record.
+- Synchronize relationships using existing database IDs.
+- Do not modify the existing operation workflow.
+
+# 16. PRINTING AND MEDICAL REPORT GENERATION
+
+Add professional printing functionality to the EMR.
+
+Allow authorized users to print:
+
+### A. Complete Patient Medical File
+
+Include:
+
+- Patient information.
+- Medical history.
+- Diagnoses.
+- Visit history.
+- Examination findings.
+- Visual acuity.
+- Refraction measurements.
+- IOP measurements.
+- Investigations and results.
+- Prescriptions.
+- Medical procedures.
+- Operation history.
+- Follow-up records.
+- Doctor's notes.
+
+### B. Individual Medical Visit Report
+
+Include only the selected encounter's medical information.
+
+### C. Medical Prescription
+
+Generate a clean, printable prescription containing:
+
+- Patient information.
+- Doctor information.
+- Medication names.
+- Dosages.
+- Frequency.
+- Duration.
+- Instructions.
+- Prescription date.
+
+### D. Investigation Request
+
+Generate a printable list of requested tests and imaging.
+
+### E. Medical Summary
+
+Generate a concise summary of the patient's relevant medical history and active conditions.
+
+### Printing Requirements
+
+- Support Arabic RTL layout.
+- Use the existing clinic branding and logo where already available.
+- Use a clean A4 print layout.
+- Ensure Arabic text renders correctly.
+- Do not expose internal system IDs unnecessarily.
+- Include doctor identity and signature area where appropriate.
+- Respect access permissions before generating or downloading a report.
+
+Printing must not change the existing application layout or design.
+
+# 17. EMPLOYEE PERMISSIONS INTEGRATION
+
+Add the new section to the existing Employee Permissions interface under:
+
+**الملف الطبي الإلكتروني**
+
+Create granular permissions, reusing existing permission keys where applicable.
+
+Suggested permission keys:
+
+- emr_view
+- emr_create
+- emr_edit
+- emr_view_patient_history
+- emr_manage_medical_history
+- emr_manage_diagnoses
+- emr_manage_examinations
+- emr_manage_visual_acuity
+- emr_manage_refraction
+- emr_manage_iop
+- emr_manage_investigations
+- emr_manage_lab_results
+- emr_manage_prescriptions
+- emr_manage_medications_catalog
+- emr_manage_procedures_catalog
+- emr_manage_clinical_notes
+- emr_finalize_clinical_notes
+- emr_manage_attachments
+- emr_view_operations_history
+- emr_print
+- emr_export
+- emr_manage_catalogs
+- emr_manage_settings
+
+### Permission Rules
+
+- Do not grant all permissions to all employees.
+- Preserve all existing employee roles.
+- Doctors should receive only the medical permissions assigned to their role.
+- Reception employees must not automatically access confidential clinical notes or prescriptions.
+- Employees with administrative access must still follow medical data access restrictions.
+- Enforce permissions on both frontend and backend/database levels.
+- Use Supabase RLS policies to prevent unauthorized medical record access.
+
+# 18. MEDICAL RECORD VERSIONING AND AUDIT LOG
+
+Medical records must be reliable and traceable.
+
+Track:
+
+- Record creation.
+- Record modification.
+- Diagnosis additions.
+- Examination updates.
+- Prescription creation.
+- Prescription amendments.
+- Investigation results.
+- Attachment uploads.
+- Clinical note finalization.
+- Printing and exporting, where appropriate.
+
+Store:
+
+- User ID.
+- Action type.
+- Timestamp.
+- Previous value.
+- New value.
+- Reason for correction, where required.
+
+Finalized medical notes and historical clinical measurements must not be silently overwritten.
+
+Use an amendment/versioning mechanism.
+
+# 19. MEDICAL CATALOG MANAGEMENT
+
+Add an authorized catalog management interface inside the EMR.
+
+Administrators must be able to manage:
+
+- Diagnosis categories and diagnoses.
+- Ophthalmic examinations.
+- Imaging and investigations.
+- Laboratory tests.
+- Medications.
+- Medication categories.
+- Medical procedures.
+- Clinical note templates.
+
+Every catalog must support:
+
+- Arabic name.
+- English name, when available.
+- Category.
+- Description.
+- Optional medical code.
+- Active/inactive status.
+- Search and filtering.
+
+### Critical Catalog Rules
+
+1. Provide a broad initial ophthalmology catalog.
+2. Make all catalogs expandable.
+3. Allow authorized users to add missing items.
+4. Avoid duplicate entries.
+5. Preserve previously used catalog items in historical records.
+6. Never automatically delete historical catalog data.
+7. Do not fabricate medication concentrations, clinical codes, or medical recommendations.
+8. Keep clinical catalogs separate from actual patient diagnoses, prescriptions, and examination results.
+
+The system must support future catalog expansion without code changes.
+
+# 20. DATABASE ARCHITECTURE AND SUPABASE SECURITY
+
+Inspect the existing database before adding any tables.
+
+Reuse existing patient, doctor, appointment, operation, and employee identifiers.
+
+Suggested logical entities, only if equivalent structures do not already exist:
+
+- medical_records
+- medical_encounters
+- patient_medical_history
+- medical_diagnoses
+- ophthalmic_examinations
+- visual_acuity_measurements
+- refraction_measurements
+- intraocular_pressure_measurements
+- medical_investigations
+- medical_investigation_results
+- medical_prescriptions
+- prescription_items
+- medical_catalogs
+- medical_procedures
+- medical_attachments
+- clinical_notes
+- medical_record_audit_logs
+
+These are suggested logical entities, NOT mandatory table names.
+
+Do not create redundant tables if the current database already contains equivalent structures.
+
+### Database Requirements
+
+- Use additive migrations only.
+- Preserve all existing data.
+- Use existing patient IDs.
+- Use existing appointment IDs.
+- Use existing operation IDs.
+- Use appropriate foreign keys and indexes.
+- Prevent duplicate medical encounters for the same appointment unless explicitly permitted.
+- Support multiple medical encounters for a patient over time.
+- Use transactional operations where multiple related records must be saved together.
+- Apply strict Supabase RLS policies.
+- Protect sensitive clinical data.
+- Never rely on frontend-only authorization.
+
+# 21. MEDICAL SAFETY AND DATA VALIDATION
+
+This system is a medical documentation and management tool.
+
+It must not act as an autonomous diagnostic or prescribing system.
+
+Mandatory safeguards:
+
+- Do not automatically diagnose diseases from measurements.
+- Do not automatically prescribe medications.
+- Do not generate treatment decisions without doctor approval.
+- Do not infer missing clinical values.
+- Do not silently change a doctor's recorded findings.
+- Do not overwrite previous examination results.
+- Validate measurement units and values.
+- Display warnings for missing or inconsistent information where appropriate.
+- Preserve the identity of the doctor who recorded or approved each clinical entry.
+- Clearly distinguish draft notes from finalized clinical records.
+
+Only authorized medical professionals may finalize clinical notes and prescriptions according to the configured permissions.
+
+# 22. SEARCH AND PATIENT RECORD ACCESS
+
+Enhance the existing patient search experience without changing its current behavior.
+
+Allow authorized users to locate medical records by:
+
+- Patient name.
+- Patient file number.
+- Phone number.
+- Doctor.
+- Diagnosis.
+- Visit date.
+- Operation reference.
+
+Search results must respect the current user's access permissions.
+
+Do not expose medical details in search results to users who are not authorized to view them.
+
+# 23. PERFORMANCE AND USABILITY
+
+- Support patients with long medical histories.
+- Load medical history efficiently.
+- Use pagination or lazy loading for large records.
+- Avoid loading all attachments and images at once.
+- Keep the system responsive on desktop and mobile.
+- Prevent accidental duplicate submissions.
+- Provide clear saving and error states.
+- Preserve unsaved clinical notes when possible.
+- Use the existing project's form validation and notification patterns.
+
+# 24. REGRESSION TESTING
+
+Before completing implementation, verify:
+
+1. Existing patient management remains unchanged.
+2. Existing appointment creation and management remain unchanged.
+3. Existing operation management remains unchanged.
+4. Existing payment and accounting workflows remain unchanged.
+5. Existing employee permissions continue functioning.
+6. Existing dashboard navigation remains intact.
+7. A single patient can have one unified medical record.
+8. Multiple medical encounters can be recorded over time.
+9. OD and OS measurements are stored separately.
+10. Visual acuity values are preserved accurately.
+11. IOP values and measurement methods are stored correctly.
+12. Diagnoses can be added and selected.
+13. Medical catalogs can be expanded.
+14. Prescriptions are linked to the correct patient and visit.
+15. Investigation results are preserved.
+16. Medical attachments are securely stored and accessed.
+17. Appointments link to the correct medical encounters.
+18. Operations link to the correct medical records.
+19. Medical reports print correctly in Arabic.
+20. Finalized notes cannot be silently overwritten.
+21. Employee permissions are enforced.
+22. Supabase RLS policies work correctly.
+23. Realtime functionality remains intact.
+24. No duplicate patient, appointment, or operation records are created.
+
+# 25. FINAL IMPLEMENTATION RULE
+
+Do not rebuild the project.
+
+Do not redesign the application.
+
+Do not modify unrelated modules.
+
+First inspect the existing codebase and database.
+
+Then implement the EMR as a focused, minimal, backward-compatible enhancement using existing components and relationships.
+
+If a requested feature conflicts with an existing workflow or database constraint, preserve the existing working behavior and report the conflict before making a destructive change.
+
+Do not claim successful implementation until the changes have actually been completed and tested.
+
+# FINAL ACCEPTANCE CRITERIA
+
+The implementation is complete only when:
+
+1. A new Admin Dashboard section named "الملف الطبي الإلكتروني" is available.
+2. The section appears in the existing Employee Permissions interface.
+3. Every patient has one unified longitudinal medical record.
+4. The system supports ophthalmology-specific diagnoses and expandable diagnosis catalogs.
+5. The system supports ophthalmic examinations, visual acuity, refraction, and IOP.
+6. Medical investigations, imaging, laboratory tests, and results are supported.
+7. An expandable ophthalmology medication catalog is available.
+8. Prescriptions and treatment plans are linked to medical visits.
+9. Medical procedures and surgical history are documented.
+10. Doctor's notes and follow-up visits are preserved.
+11. Medical attachments have controlled access.
+12. Complete medical files and individual reports can be printed.
+13. The EMR is linked to existing appointments and the existing surgical operations register.
+14. All historical data remains intact.
+15. Existing project design, architecture, and unrelated functionality remain unchanged.
+
+**ONE EXISTING APPLICATION. ONE UNIFIED PATIENT MEDICAL RECORD. FULL OPHTHALMOLOGY SUPPORT. MINIMUM SAFE PATCH. ZERO UNRELATED CHANGES.**
