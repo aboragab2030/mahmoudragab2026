@@ -2,9 +2,10 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   browserPopupRedirectResolver,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithRedirect,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -38,7 +39,7 @@ const mapFirebaseDriveAuthError = (error: unknown): Error => {
 
   if (code === 'auth/popup-closed-by-user' || message.includes('auth/popup-closed-by-user')) {
     return new Error(
-      'تم إغلاق نافذة تسجيل الدخول بحساب Google قبل إتمام الربط. يرجى المحاولة مرة أخرى وعدم إغلاق النافذة المنبثقة، والتأكد من السماح بالنوافذ المنبثقة في المتصفح.',
+      'تم إغلاق عملية تسجيل الدخول بحساب Google قبل إتمام الربط. يرجى المحاولة مرة أخرى.',
     );
   }
   if (code === 'auth/cancelled-popup-request' || message.includes('auth/cancelled-popup-request')) {
@@ -63,23 +64,55 @@ const mapFirebaseDriveAuthError = (error: unknown): Error => {
   return error instanceof Error ? error : new Error('تعذر تسجيل الدخول بحساب Google.');
 };
 
+let redirectResultPromise: Promise<void> | null = null;
+
+// After the redirect flow returns to the page, harvest the OAuth access token once.
+const captureRedirectResult = (): Promise<void> => {
+  if (!redirectResultPromise) {
+    redirectResultPromise = getRedirectResult(auth, browserPopupRedirectResolver)
+      .then((result) => {
+        if (!result) return;
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          cachedAccessToken = credential.accessToken;
+        }
+      })
+      .catch((error) => {
+        redirectResultPromise = null;
+        throw mapFirebaseDriveAuthError(error);
+      });
+  }
+  return redirectResultPromise;
+};
+
 export const initGoogleDriveAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void,
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.();
-      }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.();
-    }
-  });
+  let unsubscribe: () => void = () => undefined;
+  let cancelled = false;
+  captureRedirectResult()
+    .catch(() => undefined)
+    .then(() => {
+      if (cancelled) return;
+      unsubscribe = onAuthStateChanged(auth, (user: User | null) => {
+        if (user) {
+          if (cachedAccessToken) {
+            onAuthSuccess?.(user, cachedAccessToken);
+          } else if (!isSigningIn) {
+            cachedAccessToken = null;
+            onAuthFailure?.();
+          }
+        } else {
+          cachedAccessToken = null;
+          onAuthFailure?.();
+        }
+      });
+    });
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
 };
 
 export const signInWithGoogleDrive = async (): Promise<{
@@ -93,13 +126,15 @@ export const signInWithGoogleDrive = async (): Promise<{
   isSigningIn = true;
   inFlightSignIn = (async () => {
     try {
-      const result = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (!credential?.accessToken) {
-        throw new Error('تعذر الحصول على تصريح الوصول لخدمة Google Drive.');
+      await captureRedirectResult();
+      if (cachedAccessToken && auth.currentUser) {
+        return { user: auth.currentUser, accessToken: cachedAccessToken };
       }
-      cachedAccessToken = credential.accessToken;
-      return { user: result.user, accessToken: cachedAccessToken };
+      // Full-page redirect instead of a popup: popups are blocked inside sandboxed
+      // preview iframes, redirects are not.
+      await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+      // The page navigates away; execution normally never reaches here.
+      throw new Error('جاري تحويلك إلى صفحة تسجيل الدخول بحساب Google…');
     } catch (error) {
       throw mapFirebaseDriveAuthError(error);
     } finally {
