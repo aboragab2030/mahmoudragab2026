@@ -46,6 +46,7 @@ export interface BookingRuleValidationInput {
   workingHours: { weekdays: string; friday: string };
   excludeBookingId?: number;
   todayStr?: string;
+  allowSameDay?: boolean;
   serverDayFull?: boolean;
   serverHourFull?: boolean;
 }
@@ -232,7 +233,7 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
   }
 
   // Overridable clinic scheduling / capacity / policy rules (staff with permission + reason can override)
-  if (input.date === todayStr) {
+  if (input.date === todayStr && !input.allowSameDay) {
     return {
       ok: false,
       code: 'SAME_DAY',

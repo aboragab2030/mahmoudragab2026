@@ -24,9 +24,9 @@ const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأرب
 /** Arabic weekday name for a YYYY-MM-DD date. */
 export const arabicWeekday = (dateStr: string): string => AR_DAYS[weekdayOf(dateStr)] ?? '';
 
-/** Upcoming dates only (strictly after today in Cairo), sorted ascending. */
-export const upcomingDates = (dates: string[], today: string = cairoTodayStr()): string[] =>
-  [...new Set(dates)].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d > today).sort();
+/** Upcoming dates only (strictly after today in Cairo), sorted ascending. Pass includeToday for staff same-day booking. */
+export const upcomingDates = (dates: string[], today: string = cairoTodayStr(), includeToday = false): string[] =>
+  [...new Set(dates)].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && (d > today || (includeToday && d === today))).sort();
 
 /** Keep a valid selection, otherwise select the first offered date (never an unlisted day). */
 export const resolveBookingDate = (selected: string, available: string[]): string =>

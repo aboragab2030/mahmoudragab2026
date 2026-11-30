@@ -161,7 +161,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setNotes('');
     setDoctorId(doctors[0]?.id || 0);
     setService(services[0]?.title || '');
-    const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr);
+    const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr, true);
     setDate(firstDates[0] || '');
     setTime('');
     setBookingType('cash');
@@ -178,8 +178,9 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     [doctors, doctorId],
   );
 
+  // Staff can book same-day appointments; the public site cannot.
   const doctorDates = useMemo(
-    () => upcomingDates(selectedDoctor?.availableDates || [], todayStr),
+    () => upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(d => d >= todayStr),
     [selectedDoctor, todayStr],
   );
 
@@ -211,6 +212,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         bookings,
         workingHours,
         todayStr,
+        allowSameDay: true,
       }),
     [
       patientName,
@@ -248,7 +250,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   const handleDoctorChange = (nextId: number) => {
     setDoctorId(nextId);
     const nextDoc = doctors.find((d) => d.id === nextId);
-    const valid = upcomingDates(nextDoc?.availableDates || [], todayStr);
+    const valid = upcomingDates(nextDoc?.availableDates || [], todayStr, true);
     if (!valid.includes(date)) {
       setDate(valid[0] || '');
     }
