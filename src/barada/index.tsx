@@ -2130,6 +2130,65 @@ const AiAssistant = ({ language }: { language: 'ar' | 'en' }) => {
   );
 };
 
+const ADMIN_NAVIGATION_GROUPS = [
+  {
+    id: 'overview-group', titleAr: 'الرئيسية والإدارة', titleEn: 'Overview & Management', icon: LayoutDashboard,
+    items: [
+      { id: 'overview', labelAr: 'نظرة عامة', labelEn: 'Overview', icon: Eye },
+      { id: 'patient-stats', labelAr: 'إحصائيات المرضى', labelEn: 'Patient Statistics', icon: PieChart },
+      { id: 'intelligence', labelAr: 'الذكاء الإداري', labelEn: 'Management Intelligence', icon: Brain },
+    ],
+  },
+  {
+    id: 'clinical-group', titleAr: 'المرضى والرعاية الطبية', titleEn: 'Patients & Clinical Care', icon: Stethoscope,
+    items: [
+      { id: 'doctors', labelAr: 'الأطباء', labelEn: 'Doctors', icon: Users },
+      { id: 'emr', labelAr: 'الملف الطبي الإلكتروني', labelEn: 'Electronic Medical Records', icon: Stethoscope },
+      { id: 'operations', labelAr: 'سجل العمليات', labelEn: 'Operations', icon: Scissors },
+    ],
+  },
+  {
+    id: 'workflow-group', titleAr: 'الحجوزات والتشغيل', titleEn: 'Bookings & Operations', icon: CalendarDays,
+    items: [
+      { id: 'bookings', labelAr: 'الحجوزات', labelEn: 'Bookings', icon: CalendarDays },
+      { id: 'reminders', labelAr: 'التذكيرات', labelEn: 'Reminders', icon: Smartphone },
+      { id: 'contact-logs', labelAr: 'سجل الاتصالات', labelEn: 'Contact Logs', icon: History },
+    ],
+  },
+  {
+    id: 'finance-group', titleAr: 'الإدارة المالية', titleEn: 'Finance', icon: Landmark,
+    items: [
+      { id: 'payments', labelAr: 'المدفوعات', labelEn: 'Payments', icon: CreditCard },
+      { id: 'accounting', labelAr: 'الحسابات', labelEn: 'Accounting', icon: Landmark },
+      { id: 'paymob-settings', labelAr: 'إعدادات الدفع الإلكتروني', labelEn: 'Online Payment Settings', icon: Wallet },
+    ],
+  },
+  {
+    id: 'growth-group', titleAr: 'التسويق والشراكات', titleEn: 'Marketing & Partnerships', icon: Handshake,
+    items: [
+      { id: 'partners', labelAr: 'شركاء النجاح', labelEn: 'Partners of Success', icon: Building2 },
+      { id: 'services', labelAr: 'الخدمات الطبية', labelEn: 'Medical Services', icon: LayoutTemplate },
+      { id: 'offers', labelAr: 'إدارة العروض', labelEn: 'Offers Management', icon: Tag },
+      { id: 'medical-videos', labelAr: 'مكتبة الفيديوهات الطبية', labelEn: 'Medical Video Library', icon: Video },
+      { id: 'hero-images', labelAr: 'الصور', labelEn: 'Images', icon: ImageIcon },
+    ],
+  },
+  {
+    id: 'quality-group', titleAr: 'الجودة وتجربة المريض', titleEn: 'Quality & Patient Experience', icon: Star,
+    items: [
+      { id: 'general-evaluation', labelAr: 'التقييم العام', labelEn: 'General Evaluation', icon: Star },
+    ],
+  },
+  {
+    id: 'system-group', titleAr: 'إدارة النظام', titleEn: 'System Administration', icon: Settings,
+    items: [
+      { id: 'users', labelAr: 'المستخدمين', labelEn: 'Users', icon: UserCog },
+      { id: 'settings', labelAr: 'الإعدادات', labelEn: 'Settings', icon: Settings },
+      { id: 'backup', labelAr: 'النسخ الاحتياطي', labelEn: 'Backup & Restore', icon: Database },
+    ],
+  },
+] as const;
+
 const AdminPanel = ({ 
   doctors, setDoctors, users, setUsers, currentUser, currentUserUuid, allBookings, setBookings, operations, setOperations,
   onCancelBooking, onConfirmBooking, onEditBooking, onDeleteBooking, onCreateStaffBooking, onSendReminder,
@@ -2144,6 +2203,18 @@ const AdminPanel = ({
   };
   
   const [activeTab, setActiveTab] = useState<DashboardSection>('overview');
+  const [expandedNavigationGroups, setExpandedNavigationGroups] = useState<string[]>(['overview-group']);
+  const activeNavigationGroupId = ADMIN_NAVIGATION_GROUPS.find(group =>
+    group.items.some(item => item.id === activeTab)
+  )?.id;
+
+  useEffect(() => {
+    if (!activeNavigationGroupId) return;
+    setExpandedNavigationGroups(previous =>
+      previous.includes(activeNavigationGroupId) ? previous : [...previous, activeNavigationGroupId]
+    );
+  }, [activeNavigationGroupId]);
+
   const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
   const [contactLogs, setContactLogs] = useState<any[]>([]);
   const [contactLogsLoading, setContactLogsLoading] = useState(false);
@@ -2778,31 +2849,65 @@ const handlePrint = (title: string, contentHtml: string) => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col lg:flex-row gap-8">
             <aside className="lg:w-72 shrink-0">
-                <div className="sticky top-24 bg-white rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)] p-4 md:p-5 space-y-1 overflow-hidden">
-                    <div className="flex items-center gap-3 px-3 py-4 mb-3 border-b border-[#DFEAF0]"><div className="p-2.5 bg-gradient-to-br from-[#087F8C] to-[#1769AA] rounded-xl text-white shadow-sm"><LayoutDashboard size={22} /></div><div><h2 className="text-lg font-black text-[#172B3A] leading-none">{t.controlPanel}</h2><p className="text-[10px] text-[#718394] font-bold mt-1 uppercase tracking-widest">Barada EMS</p></div></div>
-                    {canAccessSection(currentUser, 'overview') && (<button onClick={() => setActiveTab('overview')} className={tabClass('overview')}><Eye size={18} /> نظرة عامة</button>)}
-                    {canAccessSection(currentUser, 'doctors') && (<button onClick={() => setActiveTab('doctors')} className={tabClass('doctors')}><Users size={18} /> {t.doctors}</button>)}
-                    {canAccessSection(currentUser, 'bookings') && (<button onClick={() => setActiveTab('bookings')} className={tabClass('bookings')}><CalendarDays size={18} /> {t.myBookings}</button>)}
-                    {canAccessSection(currentUser, 'operations') && (<button onClick={() => setActiveTab('operations')} className={tabClass('operations')}><Scissors size={18} /> سجل العمليات</button>)}
-                    {canAccessSection(currentUser, 'emr') && (<button onClick={() => { setEmrTargetContext(null); setActiveTab('emr'); }} className={tabClass('emr')}><Stethoscope size={18} /> الملف الطبي الإلكتروني</button>)}
-                    {canAccessSection(currentUser, 'reminders') && (<button onClick={() => setActiveTab('reminders')} className={tabClass('reminders')}><Smartphone size={18} /> التذكيرات</button>)}
-                    {canAccessSection(currentUser, 'patient-stats') && (<button onClick={() => setActiveTab('patient-stats')} className={tabClass('patient-stats')}><PieChart size={18} /> إحصائيات المرضى</button>)}
-                    {canAccessSection(currentUser, 'intelligence') && (<button onClick={() => setActiveTab('intelligence')} className={tabClass('intelligence')}><Brain size={18} /> الذكاء الإداري</button>)}
-                    {canAccessSection(currentUser, 'payments') && (<button onClick={() => setActiveTab('payments')} className={tabClass('payments')}><CreditCard size={18} /> المدفوعات</button>)}
-                    {canAccessSection(currentUser, 'accounting') && (<button onClick={() => setActiveTab('accounting')} className={tabClass('accounting')}><Landmark size={18} /> الحسابات</button>)}
-                    {canAccessSection(currentUser, 'contact-logs') && (<button onClick={() => { setActiveTab('contact-logs'); if (contactLogs.length === 0) fetchContactLogs(); }} className={tabClass('contact-logs')}><History size={18} /> سجل الاتصالات</button>)}
-                    <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
-                    {canAccessSection(currentUser, 'partners') && (<button onClick={() => setActiveTab('partners')} className={tabClass('partners')}><Building2 size={18} /> {settings.language === 'ar' ? 'شركاء النجاح' : 'Partners of Success'}</button>)}
-                    {canAccessSection(currentUser, 'services') && (<button onClick={() => setActiveTab('services')} className={tabClass('services')}><LayoutTemplate size={18} /> {t.services}</button>)}
-                    {canAccessSection(currentUser, 'offers') && (<button onClick={() => setActiveTab('offers')} className={tabClass('offers')}><Tag size={18} /> إدارة العروض</button>)}
-                    {canAccessSection(currentUser, 'medical-videos') && (<button onClick={() => setActiveTab('medical-videos')} className={tabClass('medical-videos')}><Video size={18} /> مكتبة الفيديوهات الطبية</button>)}
-                    {canAccessSection(currentUser, 'hero-images') && (<button onClick={() => setActiveTab('hero-images')} className={tabClass('hero-images')}><ImageIcon size={18} /> الصور</button>)}
-                    {canAccessSection(currentUser, 'general-evaluation') && (<button onClick={() => setActiveTab('general-evaluation')} className={tabClass('general-evaluation')}><Star size={18} /> التقييم العام</button>)}
-                    <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
-                    {canAccessSection(currentUser, 'users') && (<button onClick={() => setActiveTab('users')} className={tabClass('users')}><UserCog size={18} /> المستخدمين</button>)}
-                    {canAccessSection(currentUser, 'settings') && (<button onClick={() => setActiveTab('settings')} className={tabClass('settings')}><Settings size={18} /> {t.settings}</button>)}
-                    {canAccessSection(currentUser, 'backup') && (<button onClick={() => setActiveTab('backup')} className={tabClass('backup')}><Database size={18} /> النسخ الاحتياطي</button>)}
-                    {canAccessSection(currentUser, 'paymob-settings') && (<button onClick={() => setActiveTab('paymob-settings')} className={tabClass('paymob-settings')}><CreditCard size={18} /> إعدادات الدفع الإلكتروني</button>)}
+                <div className="sticky top-24 bg-white rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)] p-4 md:p-5 space-y-3 overflow-hidden">
+                    <div className="flex items-center gap-3 px-3 py-4 mb-2 border-b border-[#DFEAF0]"><div className="p-2.5 bg-gradient-to-br from-[#087F8C] to-[#1769AA] rounded-xl text-white shadow-sm"><LayoutDashboard size={22} /></div><div><h2 className="text-lg font-black text-[#172B3A] leading-none">{t.controlPanel}</h2><p className="text-[10px] text-[#718394] font-bold mt-1 uppercase tracking-widest">Barada EMS</p></div></div>
+                    {ADMIN_NAVIGATION_GROUPS.map(group => {
+                      const visibleItems = group.items.filter(item =>
+                        canAccessSection(currentUser, item.id as DashboardSection)
+                      );
+                      if (visibleItems.length === 0) return null;
+                      const GroupIcon = group.icon;
+                      const isExpanded = expandedNavigationGroups.includes(group.id);
+                      return (
+                        <section key={group.id} className="rounded-xl border border-[#DFEAF0] overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedNavigationGroups(previous =>
+                              previous.includes(group.id)
+                                ? previous.filter(id => id !== group.id)
+                                : [...previous, group.id]
+                            )}
+                            aria-expanded={isExpanded}
+                            className="w-full flex items-center justify-between gap-3 px-3 py-3 text-sm font-black text-[#172B3A] bg-[#F5FAFC] hover:bg-[#EBF8FA] transition-colors"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <GroupIcon size={17} className="text-[#087F8C]" />
+                              {settings.language === 'ar' ? group.titleAr : group.titleEn}
+                              <span className="text-[10px] text-[#718394] font-bold">({visibleItems.length})</span>
+                            </span>
+                            {isExpanded ? <ChevronUp size={16} className="text-[#718394]" /> : <ChevronDown size={16} className="text-[#718394]" />}
+                          </button>
+                          {isExpanded && (
+                            <div className="p-2 space-y-1">
+                              {visibleItems.map(item => {
+                                const ItemIcon = item.icon;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (item.id === 'emr') {
+                                        setEmrTargetContext(null);
+                                        setActiveTab('emr');
+                                      } else if (item.id === 'contact-logs') {
+                                        setActiveTab('contact-logs');
+                                        if (contactLogs.length === 0) fetchContactLogs();
+                                      } else {
+                                        setActiveTab(item.id as DashboardSection);
+                                      }
+                                    }}
+                                    className={tabClass(item.id)}
+                                  >
+                                    <ItemIcon size={17} />
+                                    {settings.language === 'ar' ? item.labelAr : item.labelEn}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })}
                 </div>
             </aside>
             <main className="flex-1 min-w-0">
