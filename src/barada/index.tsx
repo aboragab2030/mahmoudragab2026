@@ -3930,6 +3930,11 @@ const Footer = ({ settings, t, onNavigate }: { settings: AppSettings, t: any, on
                         {settings.phones.map((phone, i) => <li key={i} dir="ltr" className="text-right fv-num">{phone}</li>)}
                         <li className="mt-4 pt-4 border-t border-white/10">
                             {settings.addresses.map((addr, i) => <p key={i} className="mb-2 flex items-start gap-2 text-slate-300"><MapPin size={15} className="mt-0.5 shrink-0 text-[#25B8C7]"/> {addr}</p>)}
+                            {settings.mapLocationUrl && (
+                                <a href={settings.mapLocationUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-2 text-[#25B8C7] hover:text-white transition-colors font-bold text-xs underline underline-offset-4">
+                                    <MapPin size={14}/> {settings.language === 'ar' ? 'موقعنا على الخريطة' : 'Our location on the map'}
+                                </a>
+                            )}
                         </li>
                     </ul>
                 </div>
