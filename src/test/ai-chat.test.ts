@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, resolveGeminiModel, sanitizeHistory } from "@/lib/aiChat.server";
+import {
+  buildSystemPrompt,
+  DEFAULT_GEMINI_MODEL,
+  extractGroundingSources,
+  resolveGeminiModel,
+  sanitizeHistory,
+} from "@/lib/aiChat.server";
 
 describe("ai chat helpers", () => {
   it("keeps only valid recent turns", () => {
@@ -29,5 +35,19 @@ describe("ai chat helpers", () => {
     expect(resolveGeminiModel("gemini-1.5-flash")).toBe("gemini-4-hydrogen");
     expect(resolveGeminiModel("gemini-2.0-flash")).toBe("gemini-4-hydrogen");
     expect(resolveGeminiModel("gemini-4-neon")).toBe("gemini-4-neon");
+  });
+
+  it("extracts safe, deduplicated grounding sources from search chunks", () => {
+    const sources = extractGroundingSources([
+      { web: { uri: "https://example.com/eye-care", title: "Eye Care Guide" } },
+      { web: { uri: "https://example.com/eye-care", title: "Duplicate" } },
+      { web: { uri: "javascript:alert(1)", title: "Unsafe" } },
+      { web: { uri: "http://clinic.example.org/info", title: "" } },
+      null,
+    ]);
+    expect(sources).toEqual([
+      { uri: "https://example.com/eye-care", title: "Eye Care Guide" },
+      { uri: "http://clinic.example.org/info", title: "http://clinic.example.org/info" },
+    ]);
   });
 });

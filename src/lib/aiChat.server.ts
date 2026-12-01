@@ -9,6 +9,8 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { serviceClient } from "@/lib/paymob/paymob.server";
 
 export type ChatTurn = { role: "user" | "model"; text: string };
+export type GroundingSource = { title: string; uri: string };
+export type ClinicReplyResult = { text: string; sources: GroundingSource[] };
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 const DEPRECATED_OR_INVALID_MODELS = new Set([
@@ -31,6 +33,24 @@ let cachedContext: { text: string; at: number } | null = null;
 
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const list = (v: unknown) => (Array.isArray(v) ? v.map(clean).filter(Boolean) : []);
+
+export function extractGroundingSources(chunks: unknown): GroundingSource[] {
+  if (!Array.isArray(chunks)) return [];
+  const seen = new Set<string>();
+  const sources: GroundingSource[] = [];
+  for (const chunk of chunks) {
+    const web = (chunk as { web?: { uri?: unknown; title?: unknown } } | null)?.web;
+    const uri = clean(web?.uri);
+    if (!uri || !/^https?:\/\//i.test(uri) || seen.has(uri)) continue;
+    seen.add(uri);
+    sources.push({
+      title: clean(web?.title) || uri,
+      uri,
+    });
+    if (sources.length >= 5) break;
+  }
+  return sources;
+}
 
 export class GeminiApiError extends Error {
   status: number;
@@ -118,13 +138,13 @@ export function buildSystemPrompt(language: string, clinicContext: string): stri
 - جاوب باختصار ولطف وبنفس لغة السائل (عربي مصري بسيط لو كتب بالعربي).
 - اعتمد فقط على بيانات المركز المكتوبة تحت عند الكلام عن الأطباء أو الأسعار أو المواعيد أو أرقام التواصل. لو المعلومة مش موجودة قول إنك مش متأكد ووجّه للاتصال بالمركز.
 - للحجز: وجّه المريض لزر "احجز موعد" في الموقع أو أرقام المركز.
-- معلومات عامة عن صحة العيون مسموحة، لكن ماتشخّصش ولا توصف أدوية أو جرعات، وانصح بالكشف عند الطبيب. لو فيه أعراض طارئة (فقدان مفاجئ للنظر، ألم شديد، إصابة أو مادة كيميائية في العين) انصح بالتوجه للطوارئ فوراً.
+- معلومات عامة عن صحة العيون مسموحة (ويمكنك استخدام بحث Google للتحقق من المعلومات الطبية العامة الحديثة)، لكن ماتشخّصش ولا توصف أدوية أو جرعات، وانصح بالكشف عند الطبيب. لو فيه أعراض طارئة (فقدان مفاجئ للنظر، ألم شديد، إصابة أو مادة كيميائية في العين) انصح بالتوجه للطوارئ فوراً.
 - ماتجاوبش على أسئلة ملهاش علاقة بالمركز أو صحة العيون.`
       : `You are the smart assistant of Barada Eye Center in Luxor. Today is ${today}.
 - Answer briefly and kindly, in the user's language.
 - For doctors, prices, schedules and contact details use ONLY the clinic data below; if something is missing, say you are not sure and suggest contacting the center.
 - For booking, point to the site's "Book appointment" button or the center's phone numbers.
-- General eye-health information is fine, but never diagnose or prescribe medicines or doses; recommend seeing a doctor. For emergencies (sudden vision loss, severe pain, eye injury or chemical exposure) advise going to an emergency department immediately.
+- General eye-health information is fine (and you may use Google Search grounding for up-to-date general eye-health references), but never diagnose or prescribe medicines or doses; recommend seeing a doctor. For emergencies (sudden vision loss, severe pain, eye injury or chemical exposure) advise going to an emergency department immediately.
 - Decline questions unrelated to the center or eye health.`;
   return `${rules}\n\n=== بيانات المركز / Clinic data ===\n${clinicContext || "(غير متاحة حالياً)"}`;
 }
@@ -205,7 +225,7 @@ function formatReplyText(raw: string | undefined): string {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Promise<string> {
+async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Promise<ClinicReplyResult> {
   const model = resolveGeminiModel(process.env["GEMINI_MODEL"]);
   // Optional Cloudflare AI Gateway in front of Google (…/google-ai-studio); direct calls from
   // Workers to Google can stall.
@@ -224,28 +244,31 @@ async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Pr
     },
   });
 
-  const invoke = (withThinkingLevel: boolean) =>
+  const invoke = (withThinkingLevel: boolean, withSearchGrounding: boolean) =>
     ai.models.generateContent({
       model,
       contents: turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
       config: {
         systemInstruction: system,
         abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        ...(withSearchGrounding ? { tools: [{ googleSearch: {} }] } : {}),
         ...(withThinkingLevel ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
       },
     });
 
   const started = Date.now();
   let useThinkingLevel = true;
+  let useSearchGrounding = true;
   let lastError: GeminiApiError | null = null;
 
   for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
     try {
-      const response = await invoke(useThinkingLevel);
+      const response = await invoke(useThinkingLevel, useSearchGrounding);
       const text = formatReplyText(response.text);
+      const sources = extractGroundingSources(response.candidates?.[0]?.groundingMetadata?.groundingChunks);
       console.log(`Gemini ${model} answered in ${Date.now() - started} ms`);
       if (!text) console.warn(`Gemini ${model} returned empty text`);
-      return text;
+      return { text, sources };
     } catch (err) {
       const normalized = normalizeGeminiError(err);
       lastError = normalized;
@@ -253,6 +276,12 @@ async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Pr
       if (useThinkingLevel && normalized.status === 400 && /thinking/i.test(normalized.message)) {
         console.warn(`Gemini ${model} rejected thinkingConfig, retrying without it`);
         useThinkingLevel = false;
+        continue;
+      }
+
+      if (useSearchGrounding && normalized.status === 400 && /googleSearch|search|tools/i.test(normalized.message)) {
+        console.warn(`Gemini ${model} rejected googleSearch tool, retrying without it`);
+        useSearchGrounding = false;
         continue;
       }
 
@@ -269,7 +298,7 @@ async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Pr
   throw lastError ?? new GeminiApiError(500, "Gemini request failed");
 }
 
-async function callLovableGateway(system: string, turns: ChatTurn[]): Promise<string> {
+async function callLovableGateway(system: string, turns: ChatTurn[]): Promise<ClinicReplyResult> {
   const { generateChatCompletion } = await import("@lovable.dev/ai-gateway");
   const completion = await generateChatCompletion({
     model: "google/gemini-3-flash-preview",
@@ -281,11 +310,11 @@ async function callLovableGateway(system: string, turns: ChatTurn[]): Promise<st
   });
   const choices = (completion as { choices?: Array<{ message?: { content?: unknown } }> } | null)?.choices;
   const content = choices?.[0]?.message?.content;
-  return typeof content === "string" ? content : "";
+  return { text: typeof content === "string" ? content : "", sources: [] };
 }
 
 /** Generates the assistant's reply for the latest user message plus recent history. */
-export async function generateClinicReply(message: string, language: string, history: ChatTurn[]): Promise<string> {
+export async function generateClinicReply(message: string, language: string, history: ChatTurn[]): Promise<ClinicReplyResult> {
   let clinicContext = "";
   try {
     clinicContext = await Promise.race([

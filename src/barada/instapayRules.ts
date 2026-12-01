@@ -38,3 +38,32 @@ export const duplicateTransactionRefs = (rows: { transaction_ref: string }[]): S
   return new Set([...counts].filter(([, c]) => c > 1).map(([k]) => k));
 };
 export const isDuplicateRef = (dups: Set<string>, ref: string) => dups.has(norm(ref));
+
+export const normalizeEvidencePath = (
+  rawPath: string | null | undefined,
+): { directUrl: string | null; storagePath: string | null } => {
+  const trimmed = (rawPath || '').trim();
+  if (!trimmed) return { directUrl: null, storagePath: null };
+  if (/^(https?:\/\/|data:|blob:)/i.test(trimmed)) {
+    return { directUrl: trimmed, storagePath: null };
+  }
+  const clean = trimmed.replace(/^\/+/, '').replace(/^instapay-evidence\//, '');
+  return { directUrl: null, storagePath: clean || null };
+};
+
+export const isRenderableEvidenceUrl = (url: string | null | undefined): boolean => {
+  const trimmed = (url || '').trim();
+  return /^(https?:\/\/|data:|blob:|\/)/i.test(trimmed);
+};
+
+export const isPdfEvidence = (
+  evidencePath: string | null | undefined,
+  resolvedUrl?: string | null,
+): boolean => {
+  if (typeof resolvedUrl === 'string' && /^data:application\/pdf/i.test(resolvedUrl.trim())) {
+    return true;
+  }
+  const target = (evidencePath || resolvedUrl || '').trim();
+  return /\.pdf(?:$|[?#])/i.test(target);
+};
+

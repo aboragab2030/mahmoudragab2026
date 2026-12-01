@@ -14,6 +14,7 @@ import {
   siteOrigin,
   type PaymobMode,
 } from "@/lib/paymob/paymob.server";
+import { reconcileBookingPaymentData } from "@/barada/bookingPaymentSummary";
 
 type Body = Record<string, any>;
 export type BackendResult = { status: number; body: any };
@@ -212,12 +213,12 @@ export const aiChat = createServerFn({ method: "POST" })
 
       const { generateClinicReply, sanitizeHistory, GeminiApiError } = await import("@/lib/aiChat.server");
       try {
-        const content = await generateClinicReply(
+        const result = await generateClinicReply(
           sanitizedMessage,
           language === "en" ? "en" : "ar",
           sanitizeHistory(data.history),
         );
-        return reply({ response: content });
+        return reply({ response: result.text, sources: result.sources });
       } catch (innerError) {
         if (innerError instanceof GeminiApiError) {
           console.error(`ai-chat error (${innerError.status}${innerError.reason ? `/${innerError.reason}` : ""}): ${innerError.message}`);
@@ -664,7 +665,13 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         ),
       ];
 
-      const [{ data: instapayRows }, { data: paymobRows }, { data: companyRows }] = await Promise.all([
+      const [
+        { data: instapayRows },
+        { data: paymobRows },
+        { data: billingRows },
+        { data: paymentRows },
+        { data: companyRows },
+      ] = await Promise.all([
         db
           .from("instapay_submissions" as any)
           .select("booking_id, booking_ref, amount_due, status, reason, created_at")
@@ -673,6 +680,17 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         db
           .from("paymob_payments" as any)
           .select("booking_id, reference, amount_cents, status, created_at")
+          .in("booking_id", bookingIds)
+          .order("created_at", { ascending: false }),
+        db
+          .from("patient_billing_records" as any)
+          .select(
+            "booking_id, financial_status, final_amount_due, paid_amount, refunded_amount, remaining_balance, last_payment_method, updated_at",
+          )
+          .in("booking_id", bookingIds),
+        db
+          .from("payments")
+          .select("booking_id, status, payment_type, payment_type_detail, amount, refunded_amount, created_at")
           .in("booking_id", bookingIds)
           .order("created_at", { ascending: false }),
         companyIds.length > 0
@@ -692,6 +710,21 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         if (!paymobByBooking.has(key)) paymobByBooking.set(key, row);
       }
 
+      const billingByBooking = new Map<string, Record<string, any>>();
+      for (const row of (billingRows ?? []) as Record<string, any>[]) {
+        const key = String(row.booking_id);
+        if (!billingByBooking.has(key)) billingByBooking.set(key, row);
+      }
+
+      const paymentsByBooking = new Map<string, Record<string, any>[]>();
+      for (const row of (paymentRows ?? []) as Record<string, any>[]) {
+        if (!row.booking_id) continue;
+        const key = String(row.booking_id);
+        const existing = paymentsByBooking.get(key) || [];
+        existing.push(row);
+        paymentsByBooking.set(key, existing);
+      }
+
       const companyNameById = new Map<number, string>();
       for (const row of (companyRows ?? []) as Record<string, any>[]) {
         if (typeof row.id === "number" && typeof row.name === "string") {
@@ -703,6 +736,15 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         const bookingId = String(b.id);
         const instapay = instapayByBooking.get(bookingId);
         const paymob = paymobByBooking.get(bookingId);
+        const billing = billingByBooking.get(bookingId);
+        const bookingPayments = paymentsByBooking.get(bookingId) || [];
+        const reconciledPayment = reconcileBookingPaymentData({
+          booking: b,
+          instapay,
+          paymob,
+          billing,
+          payments: bookingPayments,
+        });
         const companyName =
           typeof b.contracting_company_id === "number"
             ? companyNameById.get(b.contracting_company_id)
@@ -732,15 +774,7 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
           contractingCompanyId: b.contracting_company_id ?? undefined,
           contractingCompanyName: companyName,
           contractingDocs: b.contracting_docs || undefined,
-          paymentMethod: b.payment_method || undefined,
-          paymentStatus: b.payment_status || undefined,
-          instapayStatus: instapay?.status || undefined,
-          instapayBookingRef: instapay?.booking_ref || undefined,
-          instapayAmountDue:
-            typeof instapay?.amount_due === "number" ? instapay.amount_due : undefined,
-          instapayReason: instapay?.reason || undefined,
-          paymobStatus: paymob?.status || undefined,
-          paymobReference: paymob?.reference || undefined,
+          ...reconciledPayment,
         };
       });
 

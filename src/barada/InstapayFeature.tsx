@@ -1,9 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Search, CheckCircle, XCircle, AlertTriangle, FileText, History, RefreshCw, X, Printer, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { withMinSpin } from '@/lib/refreshSpin';
-import { INSTAPAY_STATUS_LABELS, InstapayStatus, duplicateTransactionRefs, isDuplicateRef, reviewOutcome, ReviewAction } from './instapayRules';
+import {
+  INSTAPAY_STATUS_LABELS,
+  InstapayStatus,
+  duplicateTransactionRefs,
+  isDuplicateRef,
+  isPdfEvidence,
+  isRenderableEvidenceUrl,
+  normalizeEvidencePath,
+  reviewOutcome,
+  ReviewAction,
+} from './instapayRules';
 
 export interface InstapaySubmissionInput { transactionRef: string; declaredAmount?: number; file?: File | null }
 export interface InstapayResult { bookingRef?: string; amountDue?: number; error?: string }
@@ -128,6 +138,11 @@ export const InstapayReviewPanel = ({ cardClass, inputClass, onPrint, isAdmin = 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [active, setActive] = useState<Submission | null>(null);
   const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [triedDownloadFallback, setTriedDownloadFallback] = useState(false);
+  const objectUrlRef = useRef<string | null>(null);
+  const evidenceReqRef = useRef(0);
   const [history, setHistory] = useState<AuditEvent[]>([]);
   const [verified, setVerified] = useState('');
   const [reason, setReason] = useState('');
@@ -188,17 +203,110 @@ export const InstapayReviewPanel = ({ cardClass, inputClass, onPrint, isAdmin = 
     return true;
   });
 
+  const revokeObjectUrl = useCallback(() => {
+    if (objectUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => revokeObjectUrl(), [revokeObjectUrl]);
+
+  const downloadEvidenceBlobUrl = useCallback(async (storagePath: string): Promise<string | null> => {
+    const storageBucket = supabase.storage.from('instapay-evidence');
+    if (typeof storageBucket?.download !== 'function') return null;
+    const { data: blob, error } = await storageBucket.download(storagePath);
+    if (error || !(blob instanceof Blob)) return null;
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    const objUrl = URL.createObjectURL(blob);
+    revokeObjectUrl();
+    objectUrlRef.current = objUrl;
+    return objUrl;
+  }, [revokeObjectUrl]);
+
+  const resolveEvidenceUrl = useCallback(async (rawPath: string): Promise<string | null> => {
+    const { directUrl, storagePath } = normalizeEvidencePath(rawPath);
+    if (directUrl) return directUrl;
+    if (!storagePath) return null;
+
+    const { data, error } = await supabase.storage.from('instapay-evidence').createSignedUrl(storagePath, 600);
+    if (!error && isRenderableEvidenceUrl(data?.signedUrl)) {
+      return data!.signedUrl;
+    }
+
+    return downloadEvidenceBlobUrl(storagePath);
+  }, [downloadEvidenceBlobUrl]);
+
+  const loadEvidence = useCallback(async (rawPath: string) => {
+    const reqId = ++evidenceReqRef.current;
+    revokeObjectUrl();
+    setEvidenceUrl(null);
+    setEvidenceError(null);
+    setTriedDownloadFallback(false);
+    setEvidenceLoading(true);
+    try {
+      const resolved = await resolveEvidenceUrl(rawPath);
+      if (evidenceReqRef.current !== reqId) return;
+      if (resolved) {
+        setEvidenceUrl(resolved);
+      } else {
+        setEvidenceError('تعذر عرض صورة إيصال التحويل.');
+      }
+    } catch {
+      if (evidenceReqRef.current !== reqId) return;
+      setEvidenceError('تعذر عرض صورة إيصال التحويل.');
+    } finally {
+      if (evidenceReqRef.current === reqId) {
+        setEvidenceLoading(false);
+      }
+    }
+  }, [resolveEvidenceUrl, revokeObjectUrl]);
+
+  const handleEvidenceImageError = useCallback(async () => {
+    if (!active?.evidence_path) return;
+    if (!triedDownloadFallback) {
+      setTriedDownloadFallback(true);
+      const { storagePath } = normalizeEvidencePath(active.evidence_path);
+      if (storagePath) {
+        const reqId = evidenceReqRef.current;
+        const blobUrl = await downloadEvidenceBlobUrl(storagePath).catch(() => null);
+        if (evidenceReqRef.current === reqId && blobUrl) {
+          setEvidenceUrl(blobUrl);
+          return;
+        }
+      }
+    }
+    setEvidenceUrl(null);
+    setEvidenceError('تعذر عرض صورة إيصال التحويل.');
+  }, [active, triedDownloadFallback, downloadEvidenceBlobUrl]);
+
+  const closeModal = useCallback(() => {
+    evidenceReqRef.current++;
+    revokeObjectUrl();
+    setActive(null);
+    setEvidenceUrl(null);
+    setEvidenceError(null);
+    setEvidenceLoading(false);
+    setTriedDownloadFallback(false);
+  }, [revokeObjectUrl]);
+
   const open = async (r: Submission) => {
-    setActive(r); setVerified(r.declared_amount?.toString() || ''); setReason(''); setMsg(''); setEvidenceUrl(null);
+    setActive(r); setVerified(r.declared_amount?.toString() || ''); setReason(''); setMsg('');
     if (r.evidence_path) {
-      supabase.storage.from('instapay-evidence').createSignedUrl(r.evidence_path, 600).then(({ data }) => setEvidenceUrl(data?.signedUrl || null));
+      void loadEvidence(r.evidence_path);
+    } else {
+      evidenceReqRef.current++;
+      revokeObjectUrl();
+      setEvidenceUrl(null);
+      setEvidenceError(null);
+      setEvidenceLoading(false);
     }
     const { data } = await supabase.from('instapay_audit_events' as any).select('*').eq('submission_id', r.id).order('created_at');
     setHistory((data || []) as unknown as AuditEvent[]);
   };
   const viewEvidence = async (path: string) => {
-    const { data } = await supabase.storage.from('instapay-evidence').createSignedUrl(path, 120);
-    if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener');
+    const url = evidenceUrl || (await resolveEvidenceUrl(path));
+    if (url && typeof window !== 'undefined') window.open(url, '_blank', 'noopener');
   };
   const act = async (action: ReviewAction) => {
     if (!active) return;
@@ -214,7 +322,7 @@ export const InstapayReviewPanel = ({ cardClass, inputClass, onPrint, isAdmin = 
     }
     setMsg(`تم الحفظ: ${INSTAPAY_STATUS_LABELS[data as InstapayStatus] || data}`);
     await load();
-    setActive(null);
+    closeModal();
   };
   // Quick payment confirmation for the full amount due, after the reviewer confirms the money arrived.
   const confirmPaid = async (r: Submission) => {
@@ -236,7 +344,7 @@ export const InstapayReviewPanel = ({ cardClass, inputClass, onPrint, isAdmin = 
     setDeletingId(null);
     if (error) { setListMsg('تعذر حذف الطلب. هذه الصلاحية للمدير فقط.'); return; }
     setRows(prev => prev.filter(row => row.id !== r.id));
-    if (active?.id === r.id) setActive(null);
+    if (active?.id === r.id) closeModal();
     if (typeof path === 'string' && path) {
       const { error: fileError } = await supabase.storage.from('instapay-evidence').remove([path]);
       if (fileError) setListMsg('تم حذف الطلب، وتعذر حذف ملف الإيصال.');
@@ -318,19 +426,62 @@ export const InstapayReviewPanel = ({ cardClass, inputClass, onPrint, isAdmin = 
       {active && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-[#0B1F35]/65 backdrop-blur-xs" role="dialog" aria-modal="true">
           <div className="bg-white rounded-3xl border border-[#DFEAF0] shadow-2xl max-w-lg w-full p-6 md:p-8 max-h-[90vh] overflow-y-auto relative">
-            <button onClick={() => setActive(null)} aria-label="إغلاق" className="absolute top-4 left-4 p-2 rounded-full hover:bg-[#F5FAFC] text-[#718394] hover:text-[#172B3A] transition-colors"><X size={20} /></button>
+            <button onClick={closeModal} aria-label="إغلاق" className="absolute top-4 left-4 p-2 rounded-full hover:bg-[#F5FAFC] text-[#718394] hover:text-[#172B3A] transition-colors"><X size={20} /></button>
             <h3 className="text-lg font-black text-[#172B3A] mb-4">مراجعة الحجز <span dir="ltr" className="fv-mono text-[#087F8C]">{active.booking_ref}</span></h3>
             <div className="text-sm space-y-1.5 mb-5 font-bold text-[#172B3A] bg-[#F5FAFC] border border-[#DFEAF0] rounded-2xl p-4">
               {bookings[active.booking_id] && <p>المريض: {bookings[active.booking_id].patient_name} · الهاتف: <span dir="ltr" className="fv-num">{bookings[active.booking_id].phone}</span></p>}
               <p>رقم العملية: <span dir="ltr" className="fv-mono text-[#087F8C]">{active.transaction_ref}</span></p>
               <p className="fv-num">المبلغ المستحق: {active.amount_due} ج.م · المُعلن: {active.declared_amount ?? '-'}</p>
               <p>الحالة الحالية: {INSTAPAY_STATUS_LABELS[active.status]}</p>
-              {active.evidence_path && <button onClick={() => { if (active.evidence_path) viewEvidence(active.evidence_path); }} className="text-[#087F8C] hover:text-[#1769AA] flex items-center gap-1.5 pt-1"><FileText size={14} /> عرض الإيصال المرفق</button>}
+              {active.evidence_path && (
+                evidenceUrl ? (
+                  <a href={evidenceUrl} target="_blank" rel="noopener noreferrer" className="text-[#087F8C] hover:text-[#1769AA] flex items-center gap-1.5 pt-1 w-fit">
+                    <FileText size={14} /> عرض الإيصال المرفق
+                  </a>
+                ) : (
+                  <button type="button" onClick={() => { if (active.evidence_path) void viewEvidence(active.evidence_path); }} className="text-[#087F8C] hover:text-[#1769AA] flex items-center gap-1.5 pt-1">
+                    <FileText size={14} /> عرض الإيصال المرفق
+                  </button>
+                )
+              )}
             </div>
-            {active.evidence_path && evidenceUrl && !/\.pdf$/i.test(active.evidence_path) && (
-              <a href={evidenceUrl} target="_blank" rel="noopener" className="block mb-4">
-                <img src={evidenceUrl} alt="صورة إيصال التحويل" className="w-full max-h-80 object-contain rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC]" />
-              </a>
+            {active.evidence_path && (
+              <div className="mb-4">
+                {evidenceLoading ? (
+                  <div className="w-full h-44 rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC] flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#718394]">
+                    <RefreshCw size={20} className="animate-spin text-[#087F8C]" />
+                    <span>جاري تحميل صورة إيصال التحويل...</span>
+                  </div>
+                ) : evidenceUrl ? (
+                  isPdfEvidence(active.evidence_path, evidenceUrl) ? (
+                    <iframe
+                      src={evidenceUrl}
+                      title="صورة إيصال التحويل"
+                      className="w-full h-80 rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC]"
+                    />
+                  ) : (
+                    <a href={evidenceUrl} target="_blank" rel="noopener noreferrer" className="block">
+                      <img
+                        src={evidenceUrl}
+                        alt="صورة إيصال التحويل"
+                        onError={() => { void handleEvidenceImageError(); }}
+                        className="w-full max-h-80 object-contain rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC]"
+                      />
+                    </a>
+                  )
+                ) : (
+                  <div className="w-full rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC] p-4 text-center text-xs font-bold text-[#718394] space-y-2">
+                    <p>{evidenceError || 'تعذر عرض صورة إيصال التحويل.'}</p>
+                    <button
+                      type="button"
+                      onClick={() => { if (active.evidence_path) void loadEvidence(active.evidence_path); }}
+                      className="text-[#087F8C] hover:underline font-black"
+                    >
+                      إعادة محاولة التحميل
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
             {active.status !== 'PAID' && active.status !== 'REJECTED' && (
               <div className="space-y-3">

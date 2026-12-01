@@ -8,14 +8,33 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { testConnection } from "../lib/firebase";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
+
+if (typeof window !== "undefined") {
+  (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+    window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+  };
+  const origError = console.error;
+  if (!(origError as { __gmpTapped?: boolean }).__gmpTapped) {
+    const tappedError = (...args: unknown[]) => {
+      origError.apply(console, args);
+      const msg = args.map((a) => String(a)).join(" ");
+      if (msg.includes("OverQuotaMapError") || msg.includes("QuotaExceededError")) {
+        window.dispatchEvent(new CustomEvent("gmp-quota-exceeded"));
+      }
+    };
+    (tappedError as { __gmpTapped?: boolean }).__gmpTapped = true;
+    console.error = tappedError;
+  }
+}
 
 function NotFoundComponent() {
   return <NotFound />;
@@ -103,12 +122,36 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    void testConnection();
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener("gmp-quota-exceeded", onQuotaExceeded);
+    return () => window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
         <Sonner />
+        {gmpQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{" "}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{" "}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
       </TooltipProvider>

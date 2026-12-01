@@ -46,7 +46,7 @@ import { ContractingSelector, ContractingManager, ContractingCompany, CONTRACTIN
 import { PartnersSuccessHub } from './PartnersSuccessHub';
 import { PaymentsTab } from './PaymentsTab';
 import { InstapaySubmittedDialog, submitInstapay, type InstapaySubmissionInput, type InstapayResult } from './InstapayFeature';
-import { INSTAPAY_STATUS_LABELS, type InstapayStatus } from './instapayRules';
+import { getBookingPaymentSummary, isBookingPaid, reconcileBookingPaymentData } from './bookingPaymentSummary';
 import { usePaymobEnabled, startPaymobCheckout, PaymobResultDialog, PaymobSettingsPanel } from './PaymobFeature';
 import { StaffManagement } from './StaffManagement';
 import { canAccessSection, firstAccessibleSection, hasEmrPermission, hasPatientPermission, hasStaffBookingPermission, type DashboardSection } from './permissions';
@@ -65,6 +65,7 @@ import { mapCategoryRow, mapMedicalVideoRow } from './medicalVideos';
 import { PublicEvaluationView } from './PublicEvaluationView';
 import { GeneralEvaluationHub } from './GeneralEvaluationHub';
 import { EmrHub, type EmrDeepLinkContext } from './EmrHub';
+import { ClinicGoogleMapModal } from '@/components/ClinicGoogleMapModal';
 
 // Constants for input validation
 const MAX_AI_MESSAGE_LENGTH = 500;
@@ -249,6 +250,12 @@ interface Booking {
   instapayReason?: string;
   paymobStatus?: string;
   paymobReference?: string;
+  billingStatus?: string;
+  billingTotalDue?: number;
+  billingPaidAmount?: number;
+  billingRefundedAmount?: number;
+  billingRemainingBalance?: number;
+  lastPaymentMethod?: string;
   patientId?: string;
   bookingSource?: 'website' | 'staff' | 'admin';
   createdByStaffId?: string;
@@ -2030,7 +2037,7 @@ const ContactUsView = ({ onSubmit, onNavigate }: { onSubmit: (data: any) => Prom
 
 const AiAssistant = ({ language }: { language: 'ar' | 'en' }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<{role: 'user' | 'model', text: string}[]>([]);
+  const [messages, setMessages] = useState<{role: 'user' | 'model', text: string, sources?: { title: string; uri: string }[]}[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -2062,7 +2069,8 @@ const AiAssistant = ({ language }: { language: 'ar' | 'en' }) => {
         throw error;
       }
       
-      setMessages(prev => [...prev, { role: 'model', text: data?.response || '' }]);
+      const sources = Array.isArray(data?.sources) ? data.sources : undefined;
+      setMessages(prev => [...prev, { role: 'model', text: data?.response || '', sources }]);
     } catch (err) {
       const status = typeof (err as any)?.status === 'number' ? (err as any).status : undefined;
       const errMsg = err instanceof Error ? err.message : '';
@@ -2106,7 +2114,27 @@ const AiAssistant = ({ language }: { language: 'ar' | 'en' }) => {
               {messages.map((msg, idx) => (
                   <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-start' : 'justify-end'}`}>
                       <div className={`max-w-[80%] p-3 rounded-2xl text-sm whitespace-pre-line ${msg.role === 'user' ? 'bg-[#087F8C] text-white rounded-tr-none' : 'bg-white text-[#172B3A] shadow-xs border border-[#DFEAF0] rounded-tl-none'}`}>
-                          {msg.text}
+                          <div>{msg.text}</div>
+                          {msg.role === 'model' && msg.sources && msg.sources.length > 0 && (
+                              <div className="mt-2 pt-2 border-t border-[#DFEAF0] space-y-1">
+                                  <p className="text-[10px] font-bold text-[#718394]">
+                                      {language === 'ar' ? 'المصادر:' : 'Sources:'}
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                      {msg.sources.map((src, sIdx) => (
+                                          <a
+                                              key={sIdx}
+                                              href={src.uri}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-[11px] text-[#087F8C] hover:underline bg-[#F5FAFC] border border-[#DFEAF0] rounded-lg px-2 py-0.5 max-w-full truncate"
+                                          >
+                                              {src.title}
+                                          </a>
+                                      ))}
+                                  </div>
+                              </div>
+                          )}
                       </div>
                   </div>
               ))}
@@ -2144,6 +2172,7 @@ const AdminPanel = ({
   };
   
   const [activeTab, setActiveTab] = useState<DashboardSection>('overview');
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
   const [contactLogs, setContactLogs] = useState<any[]>([]);
   const [contactLogsLoading, setContactLogsLoading] = useState(false);
@@ -3188,8 +3217,19 @@ const handlePrint = (title: string, contentHtml: string) => {
                                 className={inputClass}
                                 placeholder="https://maps.google.com/..."
                                 />
-                                <button onClick={handleGetCurrentLocation} className="bg-[#F5FAFC] border border-[#DFEAF0] text-[#087F8C] p-3 rounded-xl hover:bg-white" title="تحديد موقعي"><MapPin size={19}/></button>
+                                <button type="button" onClick={handleGetCurrentLocation} className="bg-[#F5FAFC] border border-[#DFEAF0] text-[#087F8C] p-3 rounded-xl hover:bg-white" title="تحديد موقعي"><MapPin size={19}/></button>
+                                <button type="button" onClick={() => setIsMapPickerOpen(true)} className="bg-[#F5FAFC] border border-[#DFEAF0] text-[#1769AA] p-3 rounded-xl hover:bg-white" title="اختيار الموقع على الخريطة التفاعلية"><Map size={19}/></button>
                             </div>
+                            <ClinicGoogleMapModal
+                              isOpen={isMapPickerOpen}
+                              onClose={() => setIsMapPickerOpen(false)}
+                              clinicName={tempSettings.appName}
+                              addresses={tempSettings.addresses}
+                              mapLocationUrl={tempSettings.mapLocationUrl}
+                              language={tempSettings.language}
+                              mode="picker"
+                              onSelectLocationUrl={(url) => setTempSettings((prev) => ({ ...prev, mapLocationUrl: url }))}
+                            />
                           </div>
                         </div>
                       </div>
@@ -3905,7 +3945,9 @@ const Services = ({ services, language, isLoading = false }: { services: Service
     </div>
 );
 
-const Footer = ({ settings, t, onNavigate }: { settings: AppSettings, t: any, onNavigate: (section: string) => void }) => (
+const Footer = ({ settings, t, onNavigate }: { settings: AppSettings, t: any, onNavigate: (section: string) => void }) => {
+    const [showInteractiveMap, setShowInteractiveMap] = useState(false);
+    return (
     <footer className="fv-dark-surface text-white pt-20 pb-10 mt-16 relative overflow-hidden">
         <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#087F8C] via-[#25B8C7] to-[#1769AA]"></div>
         <div className="absolute inset-0 fv-grid-pattern opacity-25 pointer-events-none"></div>
@@ -3930,11 +3972,16 @@ const Footer = ({ settings, t, onNavigate }: { settings: AppSettings, t: any, on
                         {settings.phones.map((phone, i) => <li key={i} dir="ltr" className="text-right fv-num">{phone}</li>)}
                         <li className="mt-4 pt-4 border-t border-white/10">
                             {settings.addresses.map((addr, i) => <p key={i} className="mb-2 flex items-start gap-2 text-slate-300"><MapPin size={15} className="mt-0.5 shrink-0 text-[#25B8C7]"/> {addr}</p>)}
-                            {settings.mapLocationUrl && (
-                                <a href={settings.mapLocationUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex items-center gap-2 text-[#25B8C7] hover:text-white transition-colors font-bold text-xs underline underline-offset-4">
-                                    <MapPin size={14}/> {settings.language === 'ar' ? 'موقعنا على الخريطة' : 'Our location on the map'}
-                                </a>
-                            )}
+                            <div className="mt-2 flex flex-wrap items-center gap-3">
+                                {settings.mapLocationUrl && (
+                                    <a href={settings.mapLocationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-[#25B8C7] hover:text-white transition-colors font-bold text-xs underline underline-offset-4">
+                                        <MapPin size={14}/> {settings.language === 'ar' ? 'موقعنا على الخريطة' : 'Our location on the map'}
+                                    </a>
+                                )}
+                                <button type="button" onClick={() => setShowInteractiveMap(true)} className="inline-flex items-center gap-1.5 text-slate-200 hover:text-[#25B8C7] transition-colors font-bold text-xs underline underline-offset-4 cursor-pointer">
+                                    <Map size={14}/> {settings.language === 'ar' ? 'عرض الخريطة التفاعلية' : 'View interactive map'}
+                                </button>
+                            </div>
                         </li>
                     </ul>
                 </div>
@@ -3964,62 +4011,17 @@ const Footer = ({ settings, t, onNavigate }: { settings: AppSettings, t: any, on
                 </div>
             </div>
         </div>
+        <ClinicGoogleMapModal
+          isOpen={showInteractiveMap}
+          onClose={() => setShowInteractiveMap(false)}
+          clinicName={settings.appName}
+          addresses={settings.addresses}
+          mapLocationUrl={settings.mapLocationUrl}
+          language={settings.language}
+          mode="view"
+        />
     </footer>
-);
-
-const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  cash: 'كاش في المركز',
-  instapay: 'إنستاباي (InstaPay)',
-  wallet: 'محفظة إلكترونية',
-  paymob: 'دفع إلكتروني',
-};
-
-const getBookingPaymentSummary = (booking: Booking) => {
-  const methodLabel = booking.paymentMethod
-    ? PAYMENT_METHOD_LABELS[booking.paymentMethod] || booking.paymentMethod
-    : 'الدفع عند الحضور';
-
-  if (booking.instapayStatus) {
-    const label =
-      INSTAPAY_STATUS_LABELS[booking.instapayStatus as InstapayStatus] || booking.instapayStatus;
-    const tone =
-      booking.instapayStatus === 'PAID'
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-        : booking.instapayStatus === 'REJECTED' || booking.instapayStatus === 'MISMATCH'
-          ? 'bg-red-50 text-red-700 border-red-200'
-          : 'bg-amber-50 text-amber-700 border-amber-200';
-    return { methodLabel, statusLabel: label, tone };
-  }
-
-  if (booking.paymentStatus === 'paid' || booking.paymobStatus === 'paid') {
-    return {
-      methodLabel,
-      statusLabel: 'تم الدفع',
-      tone: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    };
-  }
-
-  if (booking.paymentMethod === 'paymob' && booking.paymobStatus === 'failed') {
-    return {
-      methodLabel,
-      statusLabel: 'فشل الدفع',
-      tone: 'bg-red-50 text-red-700 border-red-200',
-    };
-  }
-
-  if (booking.paymentMethod === 'cash' || !booking.paymentMethod) {
-    return {
-      methodLabel,
-      statusLabel: 'الدفع عند الحضور',
-      tone: 'bg-[#EBF8FA] text-[#087F8C] border-[#B8E6EC]',
-    };
-  }
-
-  return {
-    methodLabel,
-    statusLabel: 'قيد الانتظار',
-    tone: 'bg-amber-50 text-amber-700 border-amber-200',
-  };
+    );
 };
 
 const MyBookingsView = ({
@@ -4045,12 +4047,7 @@ const MyBookingsView = ({
 }) => {
   const confirmedCount = bookings.filter((b) => b.status === 'confirmed').length;
   const cancelledCount = bookings.filter((b) => b.status === 'cancelled').length;
-  const paidCount = bookings.filter(
-    (b) =>
-      b.paymentStatus === 'paid' ||
-      b.instapayStatus === 'PAID' ||
-      b.paymobStatus === 'paid',
-  ).length;
+  const paidCount = bookings.filter(isBookingPaid).length;
 
   return (
     <section className="py-16 md:py-20 px-4 max-w-7xl mx-auto min-h-[75vh]">
@@ -4220,12 +4217,49 @@ const MyBookingsView = ({
                       {paymentInfo.statusLabel}
                     </span>
                   </div>
-                  {typeof booking.instapayAmountDue === 'number' && (
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#718394] font-bold fv-num">
-                      <span>المبلغ المستحق:</span>
-                      <span className="text-[#087F8C] font-black">{booking.instapayAmountDue} ج.م</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const displayAmountDue =
+                      typeof booking.instapayAmountDue === 'number'
+                        ? booking.instapayAmountDue
+                        : typeof booking.billingTotalDue === 'number' &&
+                            booking.billingTotalDue > 0 &&
+                            ((booking.billingPaidAmount ?? 0) > 0 || (booking.billingRefundedAmount ?? 0) > 0)
+                          ? booking.billingTotalDue
+                          : undefined;
+                    return (
+                      <>
+                        {typeof displayAmountDue === 'number' && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#718394] font-bold fv-num">
+                            <span>المبلغ المستحق:</span>
+                            <span className="text-[#087F8C] font-black">{displayAmountDue} ج.م</span>
+                          </div>
+                        )}
+                        {typeof booking.billingPaidAmount === 'number' &&
+                          booking.billingPaidAmount > 0 &&
+                          ((booking.billingRemainingBalance ?? 0) > 0 || (booking.billingRefundedAmount ?? 0) > 0) && (
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-[#718394] font-bold fv-num">
+                              <span>المدفوع:</span>
+                              <span className="text-emerald-700 font-black">{booking.billingPaidAmount} ج.م</span>
+                            </div>
+                          )}
+                        {typeof booking.billingRemainingBalance === 'number' &&
+                          booking.billingRemainingBalance > 0 &&
+                          (booking.billingPaidAmount ?? 0) > 0 && (
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-[#718394] font-bold fv-num">
+                              <span>المتبقي:</span>
+                              <span className="text-amber-700 font-black">{booking.billingRemainingBalance} ج.م</span>
+                            </div>
+                          )}
+                        {typeof booking.billingRefundedAmount === 'number' &&
+                          booking.billingRefundedAmount > 0 && (
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-[#718394] font-bold fv-num">
+                              <span>المسترد:</span>
+                              <span className="text-purple-700 font-black">{booking.billingRefundedAmount} ج.م</span>
+                            </div>
+                          )}
+                      </>
+                    );
+                  })()}
                   {booking.instapayReason && (
                     <div className="text-[11px] text-red-600 font-bold pt-1">
                       ملاحظة الدفع: {booking.instapayReason}
@@ -4779,32 +4813,163 @@ const handleNavigate = (sectionId: string) => {
     await refreshData();
   };
 
-  const handleBookingSearch = async () => {
-      const normalizedPhone = searchPhone.replace(/\D/g, '').trim();
-      if (normalizedPhone.length < 11) {
-          alert('يرجى إدخال رقم هاتف صحيح');
-          return;
+  const lookupClientMockBookings = async (normalizedPhone: string): Promise<Booking[]> => {
+    const isSupabaseConfigured = Boolean(
+      import.meta.env['VITE_SUPABASE_URL'] && import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY'],
+    );
+    if (isSupabaseConfigured) return [];
+
+    const { data: rows, error } = await supabase
+      .from('bookings')
+      .select('*')
+      .or(`phone.eq.${normalizedPhone},phone2.eq.${normalizedPhone}`)
+      .order('created_at', { ascending: false });
+
+    if (error || !Array.isArray(rows) || rows.length === 0) return [];
+
+    const bookingIds = rows.map((b: any) => String(b.id));
+    const companyIds = [
+      ...new Set(
+        rows
+          .map((b: any) => b.contracting_company_id)
+          .filter((id: unknown): id is number => typeof id === 'number' && Number.isFinite(id)),
+      ),
+    ];
+
+    const [
+      { data: instapayRows },
+      { data: paymobRows },
+      { data: billingRows },
+      { data: paymentRows },
+      { data: companyRows },
+    ] = await Promise.all([
+      supabase
+        .from('instapay_submissions' as any)
+        .select('booking_id, booking_ref, amount_due, status, reason, created_at')
+        .in('booking_id', bookingIds)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('paymob_payments' as any)
+        .select('booking_id, reference, amount_cents, status, created_at')
+        .in('booking_id', bookingIds)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('patient_billing_records' as any)
+        .select(
+          'booking_id, financial_status, final_amount_due, paid_amount, refunded_amount, remaining_balance, last_payment_method, updated_at',
+        )
+        .in('booking_id', bookingIds),
+      supabase
+        .from('payments')
+        .select('booking_id, status, payment_type, payment_type_detail, amount, refunded_amount, created_at')
+        .in('booking_id', bookingIds)
+        .order('created_at', { ascending: false }),
+      companyIds.length > 0
+        ? supabase.from('contracting_companies').select('id, name').in('id', companyIds)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const instapayByBooking = new globalThis.Map<string, Record<string, any>>();
+    for (const row of (instapayRows ?? []) as Record<string, any>[]) {
+      const key = String(row.booking_id);
+      if (!instapayByBooking.has(key)) instapayByBooking.set(key, row);
+    }
+    const paymobByBooking = new globalThis.Map<string, Record<string, any>>();
+    for (const row of (paymobRows ?? []) as Record<string, any>[]) {
+      const key = String(row.booking_id);
+      if (!paymobByBooking.has(key)) paymobByBooking.set(key, row);
+    }
+    const billingByBooking = new globalThis.Map<string, Record<string, any>>();
+    for (const row of (billingRows ?? []) as Record<string, any>[]) {
+      const key = String(row.booking_id);
+      if (!billingByBooking.has(key)) billingByBooking.set(key, row);
+    }
+    const paymentsByBooking = new globalThis.Map<string, Record<string, any>[]>();
+    for (const row of (paymentRows ?? []) as Record<string, any>[]) {
+      if (!row.booking_id) continue;
+      const key = String(row.booking_id);
+      const list = paymentsByBooking.get(key) || [];
+      list.push(row);
+      paymentsByBooking.set(key, list);
+    }
+    const companyNameById = new globalThis.Map<number, string>();
+    for (const row of (companyRows ?? []) as Record<string, any>[]) {
+      if (typeof row.id === 'number' && typeof row.name === 'string') {
+        companyNameById.set(row.id, row.name);
       }
-      setSearchPhone(normalizedPhone);
-      setIsSearchingBookings(true);
-      setHasSearchedBookings(true);
+    }
+
+    return rows.map((b: any) => {
+      const bookingId = String(b.id);
+      const reconciled = reconcileBookingPaymentData({
+        booking: b,
+        instapay: instapayByBooking.get(bookingId),
+        paymob: paymobByBooking.get(bookingId),
+        billing: billingByBooking.get(bookingId),
+        payments: paymentsByBooking.get(bookingId) || [],
+      });
+      const companyName =
+        typeof b.contracting_company_id === 'number'
+          ? companyNameById.get(b.contracting_company_id)
+          : undefined;
+      return {
+        id: parseInt(bookingId.slice(-8), 16) || Date.now(),
+        databaseId: bookingId,
+        patientName: b.patient_name,
+        phone: b.phone,
+        phone2: b.phone2 || undefined,
+        patientEmail: b.patient_email || undefined,
+        address: b.address || '',
+        age: b.age ?? undefined,
+        governorate: b.governorate || undefined,
+        center: b.center || undefined,
+        notes: b.notes || undefined,
+        bookingType: b.booking_type || 'cash',
+        doctorId: b.doctor_id ? parseInt(String(b.doctor_id).slice(-8), 16) || 0 : 0,
+        doctorName: b.doctor_name,
+        service: b.service,
+        date: b.date,
+        time: b.time,
+        status: b.status === 'cancelled' ? 'cancelled' : 'confirmed',
+        createdAt: b.created_at,
+        reminderSent: !!b.reminder_sent,
+        reminderType: b.reminder_type || undefined,
+        contractingCompanyId: b.contracting_company_id ?? undefined,
+        contractingCompanyName: companyName,
+        contractingDocs: b.contracting_docs || undefined,
+        ...reconciled,
+      };
+    });
+  };
+
+  const performBookingSearch = async (normalizedPhone: string, silent = false) => {
+      if (!silent) {
+        setSearchPhone(normalizedPhone);
+        setIsSearchingBookings(true);
+        setHasSearchedBookings(true);
+      }
       try {
         const localMatches = bookings.filter(
           (b) => b.phone === normalizedPhone || b.phone2 === normalizedPhone,
         );
-        const { data: backendData } = await invokeBackend('lookup-patient-bookings', {
-          body: { phone: normalizedPhone },
-        });
+        const [{ data: backendData }, mockClientBookings] = await Promise.all([
+          invokeBackend('lookup-patient-bookings', {
+            body: { phone: normalizedPhone },
+          }),
+          lookupClientMockBookings(normalizedPhone),
+        ]);
         const serverBookings: Booking[] = Array.isArray(backendData?.bookings)
           ? backendData.bookings
           : [];
+        const authoritativeBookings =
+          serverBookings.length > 0 ? serverBookings : mockClientBookings;
 
         const mergedByKey = new globalThis.Map<string, Booking>();
         for (const local of localMatches) {
           const key = local.databaseId || `id:${local.id}`;
           mergedByKey.set(key, local);
         }
-        for (const remote of serverBookings) {
+        for (const remote of authoritativeBookings) {
           const key = remote.databaseId || `id:${remote.id}`;
           const existing =
             mergedByKey.get(key) ||
@@ -4812,6 +4977,20 @@ const handleNavigate = (sectionId: string) => {
           mergedByKey.set(key, {
             ...existing,
             ...remote,
+            paymentMethod: remote.paymentMethod,
+            paymentStatus: remote.paymentStatus,
+            instapayStatus: remote.instapayStatus,
+            instapayBookingRef: remote.instapayBookingRef,
+            instapayAmountDue: remote.instapayAmountDue,
+            instapayReason: remote.instapayReason,
+            paymobStatus: remote.paymobStatus,
+            paymobReference: remote.paymobReference,
+            billingStatus: remote.billingStatus,
+            billingTotalDue: remote.billingTotalDue,
+            billingPaidAmount: remote.billingPaidAmount,
+            billingRefundedAmount: remote.billingRefundedAmount,
+            billingRemainingBalance: remote.billingRemainingBalance,
+            lastPaymentMethod: remote.lastPaymentMethod,
             cancellationToken: existing?.cancellationToken,
             databaseId: remote.databaseId || existing?.databaseId,
           });
@@ -4825,16 +5004,59 @@ const handleNavigate = (sectionId: string) => {
         });
 
         setFoundBookings(mergedList);
+
+        if (authoritativeBookings.length > 0) {
+          const remoteByKey = new globalThis.Map(
+            authoritativeBookings.map((r) => [r.databaseId || `id:${r.id}`, r]),
+          );
+          setBookings((prev) => {
+            let changed = false;
+            const next = prev.map((local) => {
+              const match = remoteByKey.get(local.databaseId || `id:${local.id}`);
+              if (!match) return local;
+              if (
+                local.paymentStatus === match.paymentStatus &&
+                local.billingStatus === match.billingStatus &&
+                local.instapayStatus === match.instapayStatus &&
+                local.paymobStatus === match.paymobStatus &&
+                local.status === match.status
+              ) {
+                return local;
+              }
+              changed = true;
+              return { ...local, ...match, cancellationToken: local.cancellationToken };
+            });
+            return changed ? next : prev;
+          });
+        }
       } catch (err) {
         console.error('Error searching bookings:', err);
-        const fallbackResults = bookings.filter(
-          (b) => b.phone === normalizedPhone || b.phone2 === normalizedPhone,
-        );
-        setFoundBookings(fallbackResults);
+        if (!silent) {
+          const fallbackResults = bookings.filter(
+            (b) => b.phone === normalizedPhone || b.phone2 === normalizedPhone,
+          );
+          setFoundBookings(fallbackResults);
+        }
       } finally {
-        setIsSearchingBookings(false);
+        if (!silent) setIsSearchingBookings(false);
       }
   };
+
+  const handleBookingSearch = async () => {
+      const normalizedPhone = searchPhone.replace(/\D/g, '').trim();
+      if (normalizedPhone.length < 11) {
+          alert('يرجى إدخال رقم هاتف صحيح');
+          return;
+      }
+      await performBookingSearch(normalizedPhone, false);
+  };
+
+  useEffect(() => {
+    if (activeSection !== 'my-bookings' || !hasSearchedBookings) return;
+    const normalizedPhone = searchPhone.replace(/\D/g, '').trim();
+    if (normalizedPhone.length < 11) return;
+    void performBookingSearch(normalizedPhone, true);
+  }, [activeSection, realtimeData.bookings, realtimeData.payments]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addNotification = (title: string, message: string, type: 'success' | 'warning' | 'info') => {
       const newNote: AppNotification = {

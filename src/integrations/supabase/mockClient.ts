@@ -3109,36 +3109,113 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     channel: () => channelMock(),
     removeChannel: async () => "ok",
     removeAllChannels: async () => [],
-    storage: {
-      from: (bucketId?: string) => ({
-        upload: async (path: string) => {
-          if (bucketId === "emr-attachments") {
-            const uid = getActiveMockSession()?.user?.id || "";
-            if (uid && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
-              return { data: null, error: { message: "Permission denied" } };
+    storage: (() => {
+      const mockStorageFiles = new Map<string, { dataUrl: string | null; blob?: Blob }>();
+      const storageKey = (bucketId: string | undefined, rawPath: string) => {
+        const cleanBucket = bucketId || "default";
+        const cleanPath = String(rawPath || "")
+          .trim()
+          .replace(/^\/+/, "")
+          .replace(new RegExp(`^${cleanBucket}/`), "");
+        return `${cleanBucket}/${cleanPath}`;
+      };
+      const fileBodyToDataUrl = async (body: unknown, contentType?: string): Promise<string | null> => {
+        if (typeof body === "string") {
+          if (/^(data:|blob:|https?:\/\/)/i.test(body)) return body;
+          const mime = contentType || "text/plain";
+          return `data:${mime};charset=utf-8,${encodeURIComponent(body)}`;
+        }
+        if (body instanceof Blob) {
+          const mime = body.type || contentType || "application/octet-stream";
+          if (typeof FileReader !== "undefined") {
+            const readerResult = await new Promise<string | null>((resolve) => {
+              try {
+                const reader = new FileReader();
+                reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+                reader.onerror = () => resolve(null);
+                reader.readAsDataURL(body);
+              } catch {
+                resolve(null);
+              }
+            });
+            if (readerResult) return readerResult;
+          }
+          if (typeof body.arrayBuffer === "function") {
+            const bytes = new Uint8Array(await body.arrayBuffer());
+            let binary = "";
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+              binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+            }
+            if (typeof btoa === "function") {
+              return `data:${mime};base64,${btoa(binary)}`;
+            }
+            if (typeof Buffer !== "undefined") {
+              return `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
             }
           }
-          return { data: { path }, error: null };
-        },
-        getPublicUrl: (path: string) => ({
-          data: { publicUrl: bucketId === "emr-attachments" ? "" : path },
+        }
+        return null;
+      };
+
+      return {
+        from: (bucketId?: string) => ({
+          upload: async (path: string, fileBody?: unknown, options?: { contentType?: string }) => {
+            if (bucketId === "emr-attachments") {
+              const uid = getActiveMockSession()?.user?.id || "";
+              if (uid && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+                return { data: null, error: { message: "Permission denied" } };
+              }
+            }
+            const dataUrl = await fileBodyToDataUrl(fileBody, options?.contentType);
+            mockStorageFiles.set(storageKey(bucketId, path), {
+              dataUrl,
+              blob: fileBody instanceof Blob ? fileBody : undefined,
+            });
+            return { data: { path }, error: null };
+          },
+          getPublicUrl: (path: string) => ({
+            data: { publicUrl: bucketId === "emr-attachments" ? "" : path },
+          }),
+          createSignedUrl: async (path: string, expiresIn = 300) => {
+            if (bucketId === "emr-attachments") {
+              const uid = getActiveMockSession()?.user?.id || "";
+              if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+                return { data: null, error: { message: "Permission denied" } };
+              }
+              return {
+                data: { signedUrl: `signed://emr-attachments/${path}?token=${encodeURIComponent(crypto.randomUUID())}&exp=${expiresIn}` },
+                error: null,
+              };
+            }
+            const entry = mockStorageFiles.get(storageKey(bucketId, path));
+            if (entry?.dataUrl) {
+              return { data: { signedUrl: entry.dataUrl }, error: null };
+            }
+            return { data: { signedUrl: path }, error: null };
+          },
+          download: async (path: string) => {
+            if (bucketId === "emr-attachments") {
+              const uid = getActiveMockSession()?.user?.id || "";
+              if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+                return { data: null, error: { message: "Permission denied" } };
+              }
+            }
+            const entry = mockStorageFiles.get(storageKey(bucketId, path));
+            if (entry?.blob) {
+              return { data: entry.blob, error: null };
+            }
+            return { data: null, error: { message: "Object not found" } };
+          },
+          remove: async (paths: string[]) => {
+            for (const p of paths || []) {
+              mockStorageFiles.delete(storageKey(bucketId, p));
+            }
+            return { data: [], error: null };
+          },
         }),
-        createSignedUrl: async (path: string, expiresIn = 300) => {
-          if (bucketId === "emr-attachments") {
-            const uid = getActiveMockSession()?.user?.id || "";
-            if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
-              return { data: null, error: { message: "Permission denied" } };
-            }
-            return {
-              data: { signedUrl: `signed://emr-attachments/${path}?token=${encodeURIComponent(crypto.randomUUID())}&exp=${expiresIn}` },
-              error: null,
-            };
-          }
-          return { data: { signedUrl: path }, error: null };
-        },
-        remove: async () => ({ data: [], error: null }),
-      }),
-    },
+      };
+    })(),
   };
 
   return client as unknown as SupabaseClient<Database>;

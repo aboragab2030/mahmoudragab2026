@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { computeAmountDue, reviewOutcome, duplicateTransactionRefs, isDuplicateRef } from '@/barada/instapayRules';
+import {
+  computeAmountDue,
+  reviewOutcome,
+  duplicateTransactionRefs,
+  isDuplicateRef,
+  normalizeEvidencePath,
+  isRenderableEvidenceUrl,
+  isPdfEvidence,
+} from '@/barada/instapayRules';
 
 describe('InstaPay amount due', () => {
   it('adds service price and doctor fee', () => {
@@ -32,3 +40,34 @@ describe('duplicate transfer detection', () => {
     expect(isDuplicateRef(d, 'X9')).toBe(false);
   });
 });
+
+describe('receipt path and type helpers', () => {
+  it('normalizes storage paths and preserves direct URLs', () => {
+    expect(normalizeEvidencePath('instapay-evidence/booking-1/rec.png')).toEqual({
+      directUrl: null,
+      storagePath: 'booking-1/rec.png',
+    });
+    expect(normalizeEvidencePath('/booking-1/rec.jpg')).toEqual({
+      directUrl: null,
+      storagePath: 'booking-1/rec.jpg',
+    });
+    expect(normalizeEvidencePath('https://cdn.example.com/rec.png')).toEqual({
+      directUrl: 'https://cdn.example.com/rec.png',
+      storagePath: null,
+    });
+  });
+
+  it('distinguishes renderable URLs from bare storage paths', () => {
+    expect(isRenderableEvidenceUrl('booking-1/rec.png')).toBe(false);
+    expect(isRenderableEvidenceUrl('data:image/png;base64,AAA=')).toBe(true);
+    expect(isRenderableEvidenceUrl('blob:http://localhost:3000/123')).toBe(true);
+    expect(isRenderableEvidenceUrl('https://example.supabase.co/signed')).toBe(true);
+  });
+
+  it('detects PDF receipts from path or data URI', () => {
+    expect(isPdfEvidence('booking-1/rec.PDF?token=123')).toBe(true);
+    expect(isPdfEvidence('booking-1/rec.png')).toBe(false);
+    expect(isPdfEvidence('booking-1/file', 'data:application/pdf;base64,JVBERi0=')).toBe(true);
+  });
+});
+
