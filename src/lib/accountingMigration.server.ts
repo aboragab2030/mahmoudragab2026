@@ -10,6 +10,7 @@ const MIGRATION_FILES = [
   "0026_patient_experience_evaluation_system.sql",
   "0027_ophthalmology_emr_system.sql",
   "0028_clinic_locations_and_schedules.sql",
+  "0029_emr_ophthalmology_enhancements.sql",
 ];
 
 function loadMigrationSqlList(): string[] {

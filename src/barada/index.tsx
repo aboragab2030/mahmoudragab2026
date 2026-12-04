@@ -3599,6 +3599,23 @@ const handlePrint = (title: string, contentHtml: string) => {
                     cardClass={cardClass}
                     inputClass={inputClass}
                     onPrintReport={handlePrint}
+                    onCreateLinkedOperation={async (opInput) => {
+                      const saved = await createOperation({
+                        patientName: opInput.patientName,
+                        patientPhone: opInput.patientPhone,
+                        doctorName: opInput.doctorName,
+                        surgeryType: opInput.surgeryType,
+                        eyeSide: opInput.eyeSide,
+                        date: opInput.date,
+                        cost: 0,
+                        notes: opInput.notes,
+                        status: 'pending',
+                        reminderSent: false,
+                      });
+                      if (!saved) return null;
+                      setOperations((prev) => (prev.some((o) => o.dbId === saved.dbId) ? prev : [...prev, saved]));
+                      return saved.dbId || String(saved.id);
+                    }}
                   />
                 )}
                 {activeTab === 'reminders' && (

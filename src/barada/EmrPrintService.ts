@@ -1,12 +1,24 @@
 import {
   ENCOUNTER_TYPE_LABELS,
+  INVESTIGATION_CATEGORY_LABELS,
+  INVESTIGATION_STATUS_LABELS,
   IOP_METHOD_LABELS,
   LATERALITY_LABELS,
+  PROCEDURE_CATEGORIES,
+  PROCEDURE_STATUS_LABELS,
   REFRACTION_TYPE_LABELS,
+  RELEASE_STATUS_LABELS,
   ROUTE_LABELS,
+  SURGERY_PREREQUISITE_CATEGORY_LABELS,
+  SURGICAL_SEQUENCE_LABELS,
   VA_MEASUREMENT_LABELS,
 } from './emrCatalogSeeds';
-import type { EmrEncounter, EmrPatientBundle, EmrPrescription } from './emrTypes';
+import type {
+  EmrEncounter,
+  EmrEncounterProcedure,
+  EmrPatientBundle,
+  EmrPrescription,
+} from './emrTypes';
 import type { PatientRecord } from './patientsService';
 
 const esc = (val: unknown): string =>
@@ -21,6 +33,12 @@ const formatVal = (val: unknown, fallback = '-'): string => {
   const str = String(val ?? '').trim();
   return str ? esc(str) : fallback;
 };
+
+function draftWarningBannerHtml(label: string): string {
+  return `<div style="border:1.5px solid #f59e0b;background:#fffbeb;color:#92400e;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-weight:bold;">
+    تنبيه: ${esc(label)} — مسودة غير معتمدة نهائياً ولا تُعد وثيقة طبية رسمية.
+  </div>`;
+}
 
 function patientHeaderBlock(patient: PatientRecord, mrn: string, extraMeta?: Array<[string, string]>): string {
   const metaRows = [
@@ -62,6 +80,60 @@ function allergiesSummaryHtml(bundle: EmrPatientBundle): string {
   return `<div style="border:1px solid #fecaca;background:#fef2f2;color:#991b1b;padding:8px;border-radius:6px;margin-bottom:10px;"><strong>تنبيه الحساسية:</strong> ${esc(items.join(' • '))}</div>`;
 }
 
+function surgeryTableHtml(procs: EmrEncounterProcedure[]): string {
+  if (procs.length === 0) return '';
+  return `
+    <h4>الإجراءات والخطط الجراحية</h4>
+    <table>
+      <thead>
+        <tr>
+          <th>الإجراء / العملية</th>
+          <th>التصنيف والجهة</th>
+          <th>التسلسل والتخدير</th>
+          <th>التواريخ والمدة</th>
+          <th>الجراح والحالة</th>
+          <th>المتطلبات والملاحظات</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${procs
+          .map((p) => {
+            const catLabel = p.category ? PROCEDURE_CATEGORIES[p.category] || p.category : '';
+            const seqLabel =
+              p.surgicalSequence && p.surgicalSequence !== 'N/A'
+                ? SURGICAL_SEQUENCE_LABELS[p.surgicalSequence] || p.surgicalSequence
+                : '';
+            const statusLabel = PROCEDURE_STATUS_LABELS[p.status] || p.status;
+            const prereqText =
+              p.prerequisites && p.prerequisites.length > 0
+                ? p.prerequisites
+                    .map(
+                      (pr) =>
+                        `${pr.completed ? '☑' : '☐'} [${SURGERY_PREREQUISITE_CATEGORY_LABELS[pr.category] || pr.category}] ${pr.name}${pr.remarks ? ` (${pr.remarks})` : ''}`,
+                    )
+                    .join(' | ')
+                : '';
+            const details: string[] = [];
+            if (prereqText) details.push(`المتطلبات: ${prereqText}`);
+            if (p.procedureComments) details.push(`تعليقات: ${p.procedureComments}`);
+            if (p.postoperativeInstructions) details.push(`ما بعد العملية: ${p.postoperativeInstructions}`);
+            if (p.followupSchedule) details.push(`المتابعة: ${p.followupSchedule}`);
+            if (p.notes) details.push(`ملاحظات: ${p.notes}`);
+            return `<tr>
+              <td><strong>${esc(p.procedureName)}</strong></td>
+              <td>${catLabel ? `${esc(catLabel)}<br/>` : ''}${esc(LATERALITY_LABELS[p.laterality] || p.laterality)}</td>
+              <td>${seqLabel ? `${esc(seqLabel)}<br/>` : ''}${p.anesthesiaType ? `تخدير: ${esc(p.anesthesiaType)}` : '-'}</td>
+              <td>${p.proposedDate ? `مقترح: ${esc(p.proposedDate)}<br/>` : ''}${p.scheduledDate ? `مجدول: ${esc(p.scheduledDate)}<br/>` : ''}${p.plannedDuration ? `المدة: ${esc(p.plannedDuration)}` : ''}</td>
+              <td>${formatVal(p.surgeonName)}<br/><strong>${esc(statusLabel)}</strong></td>
+              <td>${details.length > 0 ? esc(details.join(' • ')) : '-'}</td>
+            </tr>`;
+          })
+          .join('')}
+      </tbody>
+    </table>
+  `;
+}
+
 function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle): string {
   const diags = bundle.diagnoses.filter((d) => d.encounterId === encounter.id);
   const vas = bundle.visualAcuity.filter((v) => v.encounterId === encounter.id);
@@ -72,10 +144,15 @@ function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle
   const rxs = bundle.prescriptions.filter((p) => p.encounterId === encounter.id);
   const procs = bundle.procedures.filter((p) => p.encounterId === encounter.id);
 
+  const releaseLabel =
+    RELEASE_STATUS_LABELS[encounter.releaseStatus] ||
+    (encounter.clinicalNotesStatus === 'finalized' ? 'معتمد إكلينيكياً' : 'مسودة');
+
   let html = `
     <div style="margin-top:10px;">
-      <h3>الزيارة الطبية (${esc(ENCOUNTER_TYPE_LABELS[encounter.encounterType] || encounter.encounterType)}) - ${esc(encounter.visitDate)}</h3>
-      <p><strong>الطبيب:</strong> ${formatVal(encounter.doctorName)} | <strong>الحالة:</strong> ${encounter.clinicalNotesStatus === 'finalized' ? 'معتمد نهائياً' : 'مسودة'}</p>
+      ${encounter.clinicalNotesStatus !== 'finalized' ? draftWarningBannerHtml('ملف هذه الزيارة ما زال في حالة مسودة') : ''}
+      <h3>الزيارة الطبية (${esc(ENCOUNTER_TYPE_LABELS[encounter.encounterType] || encounter.encounterType)}) - ${esc(encounter.visitDate)}${encounter.visitTime ? ` (${esc(encounter.visitTime)})` : ''}</h3>
+      <p><strong>الطبيب:</strong> ${formatVal(encounter.doctorName)} | <strong>حالة التوثيق والإفراج:</strong> ${esc(releaseLabel)}</p>
       ${encounter.chiefComplaint ? `<p><strong>الشكوى الرئيسية:</strong> ${esc(encounter.chiefComplaint)}</p>` : ''}
       ${encounter.presentIllness ? `<p><strong>تاريخ المرض الحالي:</strong> ${esc(encounter.presentIllness)}</p>` : ''}
   `;
@@ -138,11 +215,11 @@ function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle
   if (diags.length > 0) {
     html += `
       <h4>التشخيصات الطبية</h4>
-      <table><thead><tr><th>التشخيص</th><th>ICD-10</th><th>الجهة</th><th>النوع</th></tr></thead><tbody>
+      <table><thead><tr><th>التشخيص</th><th>ICD-10</th><th>الجهة</th><th>النوع</th><th>ملاحظات</th></tr></thead><tbody>
       ${diags
         .map(
           (d) =>
-            `<tr><td>${esc(d.diagnosisName)}${d.diagnosisNameEn ? ` (${esc(d.diagnosisNameEn)})` : ''}</td><td>${formatVal(d.icd10Code)}</td><td>${esc(LATERALITY_LABELS[d.laterality] || d.laterality)}</td><td>${d.isPrimary ? 'أساسي' : 'ثانوي'}</td></tr>`,
+            `<tr><td>${esc(d.diagnosisName)}${d.diagnosisNameEn ? ` (${esc(d.diagnosisNameEn)})` : ''}</td><td>${formatVal(d.icd10Code)}</td><td>${esc(LATERALITY_LABELS[d.laterality] || d.laterality)}</td><td>${d.isPrimary ? 'أساسي' : 'ثانوي'}</td><td>${formatVal(d.notes)}</td></tr>`,
         )
         .join('')}
       </tbody></table>
@@ -152,50 +229,48 @@ function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle
   if (invs.length > 0) {
     html += `
       <h4>الفحوصات والتحاليل</h4>
-      <table><thead><tr><th>الفحص</th><th>العين</th><th>الحالة</th><th>النتيجة</th></tr></thead><tbody>
+      <table><thead><tr><th>الفئة</th><th>الفحص</th><th>العين</th><th>المبرر الإكلينيكي</th><th>الحالة</th><th>النتيجة والمراجعة</th></tr></thead><tbody>
       ${invs
         .map(
           (i) =>
-            `<tr><td>${esc(i.testName)}</td><td>${esc(LATERALITY_LABELS[i.eye] || i.eye)}</td><td>${esc(i.status)}</td><td>${formatVal(i.resultText)} ${i.resultUnit ? esc(i.resultUnit) : ''}</td></tr>`,
+            `<tr><td>${esc(INVESTIGATION_CATEGORY_LABELS[i.category] || i.category)}</td><td>${esc(i.testName)}</td><td>${esc(LATERALITY_LABELS[i.eye] || i.eye)}</td><td>${formatVal(i.clinicalIndication)}</td><td>${esc(INVESTIGATION_STATUS_LABELS[i.status] || i.status)}</td><td>${formatVal(i.resultText)}${i.resultUnit ? ` ${esc(i.resultUnit)}` : ''}${i.reviewedByName ? `<br/><small>مراجعة: ${esc(i.reviewedByName)}</small>` : ''}</td></tr>`,
         )
         .join('')}
       </tbody></table>
     `;
   }
 
-  if (procs.length > 0) {
-    html += `
-      <h4>الإجراءات الطبية</h4>
-      <table><thead><tr><th>الإجراء</th><th>العين</th><th>الحالة</th><th>ملاحظات</th></tr></thead><tbody>
-      ${procs
-        .map(
-          (p) =>
-            `<tr><td>${esc(p.procedureName)}</td><td>${esc(LATERALITY_LABELS[p.laterality] || p.laterality)}</td><td>${esc(p.status)}</td><td>${formatVal(p.notes)}</td></tr>`,
-        )
-        .join('')}
-      </tbody></table>
-    `;
-  }
+  html += surgeryTableHtml(procs);
 
   if (rxs.length > 0) {
-    html += `<h4>الروشتات الصادرة</h4>`;
+    html += `<h4>الروشتات والعلاجات</h4>`;
     for (const rx of rxs) {
-      html += `<table><thead><tr><th>الدواء</th><th>المسار/العين</th><th>الجرعة</th><th>التكرار</th><th>المدة</th></tr></thead><tbody>`;
+      if (rx.status === 'draft') {
+        html += draftWarningBannerHtml(`الروشتة رقم ${rx.prescriptionNumber}`);
+      }
+      html += `<table><thead><tr><th>الدواء والتركيز</th><th>المسار/العين</th><th>الجرعة والتكرار والمدة</th><th>الكمية والتدريج</th><th>ملاحظات وتعليمات</th></tr></thead><tbody>`;
       html += rx.items
         .map(
           (it) =>
-            `<tr><td>${esc(it.medicationName)}</td><td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td><td>${esc(it.dosage)}</td><td>${esc(it.frequency)}</td><td>${esc(it.duration)}</td></tr>`,
+            `<tr>
+              <td><strong>${esc(it.medicationName)}</strong>${it.genericName ? `<br/><small>${esc(it.genericName)}</small>` : ''}${it.concentration ? ` • ${esc(it.concentration)}` : ''}</td>
+              <td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td>
+              <td>${esc(it.dosage)} • ${esc(it.frequency)} • ${esc(it.duration)}</td>
+              <td>${formatVal(it.quantity)}${it.taperingSchedule ? `<br/><small>تدرج: ${esc(it.taperingSchedule)}</small>` : ''}</td>
+              <td>${formatVal(it.instructions)}${it.physicianNotes ? `<br/><small>${esc(it.physicianNotes)}</small>` : ''}</td>
+            </tr>`,
         )
         .join('');
       html += `</tbody></table>`;
     }
   }
 
-  if (encounter.clinicalAssessment || encounter.clinicalPlan) {
+  if (encounter.clinicalAssessment || encounter.clinicalPlan || encounter.followupInstructions) {
     html += `
       <div style="margin-top:8px;">
         ${encounter.clinicalAssessment ? `<p><strong>التقييم الإكلينيكي:</strong> ${esc(encounter.clinicalAssessment)}</p>` : ''}
-        ${encounter.clinicalPlan ? `<p><strong>الخطة العلاجية والمتابعة:</strong> ${esc(encounter.clinicalPlan)}</p>` : ''}
+        ${encounter.clinicalPlan ? `<p><strong>الخطة العلاجية:</strong> ${esc(encounter.clinicalPlan)}</p>` : ''}
+        ${encounter.followupInstructions ? `<p><strong>تعليمات المتابعة للمريض:</strong> ${esc(encounter.followupInstructions)}</p>` : ''}
       </div>
     `;
   }
@@ -255,7 +330,7 @@ export function buildEncounterReportHtml(
     title: `تقرير زيارة طبية - ${patient.fullName} (${encounter.visitDate})`,
     html: `
       ${patientHeaderBlock(patient, bundle.record.mrn, [
-        ['تاريخ الزيارة', encounter.visitDate],
+        ['تاريخ ووقت الزيارة', `${encounter.visitDate}${encounter.visitTime ? ` ${encounter.visitTime}` : ''}`],
         ['الطبيب المعالج', encounter.doctorName || '-'],
       ])}
       ${allergiesSummaryHtml(bundle)}
@@ -273,21 +348,31 @@ export function buildPrescriptionReportHtml(
   return {
     title: `روشتة طبية رقم ${prescription.prescriptionNumber}`,
     html: `
+      ${prescription.status === 'draft' || !prescription.doctorReviewed ? draftWarningBannerHtml(`الروشتة رقم ${prescription.prescriptionNumber} غير معتمدة بعد`) : ''}
       ${patientHeaderBlock(patient, mrn, [
         ['رقم الروشتة', prescription.prescriptionNumber],
         ['الطبيب', prescription.doctorName || '-'],
         ['تاريخ الإصدار', String(prescription.issuedAt).slice(0, 10)],
+        ['الحالة', prescription.status === 'issued' && prescription.doctorReviewed ? 'معتمدة ومصدرة' : 'مسودة'],
       ])}
       <h3>العلاج الموصوف (Rx)</h3>
       <table>
         <thead>
-          <tr><th>م</th><th>اسم الدواء والشكل الصيدلي</th><th>العين / المسار</th><th>الجرعة</th><th>التكرار</th><th>المدة</th><th>تعليمات</th></tr>
+          <tr><th>م</th><th>اسم الدواء والشكل الصيدلي والتركيز</th><th>العين / المسار</th><th>الجرعة</th><th>التكرار</th><th>المدة والكمية</th><th>تعليمات وتدرج الجرعة</th></tr>
         </thead>
         <tbody>
           ${prescription.items
             .map(
               (it, idx) =>
-                `<tr><td>${idx + 1}</td><td><strong>${esc(it.medicationName)}</strong>${it.dosageForm ? `<br/><span>${esc(it.dosageForm)}</span>` : ''}</td><td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td><td>${esc(it.dosage)}</td><td>${esc(it.frequency)}</td><td>${esc(it.duration)}</td><td>${formatVal(it.instructions)}</td></tr>`,
+                `<tr>
+                  <td>${idx + 1}</td>
+                  <td><strong>${esc(it.medicationName)}</strong>${it.genericName ? `<br/><small>${esc(it.genericName)}</small>` : ''}${it.dosageForm ? `<br/><span>${esc(it.dosageForm)}</span>` : ''}${it.concentration ? ` • <span>${esc(it.concentration)}</span>` : ''}</td>
+                  <td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td>
+                  <td>${esc(it.dosage)}</td>
+                  <td>${esc(it.frequency)}</td>
+                  <td>${esc(it.duration)}${it.quantity ? `<br/><small>الكمية: ${esc(it.quantity)}</small>` : ''}${it.startDate || it.endDate ? `<br/><small>${formatVal(it.startDate)} ← ${formatVal(it.endDate)}</small>` : ''}</td>
+                  <td>${formatVal(it.instructions)}${it.taperingSchedule ? `<br/><small>التدريج: ${esc(it.taperingSchedule)}</small>` : ''}${it.physicianNotes ? `<br/><small>ملاحظة: ${esc(it.physicianNotes)}</small>` : ''}</td>
+                </tr>`,
             )
             .join('')}
         </tbody>
@@ -316,21 +401,43 @@ export function buildInvestigationRequestHtml(
       ])}
       <h3>الفحوصات والأشعة والتحاليل المطلوبة</h3>
       <table>
-        <thead><tr><th>م</th><th>الفحص / التحليل</th><th>العين</th><th>الحالة</th><th>ملاحظات إكلينيكية</th></tr></thead>
+        <thead><tr><th>م</th><th>الفئة</th><th>الفحص / التحليل</th><th>العين</th><th>المبرر الإكلينيكي</th><th>الحالة</th><th>ملاحظات</th></tr></thead>
         <tbody>
           ${
             items.length > 0
               ? items
                   .map(
                     (it, idx) =>
-                      `<tr><td>${idx + 1}</td><td>${esc(it.testName)}${it.testNameEn ? ` (${esc(it.testNameEn)})` : ''}</td><td>${esc(LATERALITY_LABELS[it.eye] || it.eye)}</td><td>${esc(it.status)}</td><td>${formatVal(it.interpretationNotes)}</td></tr>`,
+                      `<tr><td>${idx + 1}</td><td>${esc(INVESTIGATION_CATEGORY_LABELS[it.category] || it.category)}</td><td>${esc(it.testName)}${it.testNameEn ? ` (${esc(it.testNameEn)})` : ''}</td><td>${esc(LATERALITY_LABELS[it.eye] || it.eye)}</td><td>${formatVal(it.clinicalIndication)}</td><td>${esc(INVESTIGATION_STATUS_LABELS[it.status] || it.status)}</td><td>${formatVal(it.interpretationNotes)}</td></tr>`,
                   )
                   .join('')
-              : '<tr><td colspan="5">لا توجد فحوصات مطلوبة حالياً</td></tr>'
+              : '<tr><td colspan="7">لا توجد فحوصات مطلوبة حالياً</td></tr>'
           }
         </tbody>
       </table>
       <div style="margin-top:24px;text-align:left;"><strong>توقيع الطبيب:</strong> ${formatVal(encounter?.doctorName)}</div>
+    `,
+  };
+}
+
+export function buildSurgeryPlanReportHtml(
+  patient: PatientRecord,
+  mrn: string,
+  encounter: EmrEncounter | undefined,
+  procedures: EmrEncounterProcedure[],
+): { title: string; html: string } {
+  const scoped = encounter ? procedures.filter((p) => p.encounterId === encounter.id) : procedures;
+  const hasUnconfirmed = scoped.some((p) => p.status === 'proposed');
+  return {
+    title: `خطة وتجهيزات جراحية - ${patient.fullName}`,
+    html: `
+      ${hasUnconfirmed ? draftWarningBannerHtml('تتضمن الخطة إجراءات مقترحة بانتظار الجدولة أو التأكيد') : ''}
+      ${patientHeaderBlock(patient, mrn, [
+        ['الطبيب', encounter?.doctorName || '-'],
+        ['تاريخ الزيارة', encounter?.visitDate || new Date().toISOString().slice(0, 10)],
+      ])}
+      ${scoped.length > 0 ? surgeryTableHtml(scoped) : '<p>لا توجد خطط جراحية مسجلة حالياً.</p>'}
+      <div style="margin-top:24px;text-align:left;"><strong>توقيع الجراح:</strong> ${formatVal(encounter?.doctorName)}</div>
     `,
   };
 }
@@ -348,6 +455,7 @@ export function buildMedicalSummaryHtml(
   return {
     title: `ملخص الحالة الطبية - ${patient.fullName}`,
     html: `
+      ${latestEnc && latestEnc.clinicalNotesStatus !== 'finalized' ? draftWarningBannerHtml('آخر زيارة ما زالت مسودة قيد التحرير') : ''}
       ${patientHeaderBlock(patient, bundle.record.mrn, [
         ['إجمالي الزيارات', String(bundle.encounters.length)],
         ['آخر زيارة', latestEnc?.visitDate || '-'],
@@ -366,12 +474,13 @@ export function buildMedicalSummaryHtml(
         bundle.diagnoses.length > 0
           ? `<ul>${bundle.diagnoses
               .slice(0, 12)
-              .map((d) => `<li><strong>${esc(d.diagnosisName)}</strong> (${esc(LATERALITY_LABELS[d.laterality] || d.laterality)})</li>`)
+              .map((d) => `<li><strong>${esc(d.diagnosisName)}</strong> (${esc(LATERALITY_LABELS[d.laterality] || d.laterality)})${d.notes ? ` — ${esc(d.notes)}` : ''}</li>`)
               .join('')}</ul>`
           : '<p>لا توجد تشخيصات مسجلة</p>'
       }
       ${latestEnc?.clinicalAssessment ? `<p><strong>ملخص التقييم الإكلينيكي:</strong> ${esc(latestEnc.clinicalAssessment)}</p>` : ''}
       ${latestEnc?.clinicalPlan ? `<p><strong>الخطة الحالية:</strong> ${esc(latestEnc.clinicalPlan)}</p>` : ''}
+      ${latestEnc?.followupInstructions ? `<p><strong>تعليمات المتابعة:</strong> ${esc(latestEnc.followupInstructions)}</p>` : ''}
     `,
   };
 }

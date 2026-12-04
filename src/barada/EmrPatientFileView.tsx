@@ -33,11 +33,20 @@ import {
   DIAGNOSIS_CATEGORIES,
   ENCOUNTER_TYPE_LABELS,
   INVESTIGATION_CATEGORY_LABELS,
+  INVESTIGATION_STATUS_LABELS,
   IOP_METHOD_LABELS,
   LATERALITY_LABELS,
   MEDICATION_CATEGORIES,
+  PROCEDURE_CATEGORIES,
+  PROCEDURE_STATUS_LABELS,
   REFRACTION_TYPE_LABELS,
+  RELEASE_STATUS_LABELS,
   ROUTE_LABELS,
+  SEED_ANESTHESIA_OPTIONS,
+  SEED_PRESCRIPTION_TEMPLATES,
+  SEED_SURGICAL_PRESETS,
+  SURGERY_PREREQUISITE_CATEGORY_LABELS,
+  SURGICAL_SEQUENCE_LABELS,
   VA_MEASUREMENT_LABELS,
   VA_SNELLEN_OPTIONS,
 } from './emrCatalogSeeds';
@@ -47,6 +56,7 @@ import {
   buildInvestigationRequestHtml,
   buildMedicalSummaryHtml,
   buildPrescriptionReportHtml,
+  buildSurgeryPlanReportHtml,
 } from './EmrPrintService';
 import {
   addEncounterDiagnosis,
@@ -57,30 +67,41 @@ import {
   checkMedicationAllergyConflicts,
   createEmrFollowup,
   createInvestigationRequest,
+  createInvestigationRequestsBatch,
   createOrFindEncounterForContext,
+  deleteDraftPrescription,
   finalizeClinicalNote,
+  finalizeDraftPrescription,
   getEmrAttachmentSignedUrl,
   issuePrescription,
   loadPatientEmrBundle,
   recordEmrAudit,
+  releaseEncounter,
   removeEncounterDiagnosis,
+  saveDiagnosisCatalogEntry,
+  saveDraftPrescription,
+  saveInvestigationCatalogEntry,
   saveIopMeasurement,
   saveMedicalHistory,
   saveOphthalmicExamination,
   saveRefraction,
   saveVisualAcuity,
   updateDraftClinicalNotes,
+  updateDraftPrescription,
   updateEmrFollowupStatus,
+  updateEncounterProcedure,
   updateInvestigationResult,
   uploadEmrAttachment,
 } from './emrService';
 import type {
   AttachmentCategory,
   EmrAllergyItem,
+  EmrAnesthesiaOption,
   EmrAttachment,
   EmrDiagnosisCatalogItem,
   EmrEncounter,
   EmrEncounterDiagnosis,
+  EmrEncounterProcedure,
   EmrFollowup,
   EmrInvestigation,
   EmrInvestigationCatalogItem,
@@ -89,9 +110,14 @@ import type {
   EmrNoteTemplate,
   EmrOphthalmicExamination,
   EmrPatientBundle,
+  EmrPrescription,
   EmrPrescriptionItem,
+  EmrPrescriptionTemplate,
   EmrProcedureCatalogItem,
   EmrSettings,
+  EmrSurgicalPrerequisiteItem,
+  EmrSurgicalPreset,
+  EncounterProcedureStatus,
   EncounterType,
   EyeLaterality,
   EyeSideCode,
@@ -99,6 +125,8 @@ import type {
   InvestigationStatus,
   IopMethod,
   RefractionType,
+  SurgeryPrerequisiteCategory,
+  SurgicalSequence,
   VaMeasurementType,
 } from './emrTypes';
 import type { PatientRecord, StaffActor } from './patientsService';
@@ -142,6 +170,9 @@ interface EmrPatientFileViewProps {
   medicationsCatalog: EmrMedicationCatalogItem[];
   proceduresCatalog: EmrProcedureCatalogItem[];
   noteTemplates: EmrNoteTemplate[];
+  prescriptionTemplates?: EmrPrescriptionTemplate[];
+  anesthesiaOptions?: EmrAnesthesiaOption[];
+  surgicalPresets?: EmrSurgicalPreset[];
   emrSettings: EmrSettings;
   cardClass: string;
   inputClass: string;
@@ -154,6 +185,16 @@ interface EmrPatientFileViewProps {
   } | null;
   onBack: () => void;
   onPrintReport: (title: string, html: string) => void;
+  onCatalogUpdated?: () => void;
+  onCreateLinkedOperation?: (opInput: {
+    patientName: string;
+    patientPhone: string;
+    doctorName: string;
+    surgeryType: string;
+    eyeSide?: 'right' | 'left' | 'both';
+    date: string;
+    notes?: string;
+  }) => Promise<string | null>;
 }
 
 type InnerTab =
@@ -199,12 +240,17 @@ export function EmrPatientFileView({
   medicationsCatalog,
   proceduresCatalog,
   noteTemplates,
+  prescriptionTemplates,
+  anesthesiaOptions,
+  surgicalPresets,
   emrSettings,
   cardClass,
   inputClass,
   initialContext,
   onBack,
   onPrintReport,
+  onCatalogUpdated,
+  onCreateLinkedOperation,
 }: EmrPatientFileViewProps) {
   const canView = hasEmrPermission(currentUser, 'emr_view');
   const canCreate = hasEmrPermission(currentUser, 'emr_create');
@@ -223,7 +269,24 @@ export function EmrPatientFileView({
   const canFinalizeNotes = hasEmrPermission(currentUser, 'emr_finalize_clinical_notes');
   const canManageAttachments = hasEmrPermission(currentUser, 'emr_manage_attachments');
   const canViewOperations = hasEmrPermission(currentUser, 'emr_view_operations_history');
+  const canManageCatalogs = hasEmrPermission(currentUser, 'emr_manage_catalogs');
   const canPrint = hasEmrPermission(currentUser, 'emr_print');
+  const canCreateOperation =
+    Boolean(onCreateLinkedOperation) &&
+    (currentUser?.role === 'admin' || (currentUser?.permissions || []).includes('manage_operations'));
+
+  const effectiveRxTemplates =
+    prescriptionTemplates && prescriptionTemplates.length > 0
+      ? prescriptionTemplates
+      : SEED_PRESCRIPTION_TEMPLATES;
+  const effectiveAnesthesiaOptions =
+    anesthesiaOptions && anesthesiaOptions.length > 0
+      ? anesthesiaOptions
+      : SEED_ANESTHESIA_OPTIONS;
+  const effectiveSurgicalPresets =
+    surgicalPresets && surgicalPresets.length > 0
+      ? surgicalPresets
+      : SEED_SURGICAL_PRESETS;
 
   const [bundle, setBundle] = useState<EmrPatientBundle | null>(null);
   const [loading, setLoading] = useState(true);
@@ -237,6 +300,7 @@ export function EmrPatientFileView({
   const [newEncForm, setNewEncForm] = useState<{
     encounterType: EncounterType;
     visitDate: string;
+    visitTime: string;
     doctorName: string;
     bookingId: string;
     operationId: string;
@@ -244,6 +308,7 @@ export function EmrPatientFileView({
   }>({
     encounterType: 'consultation',
     visitDate: new Date().toISOString().slice(0, 10),
+    visitTime: new Date().toTimeString().slice(0, 5),
     doctorName: doctors[0]?.name || '',
     bookingId: '',
     operationId: '',
@@ -368,14 +433,29 @@ export function EmrPatientFileView({
   const [diagForm, setDiagForm] = useState<{
     catalogId: string;
     customName: string;
+    customNameEn: string;
+    icd10Code: string;
     laterality: EyeLaterality;
     isPrimary: boolean;
     status: EmrEncounterDiagnosis['status'];
     notes: string;
-  }>({ catalogId: '', customName: '', laterality: 'OU', isPrimary: true, status: 'confirmed', notes: '' });
+    saveToCatalog: boolean;
+  }>({
+    catalogId: '',
+    customName: '',
+    customNameEn: '',
+    icd10Code: '',
+    laterality: 'OU',
+    isPrimary: true,
+    status: 'confirmed',
+    notes: '',
+    saveToCatalog: false,
+  });
 
   // Investigation form
   const [invSearch, setInvSearch] = useState('');
+  const [invCategoryFilter, setInvCategoryFilter] = useState<'all' | InvestigationCategory>('all');
+  const [selectedInvCatalogIds, setSelectedInvCatalogIds] = useState<string[]>([]);
   const [invReqForm, setInvReqForm] = useState<{
     catalogId: string;
     customName: string;
@@ -383,58 +463,129 @@ export function EmrPatientFileView({
     eye: EmrInvestigation['eye'];
     operationId: string;
     diagnosisId: string;
+    clinicalIndication: string;
     notes: string;
-  }>({ catalogId: '', customName: '', category: 'ophthalmic_imaging', eye: 'OU', operationId: '', diagnosisId: '', notes: '' });
+    saveToCatalog: boolean;
+  }>({
+    catalogId: '',
+    customName: '',
+    category: 'ophthalmic_imaging',
+    eye: 'OU',
+    operationId: '',
+    diagnosisId: '',
+    clinicalIndication: '',
+    notes: '',
+    saveToCatalog: false,
+  });
   const [editingInvestigation, setEditingInvestigation] = useState<EmrInvestigation | null>(null);
   const [invResultForm, setInvResultForm] = useState<{
     status: InvestigationStatus;
+    clinicalIndication: string;
     resultText: string;
     resultUnit: string;
     referenceRange: string;
     isAbnormal: boolean;
     interpretationNotes: string;
-  }>({ status: 'completed', resultText: '', resultUnit: '', referenceRange: '', isAbnormal: false, interpretationNotes: '' });
+    attachmentId: string;
+  }>({
+    status: 'completed',
+    clinicalIndication: '',
+    resultText: '',
+    resultUnit: '',
+    referenceRange: '',
+    isAbnormal: false,
+    interpretationNotes: '',
+    attachmentId: '',
+  });
 
   // Prescription builder
   const [medSearch, setMedSearch] = useState('');
+  const [medCategoryFilter, setMedCategoryFilter] = useState('');
   const [rxDraftItems, setRxDraftItems] = useState<EmrPrescriptionItem[]>([]);
+  const [editingRx, setEditingRx] = useState<EmrPrescription | null>(null);
+  const [editingRxItemIdx, setEditingRxItemIdx] = useState<number | null>(null);
   const [rxItemInput, setRxItemInput] = useState<{
     catalogId: string;
     customName: string;
     genericName: string;
+    concentration: string;
     dosageForm: string;
     eyeRoute: EmrPrescriptionItem['eyeRoute'];
     dosage: string;
     frequency: string;
     duration: string;
+    quantity: string;
     startDate: string;
     endDate: string;
+    taperingSchedule: string;
     instructions: string;
+    physicianNotes: string;
   }>({
     catalogId: '',
     customName: '',
     genericName: '',
+    concentration: '',
     dosageForm: 'قطرة عين',
     eyeRoute: 'OU',
-    dosage: 'نقطة واحدة',
-    frequency: '3 مرات يومياً',
-    duration: 'أسبوع',
+    dosage: '',
+    frequency: '',
+    duration: '',
+    quantity: '',
     startDate: new Date().toISOString().slice(0, 10),
     endDate: '',
+    taperingSchedule: '',
     instructions: '',
+    physicianNotes: '',
   });
   const [rxNotes, setRxNotes] = useState('');
   const [rxDoctorReviewed, setRxDoctorReviewed] = useState(false);
 
-  // Procedure builder
+  // Ophthalmic Surgery & Procedure builder
+  const [procCategoryFilter, setProcCategoryFilter] = useState('');
+  const [editingProc, setEditingProc] = useState<EmrEncounterProcedure | null>(null);
   const [procForm, setProcForm] = useState<{
     catalogId: string;
     customName: string;
+    category: string;
     laterality: 'OD' | 'OS' | 'OU' | 'N/A';
-    status: 'planned' | 'performed' | 'cancelled';
+    surgicalSequence: SurgicalSequence;
+    status: EncounterProcedureStatus;
+    proposedDate: string;
+    scheduledDate: string;
+    surgeonName: string;
+    anesthesiaType: string;
+    plannedDuration: string;
     operationId: string;
     notes: string;
-  }>({ catalogId: '', customName: '', laterality: 'OU', status: 'performed', operationId: '', notes: '' });
+    procedureComments: string;
+    postoperativeInstructions: string;
+    followupSchedule: string;
+    prerequisites: EmrSurgicalPrerequisiteItem[];
+  }>({
+    catalogId: '',
+    customName: '',
+    category: 'cataract',
+    laterality: 'OD',
+    surgicalSequence: 'N/A',
+    status: 'proposed',
+    proposedDate: new Date().toISOString().slice(0, 10),
+    scheduledDate: '',
+    surgeonName: doctors[0]?.name || '',
+    anesthesiaType: '',
+    plannedDuration: '',
+    operationId: '',
+    notes: '',
+    procedureComments: '',
+    postoperativeInstructions: '',
+    followupSchedule: '',
+    prerequisites: [],
+  });
+  const [newPrereqInput, setNewPrereqInput] = useState<{
+    category: SurgeryPrerequisiteCategory;
+    catalogInvId: string;
+    title: string;
+    remarks: string;
+  }>({ category: 'ocular', catalogInvId: '', title: '', remarks: '' });
 
   // Clinical notes draft & amendment modal
   const [noteDraft, setNoteDraft] = useState<{
@@ -442,12 +593,14 @@ export function EmrPatientFileView({
     presentIllness: string;
     clinicalAssessment: string;
     clinicalPlan: string;
+    followupInstructions: string;
     doctorPrivateNotes: string;
   }>({
     chiefComplaint: '',
     presentIllness: '',
     clinicalAssessment: '',
     clinicalPlan: '',
+    followupInstructions: '',
     doctorPrivateNotes: '',
   });
   const [showAmendModal, setShowAmendModal] = useState(false);
@@ -577,6 +730,7 @@ export function EmrPatientFileView({
       presentIllness: currentEncounter.presentIllness || '',
       clinicalAssessment: currentEncounter.clinicalAssessment || '',
       clinicalPlan: currentEncounter.clinicalPlan || '',
+      followupInstructions: currentEncounter.followupInstructions || '',
       doctorPrivateNotes: currentEncounter.doctorPrivateNotes || '',
     });
     const ex = bundle.examinations.find((e) => e.encounterId === currentEncounter.id);
@@ -681,7 +835,7 @@ export function EmrPatientFileView({
   const filteredInvCatalog = investigationsCatalog.filter(
     (i) =>
       i.isActive &&
-      i.category === invReqForm.category &&
+      (invCategoryFilter === 'all' || i.category === invCategoryFilter) &&
       (!invSearch.trim() ||
         i.nameAr.toLowerCase().includes(invSearch.toLowerCase()) ||
         i.nameEn.toLowerCase().includes(invSearch.toLowerCase())),
@@ -690,10 +844,15 @@ export function EmrPatientFileView({
   const filteredMedCatalog = medicationsCatalog.filter(
     (m) =>
       m.isActive &&
+      (!medCategoryFilter || m.category === medCategoryFilter) &&
       (!medSearch.trim() ||
         m.nameAr.toLowerCase().includes(medSearch.toLowerCase()) ||
         m.nameEn.toLowerCase().includes(medSearch.toLowerCase()) ||
         m.genericName.toLowerCase().includes(medSearch.toLowerCase())),
+  );
+
+  const filteredProcCatalog = proceduresCatalog.filter(
+    (p) => p.isActive && (!procCategoryFilter || p.category === procCategoryFilter),
   );
 
   return (
@@ -811,19 +970,58 @@ export function EmrPatientFileView({
               >
                 {bundle.encounters.map((enc) => (
                   <option key={enc.id} value={enc.id}>
-                    {enc.visitDate} — {ENCOUNTER_TYPE_LABELS[enc.encounterType] || enc.encounterType}
+                    {enc.visitDate}
+                    {enc.visitTime ? ` ${enc.visitTime}` : ''} — {ENCOUNTER_TYPE_LABELS[enc.encounterType] || enc.encounterType}
                     {enc.doctorName ? ` (${enc.doctorName})` : ''}
-                    {enc.clinicalNotesStatus === 'finalized' ? ' ✓ معتمدة' : ' (مسودة)'}
+                    {enc.releaseStatus === 'released'
+                      ? ' ✓ مُفرَجة'
+                      : enc.clinicalNotesStatus === 'finalized'
+                        ? ' ✓ معتمدة'
+                        : ' (مسودة)'}
                   </option>
                 ))}
               </select>
             )}
           </div>
-          {currentEncounter?.clinicalNotesStatus === 'finalized' && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-black">
-              <Lock size={12} /> ملاحظات الزيارة معتمدة نهائياً ({currentEncounter.finalizedByStaffName})
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {currentEncounter && (
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-black ${
+                  currentEncounter.releaseStatus === 'released'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : currentEncounter.clinicalNotesStatus === 'finalized'
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+              >
+                {currentEncounter.clinicalNotesStatus === 'finalized' && <Lock size={12} />}
+                {RELEASE_STATUS_LABELS[currentEncounter.releaseStatus] ||
+                  (currentEncounter.clinicalNotesStatus === 'finalized' ? 'معتمدة طبياً' : 'مسودة')}
+                {currentEncounter.finalizedByStaffName && currentEncounter.clinicalNotesStatus === 'finalized'
+                  ? ` (${currentEncounter.finalizedByStaffName})`
+                  : ''}
+              </span>
+            )}
+            {currentEncounter?.clinicalNotesStatus === 'finalized' &&
+              currentEncounter.releaseStatus !== 'released' &&
+              canFinalizeNotes && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await releaseEncounter(currentEncounter.id, actor);
+                      toast.success('تم اعتماد وإفراج ملخص الزيارة بنجاح');
+                      await loadBundle(false);
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر إفراج الزيارة');
+                    }
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl text-xs font-black hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <CheckCircle2 size={13} /> إفراج واعتماد ملخص الزيارة
+                </button>
+              )}
+          </div>
         </div>
       </div>
 
@@ -882,17 +1080,21 @@ export function EmrPatientFileView({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="font-black text-sm text-[#172B3A]">
-                          {enc.visitDate} • {ENCOUNTER_TYPE_LABELS[enc.encounterType]}
+                        <div className="font-black text-sm text-[#172B3A] fv-num">
+                          {enc.visitDate}
+                          {enc.visitTime ? ` (${enc.visitTime})` : ''} • {ENCOUNTER_TYPE_LABELS[enc.encounterType]}
                         </div>
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                            enc.clinicalNotesStatus === 'finalized'
+                            enc.releaseStatus === 'released'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                              : enc.clinicalNotesStatus === 'finalized'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-amber-50 text-amber-700 border border-amber-200'
                           }`}
                         >
-                          {enc.clinicalNotesStatus === 'finalized' ? 'معتمد' : 'مسودة'}
+                          {RELEASE_STATUS_LABELS[enc.releaseStatus] ||
+                            (enc.clinicalNotesStatus === 'finalized' ? 'معتمد' : 'مسودة')}
                         </span>
                       </div>
                       <div className="text-xs text-[#718394] mt-1">
@@ -943,6 +1145,7 @@ export function EmrPatientFileView({
                               setNewEncForm({
                                 encounterType: 'postop',
                                 visitDate: new Date().toISOString().slice(0, 10),
+                                visitTime: new Date().toTimeString().slice(0, 5),
                                 doctorName: op.doctorName || doctors[0]?.name || '',
                                 bookingId: '',
                                 operationId: op.dbId || '',
@@ -1993,89 +2196,194 @@ export function EmrPatientFileView({
                   تشخيص أساسي
                 </label>
               </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const chosen = diagnosesCatalog.find((d) => d.id === diagForm.catalogId);
-                  const name = diagForm.customName.trim() || chosen?.nameAr || '';
-                  if (!name) {
-                    toast.error('اختر تشخيصاً من القاموس أو اكتب اسم التشخيص');
-                    return;
-                  }
-                  try {
-                    await addEncounterDiagnosis(
-                      {
-                        medicalRecordId: bundle.record.id,
-                        encounterId: currentEncounter.id,
-                        patientId: patient.id,
-                        diagnosisCatalogId: chosen?.id,
-                        diagnosisName: name,
-                        diagnosisNameEn: chosen?.nameEn,
-                        icd10Code: chosen?.icd10Code,
-                        category: chosen?.category,
-                        laterality: diagForm.laterality,
-                        isPrimary: diagForm.isPrimary,
-                        status: diagForm.status,
-                        notes: diagForm.notes,
-                      },
-                      actor,
-                    );
-                    toast.success('تم إضافة التشخيص للزيارة');
-                    setDiagForm({ ...diagForm, catalogId: '', customName: '', notes: '' });
-                    await loadBundle(false);
-                  } catch (err: any) {
-                    toast.error(err?.message || 'تعذر الحفظ');
-                  }
-                }}
-                className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
-              >
-                <Plus size={14} /> إضافة التشخيص للزيارة الحالية
-              </button>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  value={diagForm.notes}
+                  onChange={(e) => setDiagForm({ ...diagForm, notes: e.target.value })}
+                  placeholder="ملاحظات الطبيب على التشخيص (المرحلة / الشدة / تفاصيل)..."
+                  className={`${inputClass} md:col-span-2`}
+                />
+                <input
+                  type="text"
+                  value={diagForm.customNameEn}
+                  onChange={(e) => setDiagForm({ ...diagForm, customNameEn: e.target.value })}
+                  placeholder="الاسم الإنجليزي للتشخيص المخصص (اختياري)..."
+                  className={inputClass}
+                />
+                <input
+                  type="text"
+                  value={diagForm.icd10Code}
+                  onChange={(e) => setDiagForm({ ...diagForm, icd10Code: e.target.value })}
+                  placeholder="كود ICD-10 (اختياري)..."
+                  className={`${inputClass} fv-mono`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const chosen = diagnosesCatalog.find((d) => d.id === diagForm.catalogId);
+                    const name = diagForm.customName.trim() || chosen?.nameAr || '';
+                    if (!name) {
+                      toast.error('اختر تشخيصاً من القاموس أو اكتب اسم التشخيص');
+                      return;
+                    }
+                    try {
+                      let catalogId = chosen?.id;
+                      if (canManageCatalogs && diagForm.saveToCatalog && diagForm.customName.trim() && !chosen) {
+                        const savedCatalog = await saveDiagnosisCatalogEntry({
+                          nameAr: diagForm.customName.trim(),
+                          nameEn: diagForm.customNameEn.trim() || diagForm.customName.trim(),
+                          icd10Code: diagForm.icd10Code.trim() || undefined,
+                          category: diagCategoryFilter || 'other',
+                          isActive: true,
+                        });
+                        catalogId = savedCatalog.id;
+                        onCatalogUpdated?.();
+                      }
+                      await addEncounterDiagnosis(
+                        {
+                          medicalRecordId: bundle.record.id,
+                          encounterId: currentEncounter.id,
+                          patientId: patient.id,
+                          diagnosisCatalogId: catalogId,
+                          diagnosisName: name,
+                          diagnosisNameEn: diagForm.customNameEn.trim() || chosen?.nameEn,
+                          icd10Code: diagForm.icd10Code.trim() || chosen?.icd10Code,
+                          category: chosen?.category || diagCategoryFilter || undefined,
+                          laterality: diagForm.laterality,
+                          isPrimary: diagForm.isPrimary,
+                          status: diagForm.status,
+                          notes: diagForm.notes,
+                        },
+                        actor,
+                      );
+                      toast.success('تم إضافة التشخيص للزيارة');
+                      setDiagForm({
+                        ...diagForm,
+                        catalogId: '',
+                        customName: '',
+                        customNameEn: '',
+                        icd10Code: '',
+                        notes: '',
+                        saveToCatalog: false,
+                      });
+                      await loadBundle(false);
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر الحفظ');
+                    }
+                  }}
+                  className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
+                >
+                  <Plus size={14} /> إضافة التشخيص للزيارة الحالية
+                </button>
+                {canManageCatalogs && diagForm.customName.trim() && !diagForm.catalogId && (
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#087F8C] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={diagForm.saveToCatalog}
+                      onChange={(e) => setDiagForm({ ...diagForm, saveToCatalog: e.target.checked })}
+                    />
+                    حفظ التشخيص المخصص أيضاً في قاموس التشخيصات
+                  </label>
+                )}
+              </div>
             </div>
           )}
 
-          <div className="space-y-2.5">
-            {bundle.diagnoses.length === 0 ? (
-              <p className="text-xs text-[#718394] text-center py-6">لا توجد تشخيصات مسجلة حتى الآن.</p>
-            ) : (
-              bundle.diagnoses.map((d) => (
-                <div key={d.id} className="p-3.5 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] flex items-center justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-black text-sm text-[#172B3A]">{d.diagnosisName}</span>
-                      {d.diagnosisNameEn && <span className="text-xs text-[#718394]" dir="ltr">({d.diagnosisNameEn})</span>}
-                      {d.icd10Code && <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold fv-mono">{d.icd10Code}</span>}
-                      <span className="px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] font-black">
-                        {LATERALITY_LABELS[d.laterality]}
+          {(() => {
+            const currentVisitDiagnoses = currentEncounter
+              ? bundle.diagnoses.filter((d) => d.encounterId === currentEncounter.id)
+              : [];
+            const previousDiagnoses = currentEncounter
+              ? bundle.diagnoses.filter((d) => d.encounterId !== currentEncounter.id)
+              : bundle.diagnoses;
+
+            const renderDiagCard = (d: EmrEncounterDiagnosis, isHistorical: boolean) => (
+              <div
+                key={d.id}
+                className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                  isHistorical ? 'bg-white border-[#DFEAF0]' : 'bg-[#F5FAFC] border-[#DFEAF0]'
+                }`}
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-black text-sm text-[#172B3A]">{d.diagnosisName}</span>
+                    {d.diagnosisNameEn && <span className="text-xs text-[#718394]" dir="ltr">({d.diagnosisNameEn})</span>}
+                    {d.icd10Code && (
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold fv-mono">
+                        {d.icd10Code}
                       </span>
-                      {d.isPrimary && <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-black">أساسي</span>}
-                    </div>
-                    <div className="text-[11px] text-[#718394] mt-1">
-                      سجله: {d.diagnosedByName || '-'} • {String(d.createdAt).slice(0, 10)}
-                    </div>
-                  </div>
-                  {canManageDiagnoses && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await removeEncounterDiagnosis(d, actor);
-                          toast.success('تم إزالة التشخيص');
-                          await loadBundle(false);
-                        } catch (err: any) {
-                          toast.error(err?.message || 'تعذر الحذف');
-                        }
-                      }}
-                      className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
-                      title="حذف التشخيص"
+                    )}
+                    <span className="px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] font-black">
+                      {LATERALITY_LABELS[d.laterality] || d.laterality}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                        d.isPrimary ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'
+                      }`}
                     >
-                      <Trash2 size={15} />
-                    </button>
+                      {d.isPrimary ? 'تشخيص أساسي' : 'تشخيص ثانوي'}
+                    </span>
+                  </div>
+                  {d.notes && (
+                    <div className="text-xs text-[#172B3A] mt-1 font-semibold">ملاحظات: {d.notes}</div>
                   )}
+                  <div className="text-[11px] text-[#718394] mt-1">
+                    سجله: {d.diagnosedByName || '-'} • {String(d.createdAt).slice(0, 10)}
+                  </div>
                 </div>
-              ))
-            )}
-          </div>
+                {canManageDiagnoses && !isHistorical && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await removeEncounterDiagnosis(d, actor);
+                        toast.success('تم إزالة التشخيص');
+                        await loadBundle(false);
+                      } catch (err: any) {
+                        toast.error(err?.message || 'تعذر الحذف');
+                      }
+                    }}
+                    className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
+                    title="حذف التشخيص"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            );
+
+            if (bundle.diagnoses.length === 0) {
+              return <p className="text-xs text-[#718394] text-center py-6">لا توجد تشخيصات مسجلة حتى الآن.</p>;
+            }
+
+            return (
+              <div className="space-y-5">
+                {currentEncounter && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-black text-[#087F8C]">
+                      تشخيصات الزيارة الحالية ({currentVisitDiagnoses.length})
+                    </h4>
+                    {currentVisitDiagnoses.length === 0 ? (
+                      <p className="text-xs text-[#718394] py-3">لم يتم تسجيل تشخيصات لهذه الزيارة بعد.</p>
+                    ) : (
+                      currentVisitDiagnoses.map((d) => renderDiagCard(d, false))
+                    )}
+                  </div>
+                )}
+                {previousDiagnoses.length > 0 && (
+                  <div className="space-y-2.5 pt-4 border-t border-[#DFEAF0]">
+                    <h4 className="text-xs font-black text-[#718394]">
+                      التشخيصات السابقة في السجل الطولي ({previousDiagnoses.length})
+                    </h4>
+                    {previousDiagnoses.map((d) => renderDiagCard(d, true))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2097,12 +2405,19 @@ export function EmrPatientFileView({
 
           {(canManageInvestigations || canManageLabs) && currentEncounter && (
             <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3 mb-6">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <select
-                  value={invReqForm.category}
-                  onChange={(e) => setInvReqForm({ ...invReqForm, category: e.target.value as InvestigationCategory, catalogId: '' })}
+                  value={invCategoryFilter}
+                  onChange={(e) => {
+                    const val = e.target.value as 'all' | InvestigationCategory;
+                    setInvCategoryFilter(val);
+                    if (val !== 'all') {
+                      setInvReqForm((prev) => ({ ...prev, category: val }));
+                    }
+                  }}
                   className={inputClass}
                 >
+                  <option value="all">كل تصنيفات الفحوصات والتحاليل</option>
                   {Object.entries(INVESTIGATION_CATEGORY_LABELS).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
@@ -2113,28 +2428,7 @@ export function EmrPatientFileView({
                   type="text"
                   value={invSearch}
                   onChange={(e) => setInvSearch(e.target.value)}
-                  placeholder="بحث عن فحص أو تحليل..."
-                  className={inputClass}
-                />
-                <select
-                  value={invReqForm.catalogId}
-                  onChange={(e) => setInvReqForm({ ...invReqForm, catalogId: e.target.value })}
-                  className={`${inputClass} md:col-span-2`}
-                >
-                  <option value="">اختر من قاموس الفحوصات والتحاليل...</option>
-                  {filteredInvCatalog.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.nameAr} — {i.nameEn}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <input
-                  type="text"
-                  value={invReqForm.customName}
-                  onChange={(e) => setInvReqForm({ ...invReqForm, customName: e.target.value })}
-                  placeholder="أو اكتب اسم فحص مخصص..."
+                  placeholder="بحث في قاموس الفحوصات والتحاليل..."
                   className={inputClass}
                 />
                 <select
@@ -2145,52 +2439,198 @@ export function EmrPatientFileView({
                   <option value="OU">كلتا العينين (OU)</option>
                   <option value="OD">العين اليمنى (OD)</option>
                   <option value="OS">العين اليسرى (OS)</option>
-                  <option value="N/A">عام / تحليل دم</option>
+                  <option value="N/A">عام / تحليل معملي أو فحص جهازي</option>
                 </select>
+              </div>
+
+              {/* Multi-select investigation catalog grid */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-black text-[#087F8C]">
+                    تحديد فحوصات متعددة من القاموس ({selectedInvCatalogIds.length} محدد):
+                  </span>
+                  {selectedInvCatalogIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInvCatalogIds([])}
+                      className="text-[11px] font-bold text-red-600 hover:underline"
+                    >
+                      مسح التحديد
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 p-2.5 bg-white rounded-xl border border-[#DFEAF0]">
+                  {filteredInvCatalog.length === 0 ? (
+                    <div className="col-span-full text-xs text-[#718394] text-center py-3">لا توجد فحوصات مطابقة للبحث.</div>
+                  ) : (
+                    filteredInvCatalog.map((item) => {
+                      const checked = selectedInvCatalogIds.includes(item.id);
+                      return (
+                        <label
+                          key={item.id}
+                          className={`flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                            checked ? 'bg-[#087F8C]/8 border-[#087F8C] text-[#172B3A]' : 'bg-[#F5FAFC] border-[#DFEAF0] text-[#172B3A]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedInvCatalogIds((prev) =>
+                                e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                              )
+                            }
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-black truncate">{item.nameAr}</div>
+                            <div className="text-[10px] text-[#718394] truncate">
+                              {item.nameEn} • {INVESTIGATION_CATEGORY_LABELS[item.category]}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={invReqForm.customName}
+                  onChange={(e) => setInvReqForm({ ...invReqForm, customName: e.target.value })}
+                  placeholder="أو اكتب اسم فحص مخصص إضافي..."
+                  className={inputClass}
+                />
+                {invReqForm.customName.trim() && (
+                  <select
+                    value={invReqForm.category}
+                    onChange={(e) => setInvReqForm({ ...invReqForm, category: e.target.value as InvestigationCategory })}
+                    className={inputClass}
+                  >
+                    {Object.entries(INVESTIGATION_CATEGORY_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        تصنيف الفحص المخصص: {v}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <input
+                  type="text"
+                  value={invReqForm.clinicalIndication}
+                  onChange={(e) => setInvReqForm({ ...invReqForm, clinicalIndication: e.target.value })}
+                  placeholder="الدواعي السريرية للفحص (Clinical Indication)..."
+                  className={inputClass}
+                />
                 <input
                   type="text"
                   value={invReqForm.notes}
                   onChange={(e) => setInvReqForm({ ...invReqForm, notes: e.target.value })}
-                  placeholder="ملاحظات للطلب..."
+                  placeholder="ملاحظات الطبيب للطلب..."
                   className={inputClass}
                 />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={async () => {
-                    const chosen = investigationsCatalog.find((i) => i.id === invReqForm.catalogId);
-                    const testName = invReqForm.customName.trim() || chosen?.nameAr || '';
-                    if (!testName) {
-                      toast.error('يرجى اختيار الفحص أو كتابته');
+                    const selectedItems = investigationsCatalog.filter((i) => selectedInvCatalogIds.includes(i.id));
+                    const customName = invReqForm.customName.trim();
+                    if (selectedItems.length === 0 && !customName) {
+                      toast.error('يرجى تحديد فحص واحد على الأقل أو كتابة اسم فحص مخصص');
                       return;
                     }
                     try {
-                      await createInvestigationRequest(
-                        {
+                      const batchPayloads: Parameters<typeof createInvestigationRequestsBatch>[0] = selectedItems.map((chosen) => ({
+                        medicalRecordId: bundle.record.id,
+                        encounterId: currentEncounter.id,
+                        patientId: patient.id,
+                        catalogId: chosen.id,
+                        testName: chosen.nameAr,
+                        testNameEn: chosen.nameEn,
+                        category: chosen.category,
+                        eye:
+                          chosen.category === 'laboratory' ||
+                          chosen.category === 'cardiology' ||
+                          chosen.category === 'preoperative' ||
+                          chosen.category === 'systemic_investigations'
+                            ? invReqForm.eye === 'N/A'
+                              ? 'N/A'
+                              : invReqForm.eye
+                            : invReqForm.eye,
+                        clinicalIndication: invReqForm.clinicalIndication || undefined,
+                        resultUnit: chosen.defaultUnit,
+                        referenceRange: chosen.defaultReferenceRange,
+                        interpretationNotes: invReqForm.notes || undefined,
+                      }));
+
+                      if (customName) {
+                        let customCatalogId: string | undefined;
+                        if (canManageCatalogs && invReqForm.saveToCatalog) {
+                          const savedCat = await saveInvestigationCatalogEntry({
+                            nameAr: customName,
+                            nameEn: customName,
+                            category: invReqForm.category,
+                            isActive: true,
+                          });
+                          customCatalogId = savedCat.id;
+                          onCatalogUpdated?.();
+                        }
+                        batchPayloads.push({
                           medicalRecordId: bundle.record.id,
                           encounterId: currentEncounter.id,
                           patientId: patient.id,
-                          catalogId: chosen?.id,
-                          testName,
-                          testNameEn: chosen?.nameEn,
+                          catalogId: customCatalogId,
+                          testName: customName,
+                          testNameEn: undefined,
                           category: invReqForm.category,
                           eye: invReqForm.eye,
-                          resultUnit: chosen?.defaultUnit,
-                          referenceRange: chosen?.defaultReferenceRange,
-                          interpretationNotes: invReqForm.notes,
-                        },
-                        actor,
-                      );
-                      toast.success('تم تسجيل طلب الفحص');
-                      setInvReqForm({ ...invReqForm, catalogId: '', customName: '', notes: '' });
+                          clinicalIndication: invReqForm.clinicalIndication || undefined,
+                          resultUnit: undefined,
+                          referenceRange: undefined,
+                          interpretationNotes: invReqForm.notes || undefined,
+                        });
+                      }
+
+                      if (batchPayloads.length === 1) {
+                        await createInvestigationRequest(batchPayloads[0], actor);
+                      } else {
+                        await createInvestigationRequestsBatch(batchPayloads, actor);
+                      }
+                      toast.success(`تم تسجيل ${batchPayloads.length} طلب فحص بنجاح`);
+                      setSelectedInvCatalogIds([]);
+                      setInvReqForm({
+                        ...invReqForm,
+                        catalogId: '',
+                        customName: '',
+                        clinicalIndication: '',
+                        notes: '',
+                        saveToCatalog: false,
+                      });
                       await loadBundle(false);
                     } catch (err: any) {
                       toast.error(err?.message || 'تعذر الحفظ');
                     }
                   }}
-                  className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black"
+                  className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
                 >
-                  + طلب فحص / تحليل
+                  + طلب الفحوصات المحددة{' '}
+                  {selectedInvCatalogIds.length + (invReqForm.customName.trim() ? 1 : 0) > 0
+                    ? `(${selectedInvCatalogIds.length + (invReqForm.customName.trim() ? 1 : 0)})`
+                    : ''}
                 </button>
+                {canManageCatalogs && invReqForm.customName.trim() && (
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#087F8C] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={invReqForm.saveToCatalog}
+                      onChange={(e) => setInvReqForm({ ...invReqForm, saveToCatalog: e.target.checked })}
+                    />
+                    حفظ الفحص المخصص في قاموس الفحوصات
+                  </label>
+                )}
               </div>
             </div>
           )}
@@ -2211,14 +2651,15 @@ export function EmrPatientFileView({
                 >
                   <option value="requested">مطلوب</option>
                   <option value="scheduled">مجدول</option>
-                  <option value="completed">مكتمل</option>
+                  <option value="completed">مكتمل النتيجة</option>
+                  <option value="reviewed">تمت المراجعة والاعتماد</option>
                   <option value="cancelled">ملغي</option>
                 </select>
                 <input
                   type="text"
                   value={invResultForm.resultText}
                   onChange={(e) => setInvResultForm({ ...invResultForm, resultText: e.target.value })}
-                  placeholder="النتيجة *"
+                  placeholder="النتيجة الفعلية"
                   className={inputClass}
                 />
                 <input
@@ -2236,6 +2677,27 @@ export function EmrPatientFileView({
                   className={inputClass}
                 />
               </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={invResultForm.clinicalIndication}
+                  onChange={(e) => setInvResultForm({ ...invResultForm, clinicalIndication: e.target.value })}
+                  placeholder="الدواعي السريرية..."
+                  className={inputClass}
+                />
+                <select
+                  value={invResultForm.attachmentId}
+                  onChange={(e) => setInvResultForm({ ...invResultForm, attachmentId: e.target.value })}
+                  className={inputClass}
+                >
+                  <option value="">ربط بمرفق من ملف المريض (اختياري)...</option>
+                  {bundle.attachments.map((att) => (
+                    <option key={att.id} value={att.id}>
+                      {att.fileName} ({ATTACHMENT_CATEGORY_LABELS[att.category] || att.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-2 text-xs font-bold text-red-700">
                   <input
@@ -2249,7 +2711,7 @@ export function EmrPatientFileView({
                   type="text"
                   value={invResultForm.interpretationNotes}
                   onChange={(e) => setInvResultForm({ ...invResultForm, interpretationNotes: e.target.value })}
-                  placeholder="ملاحظات الطبيب على النتيجة..."
+                  placeholder="ملاحظات وتفسير الطبيب على النتيجة..."
                   className={`${inputClass} flex-1`}
                 />
                 <button
@@ -2273,63 +2735,104 @@ export function EmrPatientFileView({
           )}
 
           <div className="space-y-3">
-            {bundle.investigations.map((inv) => (
-              <div key={inv.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] flex flex-wrap justify-between items-start gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-black text-sm text-[#172B3A]">{inv.testName}</span>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold">
-                      {LATERALITY_LABELS[inv.eye] || inv.eye}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                        inv.status === 'completed'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : inv.status === 'cancelled'
-                            ? 'bg-red-50 text-red-700'
-                            : 'bg-amber-50 text-amber-700'
-                      }`}
-                    >
-                      {inv.status === 'completed' ? 'مكتمل' : inv.status === 'scheduled' ? 'مجدول' : inv.status === 'cancelled' ? 'ملغي' : 'مطلوب'}
-                    </span>
-                    {inv.isAbnormal && (
-                      <span className="px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-black">
-                        غير طبيعي
-                      </span>
+            {bundle.investigations.length === 0 ? (
+              <p className="text-xs text-[#718394] text-center py-6">لا توجد فحوصات أو تحاليل مسجلة لهذا المريض بعد.</p>
+            ) : (
+              bundle.investigations.map((inv) => {
+                const linkedAtt = inv.attachmentId ? bundle.attachments.find((a) => a.id === inv.attachmentId) : undefined;
+                return (
+                  <div key={inv.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] flex flex-wrap justify-between items-start gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-black text-sm text-[#172B3A]">{inv.testName}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold text-[#718394]">
+                          {INVESTIGATION_CATEGORY_LABELS[inv.category] || inv.category}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold">
+                          {LATERALITY_LABELS[inv.eye] || inv.eye}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            inv.status === 'reviewed'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : inv.status === 'completed'
+                                ? 'bg-blue-50 text-blue-700'
+                                : inv.status === 'cancelled'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {INVESTIGATION_STATUS_LABELS[inv.status] || inv.status}
+                        </span>
+                        {inv.isAbnormal && (
+                          <span className="px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-black">
+                            غير طبيعي
+                          </span>
+                        )}
+                      </div>
+                      {inv.clinicalIndication && (
+                        <div className="text-xs text-[#172B3A] font-semibold">الداعي السريري: {inv.clinicalIndication}</div>
+                      )}
+                      {inv.resultText && (
+                        <div className="text-xs font-bold text-[#1769AA]">
+                          النتيجة: {inv.resultText} {inv.resultUnit || ''} {inv.referenceRange ? `(الطبيعي: ${inv.referenceRange})` : ''}
+                        </div>
+                      )}
+                      {inv.interpretationNotes && (
+                        <div className="text-[11px] text-[#718394]">ملاحظات الطبيب: {inv.interpretationNotes}</div>
+                      )}
+                      {inv.reviewedByName && (
+                        <div className="text-[11px] text-emerald-700 font-bold">
+                          راجعه: {inv.reviewedByName} {inv.reviewedAt ? `(${String(inv.reviewedAt).slice(0, 10)})` : ''}
+                        </div>
+                      )}
+                      {linkedAtt && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const signedUrl = await getEmrAttachmentSignedUrl(linkedAtt);
+                              setPreviewData({ attachment: linkedAtt, signedUrl });
+                            } catch (err: any) {
+                              toast.error(err?.message || 'تعذر فتح المرفق');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#087F8C] hover:underline"
+                        >
+                          <Paperclip size={12} /> عرض المرفق المرتبط: {linkedAtt.fileName}
+                        </button>
+                      )}
+                      {inv.previousResults.length > 0 && (
+                        <div className="text-[11px] text-[#718394]">
+                          نتائج سابقة محفوظة ({inv.previousResults.length}): {inv.previousResults.map((pr) => pr.resultText).join(' | ')}
+                        </div>
+                      )}
+                    </div>
+                    {(canManageInvestigations || canManageLabs) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingInvestigation(inv);
+                          setInvResultForm({
+                            status: inv.status === 'requested' ? 'completed' : inv.status,
+                            clinicalIndication: inv.clinicalIndication || '',
+                            resultText: inv.resultText || '',
+                            resultUnit: inv.resultUnit || '',
+                            referenceRange: inv.referenceRange || '',
+                            isAbnormal: Boolean(inv.isAbnormal),
+                            interpretationNotes: inv.interpretationNotes || '',
+                            attachmentId: inv.attachmentId || '',
+                          });
+                        }}
+                        className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C]"
+                      >
+                        إدخال / مراجعة النتيجة
+                      </button>
                     )}
                   </div>
-                  {inv.resultText && (
-                    <div className="text-xs font-bold text-[#1769AA] mt-1.5">
-                      النتيجة: {inv.resultText} {inv.resultUnit || ''} {inv.referenceRange ? `(الطبيعي: ${inv.referenceRange})` : ''}
-                    </div>
-                  )}
-                  {inv.previousResults.length > 0 && (
-                    <div className="text-[11px] text-[#718394] mt-1">
-                      نتائج سابقة محفوظة ({inv.previousResults.length}): {inv.previousResults.map((pr) => pr.resultText).join(' | ')}
-                    </div>
-                  )}
-                </div>
-                {(canManageInvestigations || canManageLabs) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingInvestigation(inv);
-                      setInvResultForm({
-                        status: inv.status === 'requested' ? 'completed' : inv.status,
-                        resultText: inv.resultText || '',
-                        resultUnit: inv.resultUnit || '',
-                        referenceRange: inv.referenceRange || '',
-                        isAbnormal: Boolean(inv.isAbnormal),
-                        interpretationNotes: inv.interpretationNotes || '',
-                      });
-                    }}
-                    className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C]"
-                  >
-                    إدخال / تحديث النتيجة
-                  </button>
-                )}
-              </div>
-            ))}
+                );
+              })
+            )}
           </div>
         </div>
       )}
@@ -2338,13 +2841,100 @@ export function EmrPatientFileView({
       {activeTab === 'prescriptions' && (
         <div className="space-y-6">
           <div className={cardClass}>
-            <h3 className="text-base font-black text-[#172B3A] mb-4 flex items-center gap-2">
-              <Pill size={18} className="text-[#087F8C]" /> إصدار روشتة طبية (بمراجعة واعتماد الطبيب)
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-base font-black text-[#172B3A] flex items-center gap-2">
+                <Pill size={18} className="text-[#087F8C]" /> الروشتة الطبية والعلاج الدوائي (بمراجعة واعتماد الطبيب)
+              </h3>
+              {canManageRx && currentEncounter && (
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const tpl = effectiveRxTemplates.find((t) => t.id === e.target.value);
+                    e.target.value = '';
+                    if (!tpl) return;
+                    const mappedItems: EmrPrescriptionItem[] = tpl.items.map((ti) => {
+                      const med = ti.medicationCatalogId
+                        ? medicationsCatalog.find((m) => m.id === ti.medicationCatalogId)
+                        : undefined;
+                      const conflicts = checkMedicationAllergyConflicts(
+                        {
+                          medicationName: ti.medicationName,
+                          genericName: ti.genericName || med?.genericName,
+                          allergyKeywords: med?.allergyKeywords,
+                        },
+                        bundle.history,
+                      );
+                      return {
+                        medicationCatalogId: ti.medicationCatalogId,
+                        medicationName: ti.medicationName,
+                        genericName: ti.genericName || med?.genericName,
+                        concentration: ti.concentration,
+                        dosageForm: ti.dosageForm || med?.dosageForm,
+                        eyeRoute: ti.eyeRoute || med?.defaultRoute || 'OU',
+                        dosage: ti.dosage || '',
+                        frequency: ti.frequency || '',
+                        duration: ti.duration || '',
+                        quantity: ti.quantity,
+                        taperingSchedule: ti.taperingSchedule,
+                        instructions: ti.instructions,
+                        physicianNotes: ti.physicianNotes,
+                        allergyAlert: conflicts.length > 0,
+                        allergyMatchText: conflicts.join(' | '),
+                      };
+                    });
+                    setRxDraftItems((prev) => [...prev, ...mappedItems]);
+                    setRxDoctorReviewed(false);
+                    if (tpl.defaultNotes && !rxNotes) setRxNotes(tpl.defaultNotes);
+                    toast.info('تم إدراج عناصر القالب في المسودة — يرجى إدخال الجرعة والمراجعة قبل الاعتماد');
+                  }}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#087F8C]"
+                >
+                  <option value="">تطبيق قالب روشتة جاهز...</option>
+                  {effectiveRxTemplates
+                    .filter((t) => t.isActive)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.items.length} أصناف)
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
 
             {canManageRx && currentEncounter && (
               <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-4 mb-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {editingRx && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs font-black text-amber-800">
+                    <span>وضع تعديل مسودة الروشتة: {editingRx.prescriptionNumber}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRx(null);
+                        setRxDraftItems([]);
+                        setRxNotes('');
+                        setRxDoctorReviewed(false);
+                        setEditingRxItemIdx(null);
+                      }}
+                      className="text-red-600 hover:underline"
+                    >
+                      إلغاء وضع التعديل
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <select
+                    value={medCategoryFilter}
+                    onChange={(e) => setMedCategoryFilter(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">كل تصنيفات الأدوية</option>
+                    {Object.entries(MEDICATION_CATEGORIES).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={medSearch}
@@ -2383,6 +2973,20 @@ export function EmrPatientFileView({
                     placeholder="أو اسم دواء مخصص..."
                     className={`${inputClass} md:col-span-2`}
                   />
+                  <input
+                    type="text"
+                    value={rxItemInput.concentration}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, concentration: e.target.value })}
+                    placeholder="التركيز (مثال: 0.5%)"
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    value={rxItemInput.dosageForm}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, dosageForm: e.target.value })}
+                    placeholder="الشكل الصيدلي"
+                    className={inputClass}
+                  />
                   <select
                     value={rxItemInput.eyeRoute}
                     onChange={(e) => setRxItemInput({ ...rxItemInput, eyeRoute: e.target.value as any })}
@@ -2396,76 +3000,151 @@ export function EmrPatientFileView({
                   </select>
                   <input
                     type="text"
+                    value={rxItemInput.quantity}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, quantity: e.target.value })}
+                    placeholder="الكمية (مثال: 1 عبوة)"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+                  <input
+                    type="text"
                     value={rxItemInput.dosage}
                     onChange={(e) => setRxItemInput({ ...rxItemInput, dosage: e.target.value })}
-                    placeholder="الجرعة"
+                    placeholder="الجرعة (مثال: نقطة واحدة)"
                     className={inputClass}
                   />
                   <input
                     type="text"
                     value={rxItemInput.frequency}
                     onChange={(e) => setRxItemInput({ ...rxItemInput, frequency: e.target.value })}
-                    placeholder="التكرار"
+                    placeholder="التكرار (مثال: 3 مرات/يوم)"
                     className={inputClass}
                   />
                   <input
                     type="text"
                     value={rxItemInput.duration}
                     onChange={(e) => setRxItemInput({ ...rxItemInput, duration: e.target.value })}
-                    placeholder="المدة"
+                    placeholder="المدة (مثال: 7 أيام)"
+                    className={inputClass}
+                  />
+                  <input
+                    type="date"
+                    value={rxItemInput.startDate}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, startDate: e.target.value })}
+                    className={`${inputClass} fv-num`}
+                    title="تاريخ البدء"
+                  />
+                  <input
+                    type="date"
+                    value={rxItemInput.endDate}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, endDate: e.target.value })}
+                    className={`${inputClass} fv-num`}
+                    title="تاريخ الانتهاء"
+                  />
+                  <input
+                    type="text"
+                    value={rxItemInput.taperingSchedule}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, taperingSchedule: e.target.value })}
+                    placeholder="جدول التدرج (Tapering)"
                     className={inputClass}
                   />
                 </div>
 
-                <div className="flex flex-wrap gap-3 items-center">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
                   <input
                     type="text"
                     value={rxItemInput.instructions}
                     onChange={(e) => setRxItemInput({ ...rxItemInput, instructions: e.target.value })}
-                    placeholder="تعليمات إضافية للمريض..."
-                    className={`${inputClass} flex-1`}
+                    placeholder="تعليمات الاستخدام للمريض..."
+                    className={inputClass}
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const med = medicationsCatalog.find((m) => m.id === rxItemInput.catalogId);
-                      const medName = rxItemInput.customName.trim() || med?.nameAr || '';
-                      if (!medName) {
-                        toast.error('يرجى اختيار الدواء أو إدخال اسمه');
-                        return;
-                      }
-                      const conflicts = checkMedicationAllergyConflicts(
-                        {
-                          medicationName: medName,
-                          genericName: rxItemInput.genericName || med?.genericName,
-                          allergyKeywords: med?.allergyKeywords,
-                        },
-                        bundle.history,
-                      );
-                      setRxDraftItems([
-                        ...rxDraftItems,
-                        {
+                  <input
+                    type="text"
+                    value={rxItemInput.physicianNotes}
+                    onChange={(e) => setRxItemInput({ ...rxItemInput, physicianNotes: e.target.value })}
+                    placeholder="ملاحظات الطبيب على الصنف..."
+                    className={inputClass}
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const med = medicationsCatalog.find((m) => m.id === rxItemInput.catalogId);
+                        const medName = rxItemInput.customName.trim() || med?.nameAr || '';
+                        if (!medName) {
+                          toast.error('يرجى اختيار الدواء أو إدخال اسمه');
+                          return;
+                        }
+                        const conflicts = checkMedicationAllergyConflicts(
+                          {
+                            medicationName: medName,
+                            genericName: rxItemInput.genericName || med?.genericName,
+                            allergyKeywords: med?.allergyKeywords,
+                          },
+                          bundle.history,
+                        );
+                        const nextItem: EmrPrescriptionItem = {
                           medicationCatalogId: med?.id,
                           medicationName: medName,
                           genericName: rxItemInput.genericName || med?.genericName,
+                          concentration: rxItemInput.concentration.trim() || undefined,
                           dosageForm: rxItemInput.dosageForm || med?.dosageForm,
                           eyeRoute: rxItemInput.eyeRoute,
-                          dosage: rxItemInput.dosage || 'حسب الإرشاد',
-                          frequency: rxItemInput.frequency || 'يومياً',
-                          duration: rxItemInput.duration || 'حسب المتابعة',
+                          dosage: rxItemInput.dosage.trim(),
+                          frequency: rxItemInput.frequency.trim(),
+                          duration: rxItemInput.duration.trim(),
+                          quantity: rxItemInput.quantity.trim() || undefined,
                           startDate: rxItemInput.startDate || undefined,
                           endDate: rxItemInput.endDate || undefined,
-                          instructions: rxItemInput.instructions,
+                          taperingSchedule: rxItemInput.taperingSchedule.trim() || undefined,
+                          instructions: rxItemInput.instructions.trim() || undefined,
+                          physicianNotes: rxItemInput.physicianNotes.trim() || undefined,
                           allergyAlert: conflicts.length > 0,
                           allergyMatchText: conflicts.join(' | '),
-                        },
-                      ]);
-                      setRxItemInput({ ...rxItemInput, catalogId: '', customName: '', instructions: '' });
-                    }}
-                    className="px-4 py-2.5 bg-white border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black hover:bg-[#087F8C]/10"
-                  >
-                    + إدراج في مسودة الروشتة
-                  </button>
+                        };
+                        if (editingRxItemIdx !== null) {
+                          const updated = [...rxDraftItems];
+                          updated[editingRxItemIdx] = nextItem;
+                          setRxDraftItems(updated);
+                          setEditingRxItemIdx(null);
+                        } else {
+                          setRxDraftItems([...rxDraftItems, nextItem]);
+                        }
+                        setRxDoctorReviewed(false);
+                        setRxItemInput({
+                          catalogId: '',
+                          customName: '',
+                          genericName: '',
+                          concentration: '',
+                          dosageForm: 'قطرة عين',
+                          eyeRoute: 'OU',
+                          dosage: '',
+                          frequency: '',
+                          duration: '',
+                          quantity: '',
+                          startDate: new Date().toISOString().slice(0, 10),
+                          endDate: '',
+                          taperingSchedule: '',
+                          instructions: '',
+                          physicianNotes: '',
+                        });
+                      }}
+                      className="flex-1 px-4 py-2.5 bg-white border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black hover:bg-[#087F8C]/10"
+                    >
+                      {editingRxItemIdx !== null ? 'تحديث الدواء في المسودة' : '+ إدراج في مسودة الروشتة'}
+                    </button>
+                    {editingRxItemIdx !== null && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingRxItemIdx(null)}
+                        className="px-3 py-2.5 bg-white border border-[#DFEAF0] rounded-xl text-xs font-bold text-[#718394]"
+                      >
+                        إلغاء
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {activeRxItemAllergyConflicts.length > 0 && (
@@ -2480,21 +3159,65 @@ export function EmrPatientFileView({
                 )}
 
                 {rxDraftItems.length > 0 && (
-                  <div className="space-y-2 bg-white p-3.5 rounded-xl border border-[#DFEAF0]">
+                  <div className="space-y-2.5 bg-white p-3.5 rounded-xl border border-[#DFEAF0]">
                     {rxDraftItems.map((it, idx) => (
-                      <div key={idx} className="flex items-center justify-between text-xs border-b border-[#DFEAF0] pb-2 last:border-0 last:pb-0">
+                      <div key={idx} className="flex items-start justify-between gap-2 text-xs border-b border-[#DFEAF0] pb-2 last:border-0 last:pb-0">
                         <div>
-                          <span className="font-black text-[#172B3A]">{it.medicationName}</span>
-                          <span className="text-[#718394]"> • {ROUTE_LABELS[it.eyeRoute]} • {it.dosage} • {it.frequency} • {it.duration}</span>
-                          {it.allergyAlert && <span className="mr-2 px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-black">تحذير حساسية</span>}
+                          <span className="font-black text-[#172B3A]">
+                            {it.medicationName}
+                            {it.concentration ? ` (${it.concentration})` : ''}
+                          </span>
+                          <span className="text-[#718394]">
+                            {' '}
+                            • {ROUTE_LABELS[it.eyeRoute]}
+                            {it.dosage ? ` • ${it.dosage}` : ''}
+                            {it.frequency ? ` • ${it.frequency}` : ''}
+                            {it.duration ? ` • ${it.duration}` : ''}
+                            {it.quantity ? ` • الكمية: ${it.quantity}` : ''}
+                          </span>
+                          {it.taperingSchedule && <div className="text-[11px] text-[#087F8C] mt-0.5">التدرج: {it.taperingSchedule}</div>}
+                          {it.instructions && <div className="text-[11px] text-[#718394]">تعليمات: {it.instructions}</div>}
+                          {it.physicianNotes && <div className="text-[11px] text-[#1769AA]">ملاحظة الطبيب: {it.physicianNotes}</div>}
+                          {it.allergyAlert && <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-black">تحذير حساسية</span>}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setRxDraftItems(rxDraftItems.filter((_, i) => i !== idx))}
-                          className="text-red-500 font-bold"
-                        >
-                          حذف
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRxItemIdx(idx);
+                              setRxItemInput({
+                                catalogId: it.medicationCatalogId || '',
+                                customName: it.medicationName,
+                                genericName: it.genericName || '',
+                                concentration: it.concentration || '',
+                                dosageForm: it.dosageForm || 'قطرة عين',
+                                eyeRoute: it.eyeRoute,
+                                dosage: it.dosage || '',
+                                frequency: it.frequency || '',
+                                duration: it.duration || '',
+                                quantity: it.quantity || '',
+                                startDate: it.startDate || '',
+                                endDate: it.endDate || '',
+                                taperingSchedule: it.taperingSchedule || '',
+                                instructions: it.instructions || '',
+                                physicianNotes: it.physicianNotes || '',
+                              });
+                            }}
+                            className="text-[#087F8C] font-bold"
+                          >
+                            تعديل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRxDraftItems(rxDraftItems.filter((_, i) => i !== idx));
+                              if (editingRxItemIdx === idx) setEditingRxItemIdx(null);
+                            }}
+                            className="text-red-500 font-bold"
+                          >
+                            حذف
+                          </button>
+                        </div>
                       </div>
                     ))}
                     <textarea
@@ -2510,38 +3233,111 @@ export function EmrPatientFileView({
                         checked={rxDoctorReviewed}
                         onChange={(e) => setRxDoctorReviewed(e.target.checked)}
                       />
-                      أقر بمراجعة الطبيب لخطة العلاج وتنبيهات الحساسية قبل إصدار الروشتة النهائية
+                      أقر بمراجعة الطبيب لخطة العلاج والجرعات وتنبيهات الحساسية قبل إصدار الروشتة النهائية
                     </label>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await issuePrescription(
-                            {
-                              medicalRecordId: bundle.record.id,
-                              encounterId: currentEncounter.id,
-                              patientId: patient.id,
-                              doctorName: currentEncounter.doctorName || actor.name,
-                              doctorReviewed: rxDoctorReviewed,
-                              allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
-                              notes: rxNotes,
-                              items: rxDraftItems,
-                            },
-                            actor,
-                          );
-                          toast.success('تم إصدار وحفظ الروشتة الطبية');
-                          setRxDraftItems([]);
-                          setRxNotes('');
-                          setRxDoctorReviewed(false);
-                          await loadBundle(false);
-                        } catch (err: any) {
-                          toast.error(err?.message || 'تعذر إصدار الروشتة');
-                        }
-                      }}
-                      className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
-                    >
-                      اعتماد وإصدار الروشتة
-                    </button>
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            if (editingRx) {
+                              await updateDraftPrescription(
+                                editingRx,
+                                {
+                                  doctorName: currentEncounter.doctorName || actor.name,
+                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                  notes: rxNotes,
+                                  items: rxDraftItems,
+                                },
+                                actor,
+                              );
+                              toast.success('تم تحديث مسودة الروشتة');
+                            } else {
+                              await saveDraftPrescription(
+                                {
+                                  medicalRecordId: bundle.record.id,
+                                  encounterId: currentEncounter.id,
+                                  patientId: patient.id,
+                                  doctorName: currentEncounter.doctorName || actor.name,
+                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                  notes: rxNotes,
+                                  items: rxDraftItems,
+                                },
+                                actor,
+                              );
+                              toast.success('تم حفظ الروشتة كمسودة قابلة للتعديل');
+                            }
+                            setEditingRx(null);
+                            setRxDraftItems([]);
+                            setRxNotes('');
+                            setRxDoctorReviewed(false);
+                            setEditingRxItemIdx(null);
+                            await loadBundle(false);
+                          } catch (err: any) {
+                            toast.error(err?.message || 'تعذر حفظ مسودة الروشتة');
+                          }
+                        }}
+                        className="px-4 py-2.5 bg-[#F5FAFC] border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black"
+                      >
+                        <Save size={13} className="inline ml-1" /> {editingRx ? 'تحديث المسودة' : 'حفظ كمسودة'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!rxDoctorReviewed) {
+                            toast.error('يرجى التأشير على إقرار مراجعة الطبيب قبل إصدار الروشتة النهائية');
+                            return;
+                          }
+                          for (const item of rxDraftItems) {
+                            if (!item.dosage.trim() || !item.frequency.trim() || !item.duration.trim()) {
+                              toast.error(`يرجى استكمال الجرعة والتكرار والمدة للدواء "${item.medicationName}" قبل الاعتماد`);
+                              return;
+                            }
+                          }
+                          try {
+                            if (editingRx) {
+                              const updated = await updateDraftPrescription(
+                                editingRx,
+                                {
+                                  doctorName: currentEncounter.doctorName || actor.name,
+                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                  notes: rxNotes,
+                                  items: rxDraftItems,
+                                },
+                                actor,
+                              );
+                              await finalizeDraftPrescription(updated, true, actor);
+                            } else {
+                              await issuePrescription(
+                                {
+                                  medicalRecordId: bundle.record.id,
+                                  encounterId: currentEncounter.id,
+                                  patientId: patient.id,
+                                  doctorName: currentEncounter.doctorName || actor.name,
+                                  doctorReviewed: rxDoctorReviewed,
+                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                  notes: rxNotes,
+                                  items: rxDraftItems,
+                                },
+                                actor,
+                              );
+                            }
+                            toast.success('تم اعتماد وإصدار الروشتة الطبية');
+                            setEditingRx(null);
+                            setRxDraftItems([]);
+                            setRxNotes('');
+                            setRxDoctorReviewed(false);
+                            setEditingRxItemIdx(null);
+                            await loadBundle(false);
+                          } catch (err: any) {
+                            toast.error(err?.message || 'تعذر إصدار الروشتة');
+                          }
+                        }}
+                        className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
+                      >
+                        اعتماد وإصدار الروشتة النهائية
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2550,25 +3346,130 @@ export function EmrPatientFileView({
             <div className="space-y-3">
               {bundle.prescriptions.map((rx, idx) => (
                 <div key={rx.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="font-black text-sm text-[#172B3A] fv-mono">
-                      {rx.prescriptionNumber} • {rx.doctorName || '-'} ({String(rx.issuedAt).slice(0, 10)})
-                    </div>
-                    {canPrint && (
-                      <button
-                        type="button"
-                        onClick={() => void handlePrint('prescription', idx)}
-                        className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C] flex items-center gap-1"
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-black text-sm text-[#172B3A] fv-mono">
+                        {rx.prescriptionNumber} • {rx.doctorName || '-'} ({String(rx.issuedAt).slice(0, 10)})
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                          rx.status === 'draft'
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : rx.status === 'cancelled'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
                       >
-                        <Printer size={13} /> طباعة الروشتة
-                      </button>
-                    )}
+                        {rx.status === 'draft' ? 'مسودة غير مصدرة' : rx.status === 'cancelled' ? 'ملغاة' : 'مصدرة ومعتمدة'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {rx.status === 'draft' && canManageRx && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRx(rx);
+                              setRxDraftItems(rx.items.map((it) => ({ ...it })));
+                              setRxNotes(rx.notes || '');
+                              setRxDoctorReviewed(false);
+                              setEditingRxItemIdx(null);
+                            }}
+                            className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold text-amber-800"
+                          >
+                            تعديل / اعتماد المسودة
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await deleteDraftPrescription(rx, actor);
+                                toast.success('تم حذف مسودة الروشتة');
+                                if (editingRx?.id === rx.id) {
+                                  setEditingRx(null);
+                                  setRxDraftItems([]);
+                                }
+                                await loadBundle(false);
+                              } catch (err: any) {
+                                toast.error(err?.message || 'تعذر حذف المسودة');
+                              }
+                            }}
+                            className="px-2.5 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-bold text-red-600"
+                          >
+                            حذف المسودة
+                          </button>
+                        </>
+                      )}
+                      {canManageRx && currentEncounter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cloned = rx.items.map((it) => {
+                              const med = it.medicationCatalogId
+                                ? medicationsCatalog.find((m) => m.id === it.medicationCatalogId)
+                                : undefined;
+                              const conflicts = checkMedicationAllergyConflicts(
+                                {
+                                  medicationName: it.medicationName,
+                                  genericName: it.genericName || med?.genericName,
+                                  allergyKeywords: med?.allergyKeywords,
+                                },
+                                bundle.history,
+                              );
+                              return {
+                                ...it,
+                                id: undefined,
+                                allergyAlert: conflicts.length > 0,
+                                allergyMatchText: conflicts.join(' | '),
+                              };
+                            });
+                            setEditingRx(null);
+                            setRxDraftItems(cloned);
+                            setRxNotes(rx.notes || '');
+                            setRxDoctorReviewed(false);
+                            toast.info('تم نسخ الروشتة إلى مسودة جديدة — يرجى المراجعة قبل الاعتماد');
+                          }}
+                          className="px-2.5 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#1769AA]"
+                        >
+                          نسخ إلى مسودة
+                        </button>
+                      )}
+                      {canPrint && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePrint('prescription', idx)}
+                          className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C] flex items-center gap-1"
+                        >
+                          <Printer size={13} /> طباعة الروشتة
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {rx.notes && <div className="text-xs text-[#718394]">ملاحظات: {rx.notes}</div>}
                   <div className="space-y-1">
                     {rx.items.map((it, i) => (
                       <div key={i} className="text-xs bg-white px-3 py-2 rounded-lg border border-[#DFEAF0]">
-                        <span className="font-black text-[#172B3A]">{it.medicationName}</span>
-                        <span className="text-[#718394]"> — {ROUTE_LABELS[it.eyeRoute]} — {it.dosage} — {it.frequency} — {it.duration}</span>
+                        <div>
+                          <span className="font-black text-[#172B3A]">
+                            {it.medicationName}
+                            {it.concentration ? ` (${it.concentration})` : ''}
+                          </span>
+                          <span className="text-[#718394]">
+                            {' '}
+                            — {ROUTE_LABELS[it.eyeRoute]}
+                            {it.dosage ? ` — ${it.dosage}` : ''}
+                            {it.frequency ? ` — ${it.frequency}` : ''}
+                            {it.duration ? ` — ${it.duration}` : ''}
+                            {it.quantity ? ` — الكمية: ${it.quantity}` : ''}
+                          </span>
+                        </div>
+                        {(it.taperingSchedule || it.instructions || it.physicianNotes) && (
+                          <div className="text-[11px] text-[#718394] mt-0.5">
+                            {it.taperingSchedule ? `التدرج: ${it.taperingSchedule} ` : ''}
+                            {it.instructions ? `• تعليمات: ${it.instructions} ` : ''}
+                            {it.physicianNotes ? `• ملاحظة: ${it.physicianNotes}` : ''}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2577,85 +3478,624 @@ export function EmrPatientFileView({
             </div>
           </div>
 
-          {/* Procedures */}
+          {/* Ophthalmic Surgery & Procedures Plans */}
           <div className={cardClass}>
-            <h3 className="text-base font-black text-[#172B3A] mb-4">الإجراءات الطبية المسجلة</h3>
-            {(canEdit || canCreate) && currentEncounter && (
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4 p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0]">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-base font-black text-[#172B3A] flex items-center gap-2">
+                <Scissors size={18} className="text-[#087F8C]" /> خطط العمليات الجراحية والإجراءات العينية
+              </h3>
+              {(canEdit || canCreate) && currentEncounter && (
                 <select
-                  value={procForm.catalogId}
-                  onChange={(e) => setProcForm({ ...procForm, catalogId: e.target.value })}
-                  className={`${inputClass} md:col-span-2`}
+                  defaultValue=""
+                  onChange={(e) => {
+                    const preset = effectiveSurgicalPresets.find((s) => s.id === e.target.value);
+                    e.target.value = '';
+                    if (!preset) return;
+                    setProcForm((prev) => ({
+                      ...prev,
+                      catalogId: preset.procedureCatalogId || '',
+                      customName: preset.procedureName,
+                      category: preset.category || prev.category,
+                      laterality: preset.defaultLaterality || prev.laterality,
+                      anesthesiaType: preset.defaultAnesthesiaType || prev.anesthesiaType,
+                      plannedDuration: preset.defaultPlannedDuration || prev.plannedDuration,
+                      postoperativeInstructions: preset.defaultPostoperativeInstructions || prev.postoperativeInstructions,
+                      followupSchedule: preset.defaultFollowupSchedule || prev.followupSchedule,
+                      notes: preset.notes || prev.notes,
+                      status: 'proposed',
+                      prerequisites: (preset.defaultPrerequisites || []).map((pr) => ({
+                        ...pr,
+                        id: crypto.randomUUID(),
+                        completed: false,
+                      })),
+                    }));
+                    toast.info('تم تطبيق الحزمة الجراحية في النموذج كخطة مقترحة للمراجعة');
+                  }}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#087F8C]"
                 >
-                  <option value="">اختر إجراء من القاموس...</option>
-                  {proceduresCatalog
-                    .filter((p) => p.isActive)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.nameAr} ({p.nameEn})
+                  <option value="">تطبيق حزمة جراحية استرشادية...</option>
+                  {effectiveSurgicalPresets
+                    .filter((s) => s.isActive)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title}
                       </option>
                     ))}
                 </select>
-                <input
-                  type="text"
-                  value={procForm.customName}
-                  onChange={(e) => setProcForm({ ...procForm, customName: e.target.value })}
-                  placeholder="أو إجراء مخصص..."
-                  className={inputClass}
-                />
-                <select
-                  value={procForm.laterality}
-                  onChange={(e) => setProcForm({ ...procForm, laterality: e.target.value as any })}
-                  className={inputClass}
-                >
-                  <option value="OU">كلتا العينين (OU)</option>
-                  <option value="OD">العين اليمنى (OD)</option>
-                  <option value="OS">العين اليسرى (OS)</option>
-                  <option value="N/A">غير محدد</option>
-                </select>
+              )}
+            </div>
+
+            {(canEdit || canCreate) && currentEncounter && (
+              <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3 mb-6">
+                {editingProc && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs font-black text-amber-800">
+                    <span>تعديل الخطة الجراحية: {editingProc.procedureName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingProc(null)}
+                      className="text-red-600 hover:underline"
+                    >
+                      إلغاء التعديل
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <select
+                    value={procCategoryFilter}
+                    onChange={(e) => {
+                      setProcCategoryFilter(e.target.value);
+                      if (e.target.value) setProcForm((prev) => ({ ...prev, category: e.target.value }));
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="">كل تصنيفات الجراحات</option>
+                    {Object.entries(PROCEDURE_CATEGORIES).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={procForm.catalogId}
+                    onChange={(e) => {
+                      const chosen = proceduresCatalog.find((p) => p.id === e.target.value);
+                      setProcForm({
+                        ...procForm,
+                        catalogId: e.target.value,
+                        category: chosen?.category || procForm.category,
+                      });
+                    }}
+                    className={`${inputClass} md:col-span-2`}
+                  >
+                    <option value="">اختر إجراءً / جراحة من القاموس...</option>
+                    {filteredProcCatalog.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [{PROCEDURE_CATEGORIES[p.category] || p.category}] {p.nameAr} ({p.nameEn})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={procForm.customName}
+                    onChange={(e) => setProcForm({ ...procForm, customName: e.target.value })}
+                    placeholder="أو اسم إجراء مخصص..."
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                  <select
+                    value={procForm.laterality}
+                    onChange={(e) => setProcForm({ ...procForm, laterality: e.target.value as any })}
+                    className={inputClass}
+                  >
+                    <option value="OD">العين اليمنى (OD)</option>
+                    <option value="OS">العين اليسرى (OS)</option>
+                    <option value="OU">كلتا العينين (OU)</option>
+                    <option value="N/A">غير محدد</option>
+                  </select>
+                  <select
+                    value={procForm.surgicalSequence}
+                    onChange={(e) => setProcForm({ ...procForm, surgicalSequence: e.target.value as SurgicalSequence })}
+                    className={inputClass}
+                  >
+                    {Object.entries(SURGICAL_SEQUENCE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={procForm.status}
+                    onChange={(e) => setProcForm({ ...procForm, status: e.target.value as EncounterProcedureStatus })}
+                    className={inputClass}
+                  >
+                    {Object.entries(PROCEDURE_STATUS_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={procForm.surgeonName}
+                    onChange={(e) => setProcForm({ ...procForm, surgeonName: e.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="">اختر الجراح المسؤول...</option>
+                    {doctors.map((d) => (
+                      <option key={d.id} value={d.name}>
+                        د. {d.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={procForm.anesthesiaType}
+                    onChange={(e) => setProcForm({ ...procForm, anesthesiaType: e.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="">نوع التخدير...</option>
+                    {effectiveAnesthesiaOptions
+                      .filter((a) => a.isActive)
+                      .map((a) => (
+                        <option key={a.id} value={a.nameAr}>
+                          {a.nameAr} ({a.nameEn})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <div>
+                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">تاريخ الاقتراح</label>
+                    <input
+                      type="date"
+                      value={procForm.proposedDate}
+                      onChange={(e) => setProcForm({ ...procForm, proposedDate: e.target.value })}
+                      className={`${inputClass} fv-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">التاريخ المجدول (إن وُجد)</label>
+                    <input
+                      type="date"
+                      value={procForm.scheduledDate}
+                      onChange={(e) => setProcForm({ ...procForm, scheduledDate: e.target.value })}
+                      className={`${inputClass} fv-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">المدة التقديرية</label>
+                    <input
+                      type="text"
+                      value={procForm.plannedDuration}
+                      onChange={(e) => setProcForm({ ...procForm, plannedDuration: e.target.value })}
+                      placeholder="مثال: 30 دقيقة"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">تعليقات طبية / تحضيرية</label>
+                    <input
+                      type="text"
+                      value={procForm.procedureComments}
+                      onChange={(e) => setProcForm({ ...procForm, procedureComments: e.target.value })}
+                      placeholder="تعليقات الجراح..."
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={procForm.postoperativeInstructions}
+                    onChange={(e) => setProcForm({ ...procForm, postoperativeInstructions: e.target.value })}
+                    placeholder="تعليمات ما بعد الجراحة..."
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    value={procForm.followupSchedule}
+                    onChange={(e) => setProcForm({ ...procForm, followupSchedule: e.target.value })}
+                    placeholder="خطة المتابعة بعد الجراحة (مثال: يوم 1، أسبوع، شهر)"
+                    className={inputClass}
+                  />
+                  <input
+                    type="text"
+                    value={procForm.notes}
+                    onChange={(e) => setProcForm({ ...procForm, notes: e.target.value })}
+                    placeholder="ملاحظات عامة..."
+                    className={inputClass}
+                  />
+                </div>
+
+                {/* Preoperative Prerequisites Checklist Builder */}
+                <div className="p-3 bg-white rounded-xl border border-[#DFEAF0] space-y-2">
+                  <div className="text-xs font-black text-[#087F8C]">قائمة التجهيزات والفحوصات السابقة للجراحة:</div>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                    <select
+                      value={newPrereqInput.category}
+                      onChange={(e) =>
+                        setNewPrereqInput({ ...newPrereqInput, category: e.target.value as SurgeryPrerequisiteCategory })
+                      }
+                      className={inputClass}
+                    >
+                      {Object.entries(SURGERY_PREREQUISITE_CATEGORY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={newPrereqInput.catalogInvId}
+                      onChange={(e) => {
+                        const inv = investigationsCatalog.find((i) => i.id === e.target.value);
+                        setNewPrereqInput({
+                          ...newPrereqInput,
+                          catalogInvId: e.target.value,
+                          title: inv ? inv.nameAr : newPrereqInput.title,
+                        });
+                      }}
+                      className={inputClass}
+                    >
+                      <option value="">اختر من فحوصات القاموس...</option>
+                      {investigationsCatalog
+                        .filter((i) => i.isActive)
+                        .map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {i.nameAr}
+                          </option>
+                        ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={newPrereqInput.title}
+                      onChange={(e) => setNewPrereqInput({ ...newPrereqInput, title: e.target.value })}
+                      placeholder="اسم المتطلب / التحليل..."
+                      className={inputClass}
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newPrereqInput.remarks}
+                        onChange={(e) => setNewPrereqInput({ ...newPrereqInput, remarks: e.target.value })}
+                        placeholder="ملاحظة..."
+                        className={`${inputClass} flex-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newPrereqInput.title.trim()) return;
+                          setProcForm((prev) => ({
+                            ...prev,
+                            prerequisites: [
+                              ...prev.prerequisites,
+                              {
+                                id: crypto.randomUUID(),
+                                category: newPrereqInput.category,
+                                investigationId: newPrereqInput.catalogInvId || undefined,
+                                name: newPrereqInput.title.trim(),
+                                completed: false,
+                                remarks: newPrereqInput.remarks.trim() || undefined,
+                              },
+                            ],
+                          }));
+                          setNewPrereqInput({ ...newPrereqInput, catalogInvId: '', title: '', remarks: '' });
+                        }}
+                        className="px-3 py-2 bg-[#087F8C]/10 text-[#087F8C] rounded-xl text-xs font-black shrink-0"
+                      >
+                        + بند
+                      </button>
+                    </div>
+                  </div>
+                  {procForm.prerequisites.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {procForm.prerequisites.map((pr, idx) => (
+                        <span
+                          key={pr.id}
+                          className="inline-flex items-center gap-2 bg-[#F5FAFC] border border-[#DFEAF0] px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                        >
+                          <span className="text-[#087F8C]">
+                            [{SURGERY_PREREQUISITE_CATEGORY_LABELS[pr.category] || pr.category}]
+                          </span>
+                          <span>{pr.name}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProcForm((prev) => ({
+                                ...prev,
+                                prerequisites: prev.prerequisites.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="text-red-500"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={async () => {
                     const chosen = proceduresCatalog.find((p) => p.id === procForm.catalogId);
                     const name = procForm.customName.trim() || chosen?.nameAr || '';
-                    if (!name) return;
+                    if (!name) {
+                      toast.error('يرجى اختيار الإجراء الجراحي أو كتابته');
+                      return;
+                    }
                     try {
-                      await addEncounterProcedure(
-                        {
-                          medicalRecordId: bundle.record.id,
-                          encounterId: currentEncounter.id,
-                          patientId: patient.id,
-                          procedureCatalogId: chosen?.id,
-                          procedureName: name,
-                          laterality: procForm.laterality,
-                          operationId: procForm.operationId || undefined,
-                          status: procForm.status,
-                          notes: procForm.notes,
-                        },
-                        actor,
-                      );
-                      toast.success('تم تسجيل الإجراء الطبي');
-                      setProcForm({ ...procForm, catalogId: '', customName: '', notes: '' });
+                      if (editingProc) {
+                        await updateEncounterProcedure(
+                          editingProc,
+                          {
+                            status: procForm.status,
+                            laterality: procForm.laterality,
+                            surgicalSequence: procForm.surgicalSequence,
+                            proposedDate: procForm.proposedDate,
+                            scheduledDate: procForm.scheduledDate,
+                            surgeonName: procForm.surgeonName,
+                            anesthesiaType: procForm.anesthesiaType,
+                            plannedDuration: procForm.plannedDuration,
+                            prerequisites: procForm.prerequisites,
+                            notes: procForm.notes,
+                            procedureComments: procForm.procedureComments,
+                            postoperativeInstructions: procForm.postoperativeInstructions,
+                            followupSchedule: procForm.followupSchedule,
+                          },
+                          actor,
+                        );
+                        toast.success('تم تحديث الخطة الجراحية');
+                      } else {
+                        await addEncounterProcedure(
+                          {
+                            medicalRecordId: bundle.record.id,
+                            encounterId: currentEncounter.id,
+                            patientId: patient.id,
+                            procedureCatalogId: chosen?.id,
+                            procedureName: name,
+                            category: procForm.category || chosen?.category,
+                            laterality: procForm.laterality,
+                            surgicalSequence: procForm.surgicalSequence,
+                            proposedDate: procForm.proposedDate,
+                            scheduledDate: procForm.scheduledDate,
+                            surgeonName: procForm.surgeonName,
+                            anesthesiaType: procForm.anesthesiaType,
+                            plannedDuration: procForm.plannedDuration,
+                            prerequisites: procForm.prerequisites,
+                            operationId: procForm.operationId || undefined,
+                            status: procForm.status,
+                            notes: procForm.notes,
+                            procedureComments: procForm.procedureComments,
+                            postoperativeInstructions: procForm.postoperativeInstructions,
+                            followupSchedule: procForm.followupSchedule,
+                          },
+                          actor,
+                        );
+                        toast.success('تم تسجيل الخطة الجراحية / الإجراء الطبي');
+                      }
+                      setEditingProc(null);
+                      setProcForm({
+                        catalogId: '',
+                        customName: '',
+                        category: 'cataract',
+                        laterality: 'OD',
+                        surgicalSequence: 'N/A',
+                        status: 'proposed',
+                        proposedDate: new Date().toISOString().slice(0, 10),
+                        scheduledDate: '',
+                        surgeonName: doctors[0]?.name || '',
+                        anesthesiaType: '',
+                        plannedDuration: '',
+                        operationId: '',
+                        notes: '',
+                        procedureComments: '',
+                        postoperativeInstructions: '',
+                        followupSchedule: '',
+                        prerequisites: [],
+                      });
                       await loadBundle(false);
                     } catch (err: any) {
                       toast.error(err?.message || 'تعذر الحفظ');
                     }
                   }}
-                  className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black"
+                  className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
                 >
-                  + إضافة إجراء
+                  {editingProc ? 'حفظ تحديثات الخطة الجراحية' : '+ إضافة خطة جراحية / إجراء'}
                 </button>
               </div>
             )}
-            <div className="space-y-2">
-              {bundle.procedures.map((p) => (
-                <div key={p.id} className="p-3 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] text-xs flex justify-between">
-                  <span className="font-black text-[#172B3A]">
-                    {p.procedureName} ({LATERALITY_LABELS[p.laterality] || p.laterality})
-                  </span>
-                  <span className="text-[#718394]">{p.status} • {String(p.createdAt).slice(0, 10)}</span>
-                </div>
-              ))}
+
+            <div className="space-y-3">
+              {bundle.procedures.length === 0 ? (
+                <p className="text-xs text-[#718394] text-center py-4">لا توجد خطط جراحية أو إجراءات مسجلة بعد.</p>
+              ) : (
+                bundle.procedures.map((p) => (
+                  <div key={p.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-black text-sm text-[#172B3A]">{p.procedureName}</span>
+                        {p.category && (
+                          <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-bold text-[#718394]">
+                            {PROCEDURE_CATEGORIES[p.category] || p.category}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] font-black">
+                          {LATERALITY_LABELS[p.laterality] || p.laterality}
+                        </span>
+                        {p.surgicalSequence && p.surgicalSequence !== 'N/A' && (
+                          <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold">
+                            {SURGICAL_SEQUENCE_LABELS[p.surgicalSequence] || p.surgicalSequence}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            p.status === 'performed' || p.status === 'completed'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : p.status === 'cancelled'
+                                ? 'bg-red-50 text-red-700'
+                                : p.status === 'scheduled'
+                                  ? 'bg-blue-50 text-blue-700'
+                                  : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {PROCEDURE_STATUS_LABELS[p.status] || p.status}
+                        </span>
+                        {p.operationId && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">
+                            مرتبطة بسجل العمليات ✓
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(canEdit || canCreate) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProc(p);
+                              setProcForm({
+                                catalogId: p.procedureCatalogId || '',
+                                customName: p.procedureName,
+                                category: p.category || 'other',
+                                laterality: p.laterality,
+                                surgicalSequence: p.surgicalSequence || 'N/A',
+                                status: p.status,
+                                proposedDate: p.proposedDate || '',
+                                scheduledDate: p.scheduledDate || '',
+                                surgeonName: p.surgeonName || '',
+                                anesthesiaType: p.anesthesiaType || '',
+                                plannedDuration: p.plannedDuration || '',
+                                operationId: p.operationId || '',
+                                notes: p.notes || '',
+                                procedureComments: p.procedureComments || '',
+                                postoperativeInstructions: p.postoperativeInstructions || '',
+                                followupSchedule: p.followupSchedule || '',
+                                prerequisites: p.prerequisites || [],
+                              });
+                            }}
+                            className="px-2.5 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C]"
+                          >
+                            تعديل
+                          </button>
+                        )}
+                        {canCreateOperation && !p.operationId && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!onCreateLinkedOperation) return;
+                              const eyeSide =
+                                p.laterality === 'OD'
+                                  ? 'right'
+                                  : p.laterality === 'OS'
+                                    ? 'left'
+                                    : p.laterality === 'OU'
+                                      ? 'both'
+                                      : undefined;
+                              const targetDate = p.scheduledDate || p.proposedDate || new Date().toISOString().slice(0, 10);
+                              try {
+                                const opId = await onCreateLinkedOperation({
+                                  patientName: patient.fullName,
+                                  patientPhone: patient.phone,
+                                  doctorName: p.surgeonName || currentEncounter?.doctorName || doctors[0]?.name || '',
+                                  surgeryType: p.procedureName,
+                                  eyeSide,
+                                  date: targetDate,
+                                  notes: p.notes || p.procedureComments,
+                                });
+                                if (opId) {
+                                  await updateEncounterProcedure(p, { operationId: opId }, actor);
+                                  toast.success('تم إدراج العملية في سجل العمليات وربطها بالملف الطبي');
+                                  await loadBundle(false);
+                                }
+                              } catch (err: any) {
+                                toast.error(err?.message || 'تعذر الربط بسجل العمليات');
+                              }
+                            }}
+                            className="px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg text-xs font-bold text-[#1769AA]"
+                          >
+                            + إدراج في سجل العمليات
+                          </button>
+                        )}
+                        {canPrint && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const doc = buildSurgeryPlanReportHtml(
+                                patient,
+                                bundle.record.mrn,
+                                currentEncounter || undefined,
+                                [p],
+                              );
+                              onPrintReport(doc.title, doc.html);
+                            }}
+                            className="px-2.5 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C] flex items-center gap-1"
+                          >
+                            <Printer size={12} /> طباعة الخطة
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-3 text-xs text-[#718394] fv-num">
+                      {p.surgeonName && <span>الجراح: د. {p.surgeonName}</span>}
+                      {p.anesthesiaType && <span>• التخدير: {p.anesthesiaType}</span>}
+                      {p.proposedDate && <span>• الاقتراح: {p.proposedDate}</span>}
+                      {p.scheduledDate && <span>• الموعد المجدول: {p.scheduledDate}</span>}
+                      {p.plannedDuration && <span>• المدة: {p.plannedDuration}</span>}
+                    </div>
+                    {(p.procedureComments || p.postoperativeInstructions || p.followupSchedule || p.notes) && (
+                      <div className="text-xs text-[#172B3A] space-y-0.5">
+                        {p.procedureComments && <div>تعليقات: {p.procedureComments}</div>}
+                        {p.postoperativeInstructions && <div>تعليمات ما بعد الجراحة: {p.postoperativeInstructions}</div>}
+                        {p.followupSchedule && <div>جدول المتابعة: {p.followupSchedule}</div>}
+                        {p.notes && <div>ملاحظات: {p.notes}</div>}
+                      </div>
+                    )}
+
+                    {p.prerequisites && p.prerequisites.length > 0 && (
+                      <div className="pt-2 border-t border-[#DFEAF0] space-y-1">
+                        <div className="text-[11px] font-black text-[#087F8C]">المتطلبات والتجهيزات قبل الجراحة:</div>
+                        <div className="flex flex-wrap gap-2">
+                          {p.prerequisites.map((pr, idx) => (
+                            <label
+                              key={pr.id || idx}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                                pr.completed
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-white border-[#DFEAF0] text-[#172B3A]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!canEdit && !canCreate}
+                                checked={Boolean(pr.completed)}
+                                onChange={async (e) => {
+                                  const nextList = p.prerequisites!.map((item, i) =>
+                                    i === idx ? { ...item, completed: e.target.checked } : item,
+                                  );
+                                  try {
+                                    await updateEncounterProcedure(p, { prerequisites: nextList }, actor);
+                                    await loadBundle(false);
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'تعذر تحديث قائمة التجهيزات');
+                                  }
+                                }}
+                              />
+                              <span>
+                                [{SURGERY_PREREQUISITE_CATEGORY_LABELS[pr.category] || pr.category}] {pr.name}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -2745,6 +4185,17 @@ export function EmrPatientFileView({
                     onChange={(e) => setNoteDraft({ ...noteDraft, clinicalPlan: e.target.value })}
                     className={inputClass}
                     rows={3}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#718394] mb-1 block">تعليمات المتابعة للمريض (Follow-up Instructions)</label>
+                  <textarea
+                    disabled={currentEncounter.clinicalNotesStatus === 'finalized' || !canManageNotes}
+                    value={noteDraft.followupInstructions}
+                    onChange={(e) => setNoteDraft({ ...noteDraft, followupInstructions: e.target.value })}
+                    className={inputClass}
+                    rows={2}
+                    placeholder="تعليمات الحضور للمتابعة، علامات الإنذار، أو تحضيرات الزيارة القادمة..."
                   />
                 </div>
                 <div>
@@ -3096,7 +4547,16 @@ export function EmrPatientFileView({
                   className={`${inputClass} fv-num`}
                 />
               </div>
-              <div className="md:col-span-2">
+              <div>
+                <label className="text-xs font-bold text-[#718394] mb-1 block">وقت الزيارة</label>
+                <input
+                  type="time"
+                  value={newEncForm.visitTime}
+                  onChange={(e) => setNewEncForm({ ...newEncForm, visitTime: e.target.value })}
+                  className={`${inputClass} fv-num`}
+                />
+              </div>
+              <div>
                 <label className="text-xs font-bold text-[#718394] mb-1 block">الطبيب المعالج</label>
                 <select
                   value={newEncForm.doctorName}
@@ -3162,6 +4622,7 @@ export function EmrPatientFileView({
                         doctorName: newEncForm.doctorName || undefined,
                         encounterType: newEncForm.encounterType,
                         visitDate: newEncForm.visitDate,
+                        visitTime: newEncForm.visitTime || undefined,
                         chiefComplaint: newEncForm.chiefComplaint,
                         allowMultipleForBooking: emrSettings.allowMultipleEncountersPerBooking,
                       },

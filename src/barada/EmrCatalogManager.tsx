@@ -18,25 +18,33 @@ import {
   MEDICATION_CATEGORIES,
   PROCEDURE_CATEGORIES,
   ROUTE_LABELS,
+  SURGERY_PREREQUISITE_CATEGORY_LABELS,
 } from './emrCatalogSeeds';
 import {
+  saveAnesthesiaOption,
   saveDiagnosisCatalogEntry,
   saveEmrNoteTemplate,
   saveEmrSettings,
   saveInvestigationCatalogEntry,
   saveMedicationCatalogEntry,
+  savePrescriptionTemplate,
   saveProcedureCatalogEntry,
+  saveSurgicalPreset,
   toggleCatalogActiveState,
 } from './emrService';
 import type {
+  EmrAnesthesiaOption,
   EmrDiagnosisCatalogItem,
   EmrInvestigationCatalogItem,
   EmrMedicationCatalogItem,
   EmrNoteTemplate,
+  EmrPrescriptionTemplate,
   EmrProcedureCatalogItem,
   EmrSettings,
+  EmrSurgicalPreset,
   InvestigationCategory,
   IopMethod,
+  SurgeryPrerequisiteCategory,
 } from './emrTypes';
 import type { StaffActor } from './patientsService';
 import { hasEmrPermission, type PermissionUser } from './permissions';
@@ -51,12 +59,23 @@ interface EmrCatalogManagerProps {
   medications: EmrMedicationCatalogItem[];
   procedures: EmrProcedureCatalogItem[];
   templates: EmrNoteTemplate[];
+  prescriptionTemplates: EmrPrescriptionTemplate[];
+  anesthesiaOptions: EmrAnesthesiaOption[];
+  surgicalPresets: EmrSurgicalPreset[];
   settings: EmrSettings;
   mode: 'catalogs' | 'settings';
   onReload: () => Promise<void>;
 }
 
-type CatalogTab = 'diagnoses' | 'investigations' | 'medications' | 'procedures' | 'templates';
+type CatalogTab =
+  | 'diagnoses'
+  | 'investigations'
+  | 'medications'
+  | 'procedures'
+  | 'templates'
+  | 'anesthesia'
+  | 'rxTemplates'
+  | 'surgicalPresets';
 
 export function EmrCatalogManager({
   currentUser,
@@ -68,6 +87,9 @@ export function EmrCatalogManager({
   medications,
   procedures,
   templates,
+  prescriptionTemplates,
+  anesthesiaOptions,
+  surgicalPresets,
   settings,
   mode,
   onReload,
@@ -155,6 +177,59 @@ export function EmrCatalogManager({
   const [newCustomFieldLabel, setNewCustomFieldLabel] = useState('');
   const [newCustomFieldEye, setNewCustomFieldEye] = useState<'OD' | 'OS' | 'OU' | 'general'>('OU');
 
+  // Anesthesia option form
+  const [anesForm, setAnesForm] = useState<{
+    id?: string;
+    code: string;
+    nameAr: string;
+    nameEn: string;
+    description: string;
+  }>({ code: '', nameAr: '', nameEn: '', description: '' });
+
+  // Prescription template form
+  const [rxTplForm, setRxTplForm] = useState<{
+    id?: string;
+    title: string;
+    category: string;
+    description: string;
+    defaultNotes: string;
+    selectedMedId: string;
+    items: EmrPrescriptionTemplate['items'];
+  }>({
+    title: '',
+    category: 'عام',
+    description: '',
+    defaultNotes: '',
+    selectedMedId: '',
+    items: [],
+  });
+
+  // Surgical preset form
+  const [spxForm, setSpxForm] = useState<{
+    id?: string;
+    title: string;
+    category: string;
+    procedureCatalogId: string;
+    procedureName: string;
+    defaultLaterality: EmrSurgicalPreset['defaultLaterality'];
+    defaultAnesthesiaType: string;
+    defaultPlannedDuration: string;
+    prereqCategory: SurgeryPrerequisiteCategory;
+    prereqName: string;
+    defaultPrerequisites: EmrSurgicalPreset['defaultPrerequisites'];
+  }>({
+    title: '',
+    category: 'cataract',
+    procedureCatalogId: '',
+    procedureName: '',
+    defaultLaterality: 'OD',
+    defaultAnesthesiaType: '',
+    defaultPlannedDuration: '',
+    prereqCategory: 'ocular',
+    prereqName: '',
+    defaultPrerequisites: [],
+  });
+
   const q = search.trim().toLowerCase();
 
   const filteredDiagnoses = useMemo(
@@ -212,7 +287,10 @@ export function EmrCatalogManager({
       | 'emr_investigations_catalog'
       | 'emr_medications_catalog'
       | 'emr_procedures_catalog'
-      | 'emr_note_templates',
+      | 'emr_note_templates'
+      | 'emr_anesthesia_options'
+      | 'emr_prescription_templates'
+      | 'emr_surgical_presets',
     id: string,
     nextActive: boolean,
   ) => {
@@ -437,7 +515,10 @@ export function EmrCatalogManager({
             { id: 'diagnoses', label: `التشخيصات (${diagnoses.length})`, icon: Stethoscope },
             { id: 'investigations', label: `الفحوصات والتحاليل (${investigations.length})`, icon: TestTube2 },
             { id: 'medications', label: `الأدوية والعلاجات (${medications.length})`, icon: Pill },
-            { id: 'procedures', label: `الإجراءات الطبية (${procedures.length})`, icon: CheckCircle2 },
+            { id: 'procedures', label: `الإجراءات والعمليات (${procedures.length})`, icon: CheckCircle2 },
+            { id: 'anesthesia', label: `أنواع التخدير (${anesthesiaOptions.length})`, icon: Settings },
+            { id: 'rxTemplates', label: `قوالب الروشتات (${prescriptionTemplates.length})`, icon: Pill },
+            { id: 'surgicalPresets', label: `حزم العمليات (${surgicalPresets.length})`, icon: FileText },
             { id: 'templates', label: `قوالب الملاحظات (${templates.length})`, icon: FileText },
           ].map((item) => {
             const Icon = item.icon;
@@ -1054,6 +1135,523 @@ export function EmrCatalogManager({
                     <p className="text-xs text-[#718394]">
                       <strong>الخطة:</strong> {t.planTemplate}
                     </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'anesthesia' && (
+          <div className="pt-5 space-y-5">
+            {canManageProcs && (
+              <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] grid grid-cols-1 md:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  value={anesForm.nameAr}
+                  onChange={(e) => setAnesForm({ ...anesForm, nameAr: e.target.value })}
+                  placeholder="اسم نوع التخدير بالعربية *"
+                  className={inputClass}
+                />
+                <input
+                  type="text"
+                  value={anesForm.nameEn}
+                  onChange={(e) => setAnesForm({ ...anesForm, nameEn: e.target.value })}
+                  placeholder="Anesthesia Type (EN) *"
+                  dir="ltr"
+                  className={inputClass}
+                />
+                <input
+                  type="text"
+                  value={anesForm.description}
+                  onChange={(e) => setAnesForm({ ...anesForm, description: e.target.value })}
+                  placeholder="وصف مختصر (اختياري)"
+                  className={inputClass}
+                />
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    if (!anesForm.nameAr.trim() || !anesForm.nameEn.trim()) {
+                      toast.error('يرجى إدخال اسم التخدير بالعربية والإنجليزية');
+                      return;
+                    }
+                    setSaving(true);
+                    try {
+                      await saveAnesthesiaOption(anesForm);
+                      toast.success('تم حفظ خيار التخدير بنجاح');
+                      setAnesForm({ code: '', nameAr: '', nameEn: '', description: '' });
+                      await onReload();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر الحفظ');
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5"
+                >
+                  <Plus size={14} /> {anesForm.id ? 'تحديث الخيار' : 'إضافة نوع تخدير'}
+                </button>
+              </div>
+            )}
+
+            <div className="overflow-x-auto border border-[#DFEAF0] rounded-2xl max-h-[420px]">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0] sticky top-0">
+                  <tr>
+                    <th className="p-3">نوع التخدير بالعربية</th>
+                    <th className="p-3">English</th>
+                    <th className="p-3">الحالة</th>
+                    {canManageProcs && <th className="p-3 text-center">إدارة</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DFEAF0]">
+                  {anesthesiaOptions.map((a) => (
+                    <tr key={a.id} className="hover:bg-[#F5FAFC]">
+                      <td className="p-3 font-bold text-[#172B3A]">{a.nameAr}</td>
+                      <td className="p-3 text-[#718394]" dir="ltr">{a.nameEn}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-0.5 rounded-full font-bold ${a.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                          {a.isActive ? 'مفعل' : 'معطل'}
+                        </span>
+                      </td>
+                      {canManageProcs && (
+                        <td className="p-3 text-center">
+                          <div className="flex justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAnesForm({
+                                  id: a.id,
+                                  code: a.code || '',
+                                  nameAr: a.nameAr,
+                                  nameEn: a.nameEn,
+                                  description: a.description || '',
+                                })
+                              }
+                              className="p-1.5 bg-[#087F8C]/10 text-[#087F8C] rounded-lg"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleActive('emr_anesthesia_options', a.id, !a.isActive)}
+                              className={`p-1.5 rounded-lg ${a.isActive ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}
+                            >
+                              {a.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'rxTemplates' && (
+          <div className="pt-5 space-y-5">
+            {(canManageMeds || canManageCatalogs) && (
+              <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={rxTplForm.title}
+                    onChange={(e) => setRxTplForm({ ...rxTplForm, title: e.target.value })}
+                    placeholder="عنوان قالب الروشتة *"
+                    className={inputClass}
+                  />
+                  <select
+                    value={rxTplForm.category}
+                    onChange={(e) => setRxTplForm({ ...rxTplForm, category: e.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="عام">عام</option>
+                    {Object.entries(MEDICATION_CATEGORIES).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={rxTplForm.description}
+                    onChange={(e) => setRxTplForm({ ...rxTplForm, description: e.target.value })}
+                    placeholder="وصف مختصر للقالب..."
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <select
+                    value={rxTplForm.selectedMedId}
+                    onChange={(e) => setRxTplForm({ ...rxTplForm, selectedMedId: e.target.value })}
+                    className={`${inputClass} flex-1 min-w-[220px]`}
+                  >
+                    <option value="">اختر دواء من القاموس لإضافته إلى القالب...</option>
+                    {medications
+                      .filter((m) => m.isActive)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nameAr} ({m.genericName})
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const med = medications.find((m) => m.id === rxTplForm.selectedMedId);
+                      if (!med) return;
+                      setRxTplForm((prev) => ({
+                        ...prev,
+                        selectedMedId: '',
+                        items: [
+                          ...prev.items,
+                          {
+                            medicationCatalogId: med.id,
+                            medicationName: med.nameAr,
+                            genericName: med.genericName,
+                            dosageForm: med.dosageForm,
+                            eyeRoute: med.defaultRoute,
+                          },
+                        ],
+                      }));
+                    }}
+                    className="bg-[#1769AA] text-white px-4 py-2 rounded-xl text-xs font-black"
+                  >
+                    + إدراج دواء بالقالب
+                  </button>
+                </div>
+                {rxTplForm.items.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {rxTplForm.items.map((it, idx) => (
+                      <span
+                        key={`${it.medicationName}-${idx}`}
+                        className="inline-flex items-center gap-2 bg-white border border-[#DFEAF0] px-3 py-1 rounded-xl text-xs font-bold"
+                      >
+                        {it.medicationName} ({it.eyeRoute})
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRxTplForm((prev) => ({
+                              ...prev,
+                              items: prev.items.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="text-red-500"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    if (!rxTplForm.title.trim() || rxTplForm.items.length === 0) {
+                      toast.error('يرجى إدخال عنوان القالب وإضافة دواء واحد على الأقل');
+                      return;
+                    }
+                    setSaving(true);
+                    try {
+                      await savePrescriptionTemplate({
+                        id: rxTplForm.id,
+                        title: rxTplForm.title,
+                        category: rxTplForm.category,
+                        description: rxTplForm.description,
+                        defaultNotes: rxTplForm.defaultNotes,
+                        items: rxTplForm.items,
+                      });
+                      toast.success('تم حفظ قالب الروشتة بنجاح');
+                      setRxTplForm({
+                        title: '',
+                        category: 'عام',
+                        description: '',
+                        defaultNotes: '',
+                        selectedMedId: '',
+                        items: [],
+                      });
+                      await onReload();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر حفظ القالب');
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
+                >
+                  <Plus size={14} /> حفظ قالب الروشتة
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {prescriptionTemplates.map((tpl) => (
+                <div key={tpl.id} className="p-4 bg-[#F5FAFC] border border-[#DFEAF0] rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-sm text-[#172B3A]">{tpl.title}</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${tpl.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                        {tpl.isActive ? 'مفعل' : 'معطل'}
+                      </span>
+                      {(canManageMeds || canManageCatalogs) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive('emr_prescription_templates', tpl.id, !tpl.isActive)}
+                          className={`p-1 rounded-lg ${tpl.isActive ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}
+                        >
+                          {tpl.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {tpl.description && <p className="text-xs text-[#718394]">{tpl.description}</p>}
+                  <ul className="text-xs text-[#172B3A] space-y-1">
+                    {tpl.items.map((it, idx) => (
+                      <li key={idx}>• {it.medicationName} ({it.eyeRoute})</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'surgicalPresets' && (
+          <div className="pt-5 space-y-5">
+            {canManageProcs && (
+              <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={spxForm.title}
+                    onChange={(e) => setSpxForm({ ...spxForm, title: e.target.value })}
+                    placeholder="اسم الحزمة الجراحية *"
+                    className={inputClass}
+                  />
+                  <select
+                    value={spxForm.procedureCatalogId}
+                    onChange={(e) => {
+                      const proc = procedures.find((p) => p.id === e.target.value);
+                      setSpxForm((prev) => ({
+                        ...prev,
+                        procedureCatalogId: e.target.value,
+                        procedureName: proc ? proc.nameAr : prev.procedureName,
+                        category: proc ? proc.category : prev.category,
+                      }));
+                    }}
+                    className={inputClass}
+                  >
+                    <option value="">اختر العملية من القاموس...</option>
+                    {procedures
+                      .filter((p) => p.isActive)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nameAr}
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={spxForm.defaultAnesthesiaType}
+                    onChange={(e) => setSpxForm({ ...spxForm, defaultAnesthesiaType: e.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="">التخدير الافتراضي (اختياري)</option>
+                    {anesthesiaOptions
+                      .filter((a) => a.isActive)
+                      .map((a) => (
+                        <option key={a.id} value={a.nameAr}>
+                          {a.nameAr}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    value={spxForm.procedureName}
+                    onChange={(e) => setSpxForm({ ...spxForm, procedureName: e.target.value })}
+                    placeholder="اسم الإجراء / العملية *"
+                    className={inputClass}
+                  />
+                  <select
+                    value={spxForm.defaultLaterality}
+                    onChange={(e) =>
+                      setSpxForm({
+                        ...spxForm,
+                        defaultLaterality: e.target.value as EmrSurgicalPreset['defaultLaterality'],
+                      })
+                    }
+                    className={inputClass}
+                  >
+                    <option value="OD">العين اليمنى (OD)</option>
+                    <option value="OS">العين اليسرى (OS)</option>
+                    <option value="OU">كلتا العينين (OU)</option>
+                    <option value="N/A">غير محدد</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={spxForm.defaultPlannedDuration}
+                    onChange={(e) => setSpxForm({ ...spxForm, defaultPlannedDuration: e.target.value })}
+                    placeholder="المدة المتوقعة (مثال: 30 دقيقة)"
+                    className={inputClass}
+                  />
+                  <select
+                    value={spxForm.category}
+                    onChange={(e) => setSpxForm({ ...spxForm, category: e.target.value })}
+                    className={inputClass}
+                  >
+                    {Object.entries(PROCEDURE_CATEGORIES).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <select
+                    value={spxForm.prereqCategory}
+                    onChange={(e) =>
+                      setSpxForm({ ...spxForm, prereqCategory: e.target.value as SurgeryPrerequisiteCategory })
+                    }
+                    className="bg-white border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold"
+                  >
+                    {Object.entries(SURGERY_PREREQUISITE_CATEGORY_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={spxForm.prereqName}
+                    onChange={(e) => setSpxForm({ ...spxForm, prereqName: e.target.value })}
+                    placeholder="أضف متطلب تحضيري افتراضي..."
+                    className={`${inputClass} flex-1 min-w-[200px]`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!spxForm.prereqName.trim()) return;
+                      setSpxForm((prev) => ({
+                        ...prev,
+                        prereqName: '',
+                        defaultPrerequisites: [
+                          ...prev.defaultPrerequisites,
+                          { category: prev.prereqCategory, name: prev.prereqName.trim() },
+                        ],
+                      }));
+                    }}
+                    className="bg-[#1769AA] text-white px-4 py-2 rounded-xl text-xs font-black"
+                  >
+                    + إدراج متطلب
+                  </button>
+                </div>
+                {spxForm.defaultPrerequisites.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {spxForm.defaultPrerequisites.map((pr, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-flex items-center gap-2 bg-white border border-[#DFEAF0] px-3 py-1 rounded-xl text-xs font-bold"
+                      >
+                        [{SURGERY_PREREQUISITE_CATEGORY_LABELS[pr.category] || pr.category}] {pr.name}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSpxForm((prev) => ({
+                              ...prev,
+                              defaultPrerequisites: prev.defaultPrerequisites.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="text-red-500"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    if (!spxForm.title.trim() || !spxForm.procedureName.trim()) {
+                      toast.error('يرجى إدخال عنوان الحزمة واسم العملية');
+                      return;
+                    }
+                    setSaving(true);
+                    try {
+                      await saveSurgicalPreset({
+                        id: spxForm.id,
+                        title: spxForm.title,
+                        category: spxForm.category,
+                        procedureCatalogId: spxForm.procedureCatalogId || undefined,
+                        procedureName: spxForm.procedureName,
+                        defaultLaterality: spxForm.defaultLaterality,
+                        defaultAnesthesiaType: spxForm.defaultAnesthesiaType || undefined,
+                        defaultPlannedDuration: spxForm.defaultPlannedDuration || undefined,
+                        defaultPrerequisites: spxForm.defaultPrerequisites,
+                      });
+                      toast.success('تم حفظ الحزمة الجراحية');
+                      setSpxForm({
+                        title: '',
+                        category: 'cataract',
+                        procedureCatalogId: '',
+                        procedureName: '',
+                        defaultLaterality: 'OD',
+                        defaultAnesthesiaType: '',
+                        defaultPlannedDuration: '',
+                        prereqCategory: 'ocular',
+                        prereqName: '',
+                        defaultPrerequisites: [],
+                      });
+                      await onReload();
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر الحفظ');
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black flex items-center gap-1.5"
+                >
+                  <Plus size={14} /> حفظ الحزمة الجراحية
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {surgicalPresets.map((sp) => (
+                <div key={sp.id} className="p-4 bg-[#F5FAFC] border border-[#DFEAF0] rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-sm text-[#172B3A]">{sp.title}</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sp.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                        {sp.isActive ? 'مفعل' : 'معطل'}
+                      </span>
+                      {canManageProcs && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive('emr_surgical_presets', sp.id, !sp.isActive)}
+                          className={`p-1 rounded-lg ${sp.isActive ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}
+                        >
+                          {sp.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xs font-bold text-[#087F8C]">{sp.procedureName} ({sp.defaultLaterality})</p>
+                  {sp.defaultAnesthesiaType && (
+                    <p className="text-xs text-[#718394]">التخدير الافتراضي: {sp.defaultAnesthesiaType}</p>
+                  )}
+                  {sp.defaultPrerequisites.length > 0 && (
+                    <ul className="text-xs text-[#172B3A] space-y-0.5">
+                      {sp.defaultPrerequisites.map((pr, idx) => (
+                        <li key={idx}>• {pr.name}</li>
+                      ))}
+                    </ul>
                   )}
                 </div>
               ))}

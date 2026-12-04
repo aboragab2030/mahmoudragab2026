@@ -20,14 +20,11 @@ import { toast } from 'sonner';
 import { withMinSpin } from '@/lib/refreshSpin';
 import { normalizePhone } from './bookingValidation';
 import { EmrCatalogManager } from './EmrCatalogManager';
-import { ENCOUNTER_TYPE_LABELS } from './emrCatalogSeeds';
-
-const INVESTIGATION_STATUS_LABELS: Record<string, string> = {
-  requested: 'مطلوب',
-  scheduled: 'مجدول',
-  completed: 'مكتمل النتيجة',
-  cancelled: 'ملغي',
-};
+import {
+  ENCOUNTER_TYPE_LABELS,
+  INVESTIGATION_STATUS_LABELS,
+  RELEASE_STATUS_LABELS,
+} from './emrCatalogSeeds';
 import {
   EmrPatientFileView,
   type EmrBookingSummary,
@@ -39,6 +36,7 @@ import {
   recordEmrAudit,
 } from './emrService';
 import type {
+  EmrAnesthesiaOption,
   EmrDiagnosisCatalogItem,
   EmrEncounter,
   EmrFollowup,
@@ -46,8 +44,10 @@ import type {
   EmrInvestigationCatalogItem,
   EmrMedicationCatalogItem,
   EmrNoteTemplate,
+  EmrPrescriptionTemplate,
   EmrProcedureCatalogItem,
   EmrSettings,
+  EmrSurgicalPreset,
   EncounterType,
 } from './emrTypes';
 import {
@@ -82,6 +82,15 @@ interface EmrHubProps {
   cardClass: string;
   inputClass: string;
   onPrintReport: (title: string, html: string) => void;
+  onCreateLinkedOperation?: (opInput: {
+    patientName: string;
+    patientPhone: string;
+    doctorName: string;
+    surgeryType: string;
+    eyeSide?: 'right' | 'left' | 'both';
+    date: string;
+    notes?: string;
+  }) => Promise<string | null>;
 }
 
 type HubTab = 'overview' | 'patients' | 'worklist' | 'catalogs' | 'settings';
@@ -98,6 +107,7 @@ export function EmrHub({
   cardClass,
   inputClass,
   onPrintReport,
+  onCreateLinkedOperation,
 }: EmrHubProps) {
   const actor: StaffActor = useMemo(
     () => ({ userId: currentUserUuid || undefined, name: currentUserName || 'طبيب / موظف' }),
@@ -140,6 +150,9 @@ export function EmrHub({
   const [medications, setMedications] = useState<EmrMedicationCatalogItem[]>([]);
   const [procedures, setProcedures] = useState<EmrProcedureCatalogItem[]>([]);
   const [templates, setTemplates] = useState<EmrNoteTemplate[]>([]);
+  const [prescriptionTemplates, setPrescriptionTemplates] = useState<EmrPrescriptionTemplate[]>([]);
+  const [anesthesiaOptions, setAnesthesiaOptions] = useState<EmrAnesthesiaOption[]>([]);
+  const [surgicalPresets, setSurgicalPresets] = useState<EmrSurgicalPreset[]>([]);
   const [emrSettings, setEmrSettings] = useState<EmrSettings>({
     id: 1,
     allowMultipleEncountersPerBooking: false,
@@ -167,6 +180,9 @@ export function EmrHub({
         setMedications(catalogs.medications);
         setProcedures(catalogs.procedures);
         setTemplates(catalogs.templates);
+        setPrescriptionTemplates(catalogs.prescriptionTemplates);
+        setAnesthesiaOptions(catalogs.anesthesiaOptions);
+        setSurgicalPresets(catalogs.surgicalPresets);
         setEmrSettings(catalogs.settings);
 
         setTotalRecords(summary.totalRecords);
@@ -351,6 +367,9 @@ export function EmrHub({
         medicationsCatalog={medications}
         proceduresCatalog={procedures}
         noteTemplates={templates}
+        prescriptionTemplates={prescriptionTemplates}
+        anesthesiaOptions={anesthesiaOptions}
+        surgicalPresets={surgicalPresets}
         emrSettings={emrSettings}
         cardClass={cardClass}
         inputClass={inputClass}
@@ -372,6 +391,8 @@ export function EmrHub({
           void loadData(false);
         }}
         onPrintReport={onPrintReport}
+        onCatalogUpdated={() => void loadData(false)}
+        onCreateLinkedOperation={onCreateLinkedOperation}
       />
     );
   }
@@ -842,12 +863,15 @@ export function EmrHub({
                           <td className="p-3">
                             <span
                               className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                                enc.clinicalNotesStatus === 'finalized'
+                                enc.releaseStatus === 'released'
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                  : enc.clinicalNotesStatus === 'finalized'
+                                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    : 'bg-amber-50 text-amber-700 border border-amber-200'
                               }`}
                             >
-                              {enc.clinicalNotesStatus === 'finalized' ? 'معتمد ومغلق' : 'مسودة'}
+                              {RELEASE_STATUS_LABELS[enc.releaseStatus] ||
+                                (enc.clinicalNotesStatus === 'finalized' ? 'معتمد ومغلق' : 'مسودة')}
                             </span>
                           </td>
                           <td className="p-3 text-center">
@@ -933,6 +957,9 @@ export function EmrHub({
           medications={medications}
           procedures={procedures}
           templates={templates}
+          prescriptionTemplates={prescriptionTemplates}
+          anesthesiaOptions={anesthesiaOptions}
+          surgicalPresets={surgicalPresets}
           settings={emrSettings}
           mode="catalogs"
           onReload={() => loadData(false)}
@@ -951,6 +978,9 @@ export function EmrHub({
           medications={medications}
           procedures={procedures}
           templates={templates}
+          prescriptionTemplates={prescriptionTemplates}
+          anesthesiaOptions={anesthesiaOptions}
+          surgicalPresets={surgicalPresets}
           settings={emrSettings}
           mode="settings"
           onReload={() => loadData(false)}

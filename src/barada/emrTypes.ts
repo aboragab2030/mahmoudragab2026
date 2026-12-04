@@ -2,6 +2,7 @@ export type EyeSideCode = 'OD' | 'OS';
 export type EyeLaterality = 'OD' | 'OS' | 'OU' | 'systemic';
 export type EncounterType = 'consultation' | 'followup' | 'preop' | 'postop' | 'emergency';
 export type ClinicalNoteStatus = 'draft' | 'finalized';
+export type EncounterReleaseStatus = 'draft' | 'confirmed' | 'released';
 
 export interface EmrMedicalRecord {
   id: string;
@@ -77,15 +78,21 @@ export interface EmrEncounter {
   doctorName?: string;
   encounterType: EncounterType;
   visitDate: string;
+  visitTime?: string;
   chiefComplaint?: string;
   presentIllness?: string;
   clinicalAssessment?: string;
   clinicalPlan?: string;
+  followupInstructions?: string;
   doctorPrivateNotes?: string;
   clinicalNotesStatus: ClinicalNoteStatus;
+  releaseStatus: EncounterReleaseStatus;
   finalizedAt?: string;
   finalizedByStaffId?: string;
   finalizedByStaffName?: string;
+  releasedAt?: string;
+  releasedByStaffId?: string;
+  releasedByStaffName?: string;
   allowMultipleForBooking: boolean;
   createdByStaffId?: string;
   createdByStaffName?: string;
@@ -247,8 +254,16 @@ export interface EmrOphthalmicExamination {
   updatedAt: string;
 }
 
-export type InvestigationCategory = 'ophthalmic_imaging' | 'functional_diagnostic' | 'laboratory';
-export type InvestigationStatus = 'requested' | 'scheduled' | 'completed' | 'cancelled';
+export type InvestigationCategory =
+  | 'ophthalmic_imaging'
+  | 'functional_diagnostic'
+  | 'systemic_investigations'
+  | 'imaging'
+  | 'cardiology'
+  | 'preoperative'
+  | 'laboratory';
+
+export type InvestigationStatus = 'requested' | 'scheduled' | 'completed' | 'reviewed' | 'cancelled';
 
 export interface EmrInvestigationCatalogItem {
   id: string;
@@ -282,6 +297,7 @@ export interface EmrInvestigation {
   eye: 'OD' | 'OS' | 'OU' | 'N/A';
   operationId?: string;
   diagnosisId?: string;
+  clinicalIndication?: string;
   status: InvestigationStatus;
   resultText?: string;
   resultUnit?: string;
@@ -295,6 +311,9 @@ export interface EmrInvestigation {
   requestedAt: string;
   completedByName?: string;
   completedAt?: string;
+  reviewedByStaffId?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
 }
 
 export interface EmrMedicationCatalogItem {
@@ -317,14 +336,18 @@ export interface EmrPrescriptionItem {
   medicationCatalogId?: string;
   medicationName: string;
   genericName?: string;
+  concentration?: string;
   dosageForm?: string;
   eyeRoute: 'OD' | 'OS' | 'OU' | 'oral' | 'topical' | 'systemic' | 'other';
   dosage: string;
   frequency: string;
   duration: string;
+  quantity?: string;
   startDate?: string;
   endDate?: string;
+  taperingSchedule?: string;
   instructions?: string;
+  physicianNotes?: string;
   allergyAlert?: boolean;
   allergyMatchText?: string;
 }
@@ -346,6 +369,33 @@ export interface EmrPrescription {
   items: EmrPrescriptionItem[];
 }
 
+export interface EmrPrescriptionTemplateItem {
+  medicationCatalogId?: string;
+  medicationName: string;
+  genericName?: string;
+  concentration?: string;
+  dosageForm?: string;
+  eyeRoute: EmrPrescriptionItem['eyeRoute'];
+  dosage?: string;
+  frequency?: string;
+  duration?: string;
+  quantity?: string;
+  taperingSchedule?: string;
+  instructions?: string;
+  physicianNotes?: string;
+}
+
+export interface EmrPrescriptionTemplate {
+  id: string;
+  title: string;
+  category: string;
+  description?: string;
+  items: EmrPrescriptionTemplateItem[];
+  defaultNotes?: string;
+  isActive: boolean;
+  createdAt?: string;
+}
+
 export interface EmrProcedureCatalogItem {
   id: string;
   code?: string;
@@ -357,6 +407,27 @@ export interface EmrProcedureCatalogItem {
   isSystem: boolean;
 }
 
+export type SurgicalSequence = 'od_first' | 'simultaneous' | 'os_first' | 'single_eye' | 'staged' | 'N/A';
+
+export type SurgeryPrerequisiteCategory =
+  | 'ocular'
+  | 'systemic_imaging'
+  | 'cardiology'
+  | 'preoperative'
+  | 'laboratory';
+
+export interface EmrSurgicalPrerequisiteItem {
+  id: string;
+  category: SurgeryPrerequisiteCategory;
+  name: string;
+  investigationId?: string;
+  completed: boolean;
+  completedAt?: string;
+  remarks?: string;
+}
+
+export type EncounterProcedureStatus = 'proposed' | 'planned' | 'scheduled' | 'performed' | 'completed' | 'cancelled';
+
 export interface EmrEncounterProcedure {
   id: string;
   medicalRecordId: string;
@@ -364,13 +435,51 @@ export interface EmrEncounterProcedure {
   patientId: string;
   procedureCatalogId?: string;
   procedureName: string;
+  category?: string;
   laterality: 'OD' | 'OS' | 'OU' | 'N/A';
+  surgicalSequence?: SurgicalSequence;
+  proposedDate?: string;
+  scheduledDate?: string;
+  surgeonId?: string;
+  surgeonName?: string;
+  anesthesiaType?: string;
+  prerequisites?: EmrSurgicalPrerequisiteItem[];
   operationId?: string;
-  status: 'planned' | 'performed' | 'cancelled';
+  status: EncounterProcedureStatus;
   performedAt?: string;
   performedByName?: string;
   notes?: string;
+  procedureComments?: string;
+  plannedDuration?: string;
+  postoperativeInstructions?: string;
+  followupSchedule?: string;
   createdAt: string;
+}
+
+export interface EmrAnesthesiaOption {
+  id: string;
+  code?: string;
+  nameAr: string;
+  nameEn: string;
+  description?: string;
+  isActive: boolean;
+  isSystem: boolean;
+}
+
+export interface EmrSurgicalPreset {
+  id: string;
+  title: string;
+  category: string;
+  procedureCatalogId?: string;
+  procedureName: string;
+  defaultLaterality: 'OD' | 'OS' | 'OU' | 'N/A';
+  defaultAnesthesiaType?: string;
+  defaultPlannedDuration?: string;
+  defaultPrerequisites: Array<{ category: SurgeryPrerequisiteCategory; name: string; remarks?: string }>;
+  defaultPostoperativeInstructions?: string;
+  defaultFollowupSchedule?: string;
+  notes?: string;
+  isActive: boolean;
 }
 
 export interface EmrFollowup {

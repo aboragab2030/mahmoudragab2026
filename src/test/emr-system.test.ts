@@ -10,24 +10,35 @@ import {
 } from '@/barada/patientsService';
 import {
   addEncounterDiagnosis,
+  addEncounterProcedure,
   amendClinicalNote,
   calculateSphericalEquivalent,
   checkMedicationAllergyConflicts,
   createInvestigationRequest,
+  createInvestigationRequestsBatch,
   createOrFindEncounterForContext,
+  deleteDraftPrescription,
   finalizeClinicalNote,
+  finalizeDraftPrescription,
   getEmrAttachmentSignedUrl,
   getOrCreateEmrRecord,
   issuePrescription,
   loadAllEmrCatalogs,
   loadPatientEmrBundle,
+  releaseEncounter,
+  saveAnesthesiaOption,
+  saveDraftPrescription,
   saveIopMeasurement,
   saveMedicalHistory,
   saveOphthalmicExamination,
+  savePrescriptionTemplate,
   saveRefraction,
+  saveSurgicalPreset,
   saveVisualAcuity,
   toggleCatalogActiveState,
   updateDraftClinicalNotes,
+  updateDraftPrescription,
+  updateEncounterProcedure,
   updateInvestigationResult,
   uploadEmrAttachment,
   validateAxisDegrees,
@@ -39,6 +50,7 @@ import {
   buildInvestigationRequestHtml,
   buildMedicalSummaryHtml,
   buildPrescriptionReportHtml,
+  buildSurgeryPlanReportHtml,
 } from '@/barada/EmrPrintService';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -535,5 +547,306 @@ describe('3. Unified 1:1 EMR Record, Encounter Guards, Investigations, Prescript
     const catalogsAfter = await loadAllEmrCatalogs();
     expect(catalogsAfter.diagnoses.find((d) => d.id === cataractDiag.id)?.isActive).toBe(false);
     await toggleCatalogActiveState('emr_diagnoses_catalog', cataractDiag.id, true);
+  });
+});
+
+describe('4. Ophthalmology EMR Enhancements — Release Lifecycle, Multi-Select Investigations, Draft Rx, Surgery Plans & Catalogs', () => {
+  it('enforces encounter release guard, multi-select investigations with reviewed status, draft Rx lifecycle, issued Rx immutability, surgical plans & printouts', async () => {
+    const uniquePhone = `0108${Math.floor(1000000 + Math.random() * 8999999)}`;
+    const patient = await savePatientRecord(
+      {
+        fullName: 'سارة حسن <img src=x onerror=alert(1)>',
+        phone: uniquePhone,
+        age: 38,
+      },
+      doctorActor,
+    );
+    const record = await getOrCreateEmrRecord(patient.id, doctorActor);
+
+    // 1. Encounter visitTime + followupInstructions + release guard
+    const { encounter: draftEnc } = await createOrFindEncounterForContext(
+      {
+        medicalRecordId: record.id,
+        patientId: patient.id,
+        doctorName: 'د. أحمد برادة',
+        encounterType: 'consultation',
+        visitDate: '2026-12-04',
+        visitTime: '14:30',
+        chiefComplaint: 'ضعف إبصار وفحص ما قبل الليزك',
+      },
+      doctorActor,
+    );
+    expect(draftEnc.visitTime).toBe('14:30');
+    expect(draftEnc.releaseStatus).toBe('draft');
+
+    // Cannot release an unfinalized draft encounter
+    await expect(releaseEncounter(draftEnc.id, doctorActor)).rejects.toThrow();
+
+    // Update draft with followupInstructions
+    const updatedDraft = await updateDraftClinicalNotes(
+      draftEnc.id,
+      {
+        chiefComplaint: draftEnc.chiefComplaint,
+        clinicalAssessment: 'قرنية منتظمة وسمك كافٍ',
+        clinicalPlan: 'استكمال فحوصات الليزك',
+        followupInstructions: 'التوقف عن العدسات اللاصقة قبل العملية بـ 7 أيام',
+      },
+      doctorActor,
+    );
+    expect(updatedDraft.followupInstructions).toContain('العدسات اللاصقة');
+
+    // Draft encounter printout must display draft warning banner and escape XSS
+    const draftBundle = await loadPatientEmrBundle(patient.id, doctorActor);
+    const draftEncHtml = buildEncounterReportHtml(patient, updatedDraft, draftBundle);
+    expect(draftEncHtml.html).toContain('مسودة غير معتمدة');
+    expect(draftEncHtml.html).not.toContain('<img src=x');
+    expect(draftEncHtml.html).toContain('&lt;img');
+
+    const confirmedEnc = await finalizeClinicalNote(draftEnc.id, doctorActor);
+    expect(confirmedEnc.clinicalNotesStatus).toBe('finalized');
+    expect(confirmedEnc.releaseStatus).toBe('confirmed');
+
+    const releasedEnc = await releaseEncounter(draftEnc.id, doctorActor);
+    expect(releasedEnc.releaseStatus).toBe('released');
+    expect(releasedEnc.releasedByStaffName).toBe(doctorActor.name);
+
+    // 2. Multi-select investigations across ophthalmic & systemic categories + reviewed status
+    const catalogs = await loadAllEmrCatalogs();
+    expect(catalogs.anesthesiaOptions.length).toBeGreaterThanOrEqual(4);
+    expect(catalogs.prescriptionTemplates.length).toBeGreaterThanOrEqual(1);
+    expect(catalogs.surgicalPresets.length).toBeGreaterThanOrEqual(1);
+
+    const inv1 = catalogs.investigations.find((i) => i.nameEn.includes('Visual Field')) || catalogs.investigations[0];
+    const inv2 = catalogs.investigations.find((i) => i.category === 'laboratory') || catalogs.investigations[1];
+
+    const batchInvs = await createInvestigationRequestsBatch(
+      [
+        {
+          medicalRecordId: record.id,
+          encounterId: draftEnc.id,
+          patientId: patient.id,
+          catalogId: inv1.id,
+          testName: inv1.nameAr,
+          testNameEn: inv1.nameEn,
+          category: inv1.category,
+          eye: 'OU',
+          clinicalIndication: 'تقييم مجال الإبصار قبل الجراحة',
+        },
+        {
+          medicalRecordId: record.id,
+          encounterId: draftEnc.id,
+          patientId: patient.id,
+          catalogId: inv2.id,
+          testName: inv2.nameAr,
+          testNameEn: inv2.nameEn,
+          category: inv2.category,
+          eye: 'N/A',
+          clinicalIndication: 'تحليل ما قبل التخدير',
+        },
+      ],
+      doctorActor,
+    );
+    expect(batchInvs).toHaveLength(2);
+    expect(batchInvs[0].status).toBe('requested');
+    expect(batchInvs[0].clinicalIndication).toBe('تقييم مجال الإبصار قبل الجراحة');
+
+    const reviewedInv = await updateInvestigationResult(
+      batchInvs[0],
+      {
+        status: 'reviewed',
+        resultText: 'مجال إبصار طبيعي بالعينين',
+        isAbnormal: false,
+        interpretationNotes: 'تمت المراجعة قبل الجراحة',
+      },
+      doctorActor,
+    );
+    expect(reviewedInv.status).toBe('reviewed');
+    expect(reviewedInv.reviewedByName).toBe(doctorActor.name);
+
+    // 3. Diagnosis with notes & primary/secondary separation
+    const diagAdded = await addEncounterDiagnosis(
+      {
+        medicalRecordId: record.id,
+        encounterId: draftEnc.id,
+        patientId: patient.id,
+        diagnosisName: 'قصر نظر ثنائي',
+        laterality: 'OU',
+        isPrimary: true,
+        status: 'confirmed',
+        notes: 'مناسب لتصحيح الإبصار',
+      },
+      doctorActor,
+    );
+    expect(diagAdded.notes).toBe('مناسب لتصحيح الإبصار');
+
+    // 4. Draft prescription save -> update -> print warning -> delete + finalize + issued immutability
+    const draftRxToDelete = await saveDraftPrescription(
+      {
+        medicalRecordId: record.id,
+        encounterId: draftEnc.id,
+        patientId: patient.id,
+        doctorName: 'د. أحمد برادة',
+        allergyWarningsAcknowledged: [],
+        notes: 'مسودة أولية للقطرات',
+        items: [
+          {
+            medicationName: 'Systane Ultra',
+            concentration: '0.4%',
+            eyeRoute: 'OU',
+            dosage: 'نقطة واحدة',
+            frequency: '4 مرات يومياً',
+            duration: 'شهر',
+            quantity: '1 عبوة',
+            taperingSchedule: 'بدون تدرج',
+            physicianNotes: 'بعد الجراحة',
+          },
+        ],
+      },
+      doctorActor,
+    );
+    expect(draftRxToDelete.status).toBe('draft');
+
+    // Draft Rx print must warn clearly
+    const draftRxHtml = buildPrescriptionReportHtml(patient, record.mrn, draftRxToDelete);
+    expect(draftRxHtml.html).toContain('مسودة غير معتمدة');
+
+    await deleteDraftPrescription(draftRxToDelete, doctorActor);
+
+    const draftRx = await saveDraftPrescription(
+      {
+        medicalRecordId: record.id,
+        encounterId: draftEnc.id,
+        patientId: patient.id,
+        doctorName: 'د. أحمد برادة',
+        allergyWarningsAcknowledged: [],
+        items: [
+          {
+            medicationName: 'Pred Forte',
+            concentration: '1%',
+            eyeRoute: 'OD',
+            dosage: '',
+            frequency: '',
+            duration: '',
+            quantity: '1 عبوة',
+            taperingSchedule: 'كل ساعتين ثم تدريج أسبوعي',
+          },
+        ],
+      },
+      doctorActor,
+    );
+
+    // Cannot finalize a draft Rx missing dosage/frequency/duration
+    await expect(finalizeDraftPrescription(draftRx, true, doctorActor)).rejects.toThrow();
+
+    const updatedDraftRx = await updateDraftPrescription(
+      draftRx,
+      {
+        doctorName: 'د. أحمد برادة',
+        allergyWarningsAcknowledged: [],
+        notes: 'محدثة بعد المراجعة',
+        items: [
+          {
+            medicationName: 'Pred Forte',
+            concentration: '1%',
+            eyeRoute: 'OD',
+            dosage: 'نقطة واحدة',
+            frequency: '4 مرات يومياً ثم تدرج',
+            duration: '3 أسابيع',
+            quantity: '1 عبوة',
+            taperingSchedule: '4x -> 3x -> 2x -> 1x',
+            physicianNotes: 'رج العبوة جيداً',
+          },
+        ],
+      },
+      doctorActor,
+    );
+
+    // Must require doctorReviewed === true
+    await expect(finalizeDraftPrescription(updatedDraftRx, false, doctorActor)).rejects.toThrow();
+
+    const issuedRx = await finalizeDraftPrescription(updatedDraftRx, true, doctorActor);
+    expect(issuedRx.status).toBe('issued');
+    expect(issuedRx.doctorReviewed).toBe(true);
+    expect(issuedRx.prescriptionNumber.startsWith('RX-')).toBe(true);
+
+    // Issued Rx is immutable in service and DB/mock layer
+    await expect(
+      updateDraftPrescription(
+        issuedRx,
+        { allergyWarningsAcknowledged: [], items: issuedRx.items },
+        doctorActor,
+      ),
+    ).rejects.toThrow();
+    await expect(deleteDraftPrescription(issuedRx, doctorActor)).rejects.toThrow();
+
+    // 5. Ophthalmic Surgery Plan with prerequisites + update + printout
+    const procPlan = await addEncounterProcedure(
+      {
+        medicalRecordId: record.id,
+        encounterId: draftEnc.id,
+        patientId: patient.id,
+        procedureName: 'ليزك تفصيلي للعينين',
+        category: 'lasik',
+        laterality: 'OU',
+        surgicalSequence: 'simultaneous',
+        proposedDate: '2026-12-04',
+        surgeonName: 'د. أحمد برادة',
+        anesthesiaType: 'تخدير قطرات موضعي (Topical)',
+        plannedDuration: '20 دقيقة',
+        status: 'proposed',
+        procedureComments: 'قرنية مناسبة',
+        postoperativeInstructions: 'نظارة شمسية لمدة أسبوع',
+        followupSchedule: 'اليوم التالي + أسبوع + شهر',
+        prerequisites: [
+          {
+            id: 'pre-1',
+            category: 'ocular',
+            name: 'تصوير قرنية Pentacam',
+            completed: false,
+          },
+        ],
+      },
+      doctorActor,
+    );
+    expect(procPlan.status).toBe('proposed');
+    expect(procPlan.prerequisites).toHaveLength(1);
+
+    const draftSurgHtml = buildSurgeryPlanReportHtml(patient, record.mrn, releasedEnc, [procPlan]);
+    expect(draftSurgHtml.html).toContain('مقترحة');
+    expect(draftSurgHtml.html).toContain('تصوير قرنية Pentacam');
+
+    const updatedProc = await updateEncounterProcedure(
+      procPlan,
+      {
+        status: 'scheduled',
+        scheduledDate: '2026-12-10',
+        prerequisites: [{ id: 'pre-1', category: 'ocular', name: 'تصوير قرنية Pentacam', completed: true }],
+      },
+      doctorActor,
+    );
+    expect(updatedProc.status).toBe('scheduled');
+    expect(updatedProc.prerequisites?.[0].completed).toBe(true);
+
+    // 6. Custom catalog CRUD for Anesthesia / Rx Template / Surgical Preset
+    const savedAnesth = await saveAnesthesiaOption({
+      nameAr: 'تخدير حول المقلة مخصص',
+      nameEn: 'Custom Peribulbar',
+    });
+    expect(savedAnesth.nameAr).toContain('تخدير');
+
+    const savedRxTpl = await savePrescriptionTemplate({
+      title: 'قالب جفاف العين الاختباري',
+      category: 'جفاف العين',
+      items: [{ medicationName: 'Refresh Tears', eyeRoute: 'OU' }],
+    });
+    expect(savedRxTpl.title).toBe('قالب جفاف العين الاختباري');
+
+    const savedPreset = await saveSurgicalPreset({
+      title: 'حزمة مياه بيضاء مخصصة',
+      category: 'cataract',
+      procedureName: 'فاكو وزراعة عدسة',
+      defaultLaterality: 'OD',
+    });
+    expect(savedPreset.procedureName).toBe('فاكو وزراعة عدسة');
   });
 });

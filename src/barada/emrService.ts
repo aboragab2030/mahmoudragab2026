@@ -2,6 +2,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { ensureClinicErpSchemaReady, type StaffActor } from './patientsService';
 import type {
   AttachmentCategory,
+  EmrAnesthesiaOption,
   EmrAttachment,
   EmrAuditLog,
   EmrClinicalNoteAmendment,
@@ -22,10 +23,14 @@ import type {
   EmrPatientBundle,
   EmrPrescription,
   EmrPrescriptionItem,
+  EmrPrescriptionTemplate,
   EmrProcedureCatalogItem,
   EmrRefraction,
   EmrSettings,
+  EmrSurgicalPreset,
+  EmrSurgicalPrerequisiteItem,
   EmrVisualAcuity,
+  EncounterReleaseStatus,
   EncounterType,
   EyeLaterality,
   EyeSideCode,
@@ -33,6 +38,7 @@ import type {
   InvestigationStatus,
   IopMethod,
   RefractionType,
+  SurgicalSequence,
   VaMeasurementType,
 } from './emrTypes';
 
@@ -192,15 +198,23 @@ const mapEncounterRow = (r: Record<string, unknown>): EmrEncounter => ({
   doctorName: r.doctor_name ? String(r.doctor_name) : undefined,
   encounterType: (r.encounter_type as EncounterType) || 'consultation',
   visitDate: String(r.visit_date || ''),
+  visitTime: r.visit_time ? String(r.visit_time) : undefined,
   chiefComplaint: r.chief_complaint ? String(r.chief_complaint) : undefined,
   presentIllness: r.present_illness ? String(r.present_illness) : undefined,
   clinicalAssessment: r.clinical_assessment ? String(r.clinical_assessment) : undefined,
   clinicalPlan: r.clinical_plan ? String(r.clinical_plan) : undefined,
+  followupInstructions: r.followup_instructions ? String(r.followup_instructions) : undefined,
   doctorPrivateNotes: r.doctor_private_notes ? String(r.doctor_private_notes) : undefined,
   clinicalNotesStatus: r.clinical_notes_status === 'finalized' ? 'finalized' : 'draft',
+  releaseStatus:
+    (r.release_status as EncounterReleaseStatus) ||
+    (r.clinical_notes_status === 'finalized' ? 'confirmed' : 'draft'),
   finalizedAt: r.finalized_at ? String(r.finalized_at) : undefined,
   finalizedByStaffId: r.finalized_by_staff_id ? String(r.finalized_by_staff_id) : undefined,
   finalizedByStaffName: r.finalized_by_staff_name ? String(r.finalized_by_staff_name) : undefined,
+  releasedAt: r.released_at ? String(r.released_at) : undefined,
+  releasedByStaffId: r.released_by_staff_id ? String(r.released_by_staff_id) : undefined,
+  releasedByStaffName: r.released_by_staff_name ? String(r.released_by_staff_name) : undefined,
   allowMultipleForBooking: Boolean(r.allow_multiple_for_booking),
   createdByStaffId: r.created_by_staff_id ? String(r.created_by_staff_id) : undefined,
   createdByStaffName: r.created_by_staff_name ? String(r.created_by_staff_name) : undefined,
@@ -336,6 +350,7 @@ const mapInvestigationRow = (r: Record<string, unknown>): EmrInvestigation => ({
   eye: (r.eye as EmrInvestigation['eye']) || 'N/A',
   operationId: r.operation_id ? String(r.operation_id) : undefined,
   diagnosisId: r.diagnosis_id ? String(r.diagnosis_id) : undefined,
+  clinicalIndication: r.clinical_indication ? String(r.clinical_indication) : undefined,
   status: (r.status as InvestigationStatus) || 'requested',
   resultText: r.result_text ? String(r.result_text) : undefined,
   resultUnit: r.result_unit ? String(r.result_unit) : undefined,
@@ -349,6 +364,9 @@ const mapInvestigationRow = (r: Record<string, unknown>): EmrInvestigation => ({
   requestedAt: String(r.requested_at || ''),
   completedByName: r.completed_by_name ? String(r.completed_by_name) : undefined,
   completedAt: r.completed_at ? String(r.completed_at) : undefined,
+  reviewedByStaffId: r.reviewed_by_staff_id ? String(r.reviewed_by_staff_id) : undefined,
+  reviewedByName: r.reviewed_by_name ? String(r.reviewed_by_name) : undefined,
+  reviewedAt: r.reviewed_at ? String(r.reviewed_at) : undefined,
 });
 
 const mapMedicationCatalogRow = (r: Record<string, unknown>): EmrMedicationCatalogItem => ({
@@ -371,16 +389,31 @@ const mapPrescriptionItemRow = (r: Record<string, unknown>): EmrPrescriptionItem
   medicationCatalogId: r.medication_catalog_id ? String(r.medication_catalog_id) : undefined,
   medicationName: String(r.medication_name || ''),
   genericName: r.generic_name ? String(r.generic_name) : undefined,
+  concentration: r.concentration ? String(r.concentration) : undefined,
   dosageForm: r.dosage_form ? String(r.dosage_form) : undefined,
   eyeRoute: (r.eye_route as EmrPrescriptionItem['eyeRoute']) || 'OU',
   dosage: String(r.dosage || ''),
   frequency: String(r.frequency || ''),
   duration: String(r.duration || ''),
+  quantity: r.quantity ? String(r.quantity) : undefined,
   startDate: r.start_date ? String(r.start_date) : undefined,
   endDate: r.end_date ? String(r.end_date) : undefined,
+  taperingSchedule: r.tapering_schedule ? String(r.tapering_schedule) : undefined,
   instructions: r.instructions ? String(r.instructions) : undefined,
+  physicianNotes: r.physician_notes ? String(r.physician_notes) : undefined,
   allergyAlert: Boolean(r.allergy_alert),
   allergyMatchText: r.allergy_match_text ? String(r.allergy_match_text) : undefined,
+});
+
+const mapPrescriptionTemplateRow = (r: Record<string, unknown>): EmrPrescriptionTemplate => ({
+  id: String(r.id || ''),
+  title: String(r.title || ''),
+  category: String(r.category || 'عام'),
+  description: r.description ? String(r.description) : undefined,
+  items: Array.isArray(r.items) ? (r.items as EmrPrescriptionTemplate['items']) : [],
+  defaultNotes: r.default_notes ? String(r.default_notes) : undefined,
+  isActive: r.is_active !== false,
+  createdAt: r.created_at ? String(r.created_at) : undefined,
 });
 
 const mapProcedureCatalogRow = (r: Record<string, unknown>): EmrProcedureCatalogItem => ({
@@ -401,13 +434,55 @@ const mapEncounterProcedureRow = (r: Record<string, unknown>): EmrEncounterProce
   patientId: String(r.patient_id || ''),
   procedureCatalogId: r.procedure_catalog_id ? String(r.procedure_catalog_id) : undefined,
   procedureName: String(r.procedure_name || ''),
+  category: r.category ? String(r.category) : undefined,
   laterality: (r.laterality as EmrEncounterProcedure['laterality']) || 'OU',
+  surgicalSequence: (r.surgical_sequence as SurgicalSequence) || 'N/A',
+  proposedDate: r.proposed_date ? String(r.proposed_date) : undefined,
+  scheduledDate: r.scheduled_date ? String(r.scheduled_date) : undefined,
+  surgeonId: r.surgeon_id ? String(r.surgeon_id) : undefined,
+  surgeonName: r.surgeon_name ? String(r.surgeon_name) : undefined,
+  anesthesiaType: r.anesthesia_type ? String(r.anesthesia_type) : undefined,
+  prerequisites: Array.isArray(r.prerequisites) ? (r.prerequisites as EmrSurgicalPrerequisiteItem[]) : [],
   operationId: r.operation_id ? String(r.operation_id) : undefined,
   status: (r.status as EmrEncounterProcedure['status']) || 'planned',
   performedAt: r.performed_at ? String(r.performed_at) : undefined,
   performedByName: r.performed_by_name ? String(r.performed_by_name) : undefined,
   notes: r.notes ? String(r.notes) : undefined,
+  procedureComments: r.procedure_comments ? String(r.procedure_comments) : undefined,
+  plannedDuration: r.planned_duration ? String(r.planned_duration) : undefined,
+  postoperativeInstructions: r.postoperative_instructions ? String(r.postoperative_instructions) : undefined,
+  followupSchedule: r.followup_schedule ? String(r.followup_schedule) : undefined,
   createdAt: String(r.created_at || ''),
+});
+
+const mapAnesthesiaOptionRow = (r: Record<string, unknown>): EmrAnesthesiaOption => ({
+  id: String(r.id || ''),
+  code: r.code ? String(r.code) : undefined,
+  nameAr: String(r.name_ar || ''),
+  nameEn: String(r.name_en || ''),
+  description: r.description ? String(r.description) : undefined,
+  isActive: r.is_active !== false,
+  isSystem: Boolean(r.is_system),
+});
+
+const mapSurgicalPresetRow = (r: Record<string, unknown>): EmrSurgicalPreset => ({
+  id: String(r.id || ''),
+  title: String(r.title || ''),
+  category: String(r.category || 'other'),
+  procedureCatalogId: r.procedure_catalog_id ? String(r.procedure_catalog_id) : undefined,
+  procedureName: String(r.procedure_name || ''),
+  defaultLaterality: (r.default_laterality as EmrSurgicalPreset['defaultLaterality']) || 'OD',
+  defaultAnesthesiaType: r.default_anesthesia_type ? String(r.default_anesthesia_type) : undefined,
+  defaultPlannedDuration: r.default_planned_duration ? String(r.default_planned_duration) : undefined,
+  defaultPrerequisites: Array.isArray(r.default_prerequisites)
+    ? (r.default_prerequisites as EmrSurgicalPreset['defaultPrerequisites'])
+    : [],
+  defaultPostoperativeInstructions: r.default_postoperative_instructions
+    ? String(r.default_postoperative_instructions)
+    : undefined,
+  defaultFollowupSchedule: r.default_followup_schedule ? String(r.default_followup_schedule) : undefined,
+  notes: r.notes ? String(r.notes) : undefined,
+  isActive: r.is_active !== false,
 });
 
 const mapFollowupRow = (r: Record<string, unknown>): EmrFollowup => ({
@@ -707,6 +782,7 @@ export async function createOrFindEncounterForContext(
     doctorName?: string;
     encounterType: EncounterType;
     visitDate?: string;
+    visitTime?: string;
     chiefComplaint?: string;
     allowMultipleForBooking?: boolean;
   },
@@ -727,6 +803,8 @@ export async function createOrFindEncounterForContext(
     }
   }
 
+  const now = new Date();
+  const defaultTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const insertPayload = {
     id: crypto.randomUUID(),
     medical_record_id: input.medicalRecordId,
@@ -736,9 +814,11 @@ export async function createOrFindEncounterForContext(
     doctor_id: input.doctorId || null,
     doctor_name: input.doctorName || null,
     encounter_type: input.encounterType || 'consultation',
-    visit_date: input.visitDate || new Date().toISOString().slice(0, 10),
+    visit_date: input.visitDate || now.toISOString().slice(0, 10),
+    visit_time: input.visitTime?.trim() || defaultTime,
     chief_complaint: input.chiefComplaint?.trim() || null,
     clinical_notes_status: 'draft',
+    release_status: 'draft',
     allow_multiple_for_booking: Boolean(input.allowMultipleForBooking),
     created_by_staff_id: actor.userId || null,
     created_by_staff_name: actor.name || 'موظف',
@@ -767,6 +847,7 @@ export async function createOrFindEncounterForContext(
     newValues: {
       encounterType: mapped.encounterType,
       visitDate: mapped.visitDate,
+      visitTime: mapped.visitTime,
       bookingId: mapped.bookingId,
       operationId: mapped.operationId,
     },
@@ -781,10 +862,12 @@ export async function updateDraftClinicalNotes(
     presentIllness?: string;
     clinicalAssessment?: string;
     clinicalPlan?: string;
+    followupInstructions?: string;
     doctorPrivateNotes?: string;
     doctorName?: string;
     encounterType?: EncounterType;
     operationId?: string;
+    visitTime?: string;
   },
   actor: StaffActor,
 ): Promise<EmrEncounter> {
@@ -795,10 +878,14 @@ export async function updateDraftClinicalNotes(
       present_illness: notes.presentIllness ?? null,
       clinical_assessment: notes.clinicalAssessment ?? null,
       clinical_plan: notes.clinicalPlan ?? null,
+      ...(notes.followupInstructions !== undefined
+        ? { followup_instructions: notes.followupInstructions || null }
+        : {}),
       doctor_private_notes: notes.doctorPrivateNotes ?? null,
       ...(notes.doctorName !== undefined ? { doctor_name: notes.doctorName || null } : {}),
       ...(notes.encounterType ? { encounter_type: notes.encounterType } : {}),
       ...(notes.operationId !== undefined ? { operation_id: notes.operationId || null } : {}),
+      ...(notes.visitTime !== undefined ? { visit_time: notes.visitTime || null } : {}),
       updated_by_staff_id: actor.userId || null,
       updated_by_staff_name: actor.name || 'طبيب',
       updated_at: new Date().toISOString(),
@@ -830,6 +917,17 @@ export async function finalizeClinicalNote(encounterId: string, actor: StaffActo
   });
   if (error || !data) {
     throw new Error(error?.message || 'تعذر اعتماد الملاحظات الطبية نهائياً');
+  }
+  return mapEncounterRow(data as Record<string, unknown>);
+}
+
+export async function releaseEncounter(encounterId: string, actor: StaffActor): Promise<EmrEncounter> {
+  const { data, error } = await (supabase as any).rpc('release_emr_encounter', {
+    _encounter_id: encounterId,
+    _actor_name: actor.name || 'طبيب',
+  });
+  if (error || !data) {
+    throw new Error(error?.message || 'تعذر اعتماد وإفراج ملخص الزيارة الطبية');
   }
   return mapEncounterRow(data as Record<string, unknown>);
 }
@@ -1176,6 +1274,7 @@ export async function createInvestigationRequest(
     eye: EmrInvestigation['eye'];
     operationId?: string;
     diagnosisId?: string;
+    clinicalIndication?: string;
     status?: InvestigationStatus;
     resultText?: string;
     resultUnit?: string;
@@ -1185,7 +1284,9 @@ export async function createInvestigationRequest(
   },
   actor: StaffActor,
 ): Promise<EmrInvestigation> {
-  const status = input.status || (input.resultText ? 'completed' : 'requested');
+  // Never auto-mark completed or reviewed without actual clinician entry/confirmation
+  const status = input.status || (input.resultText?.trim() ? 'completed' : 'requested');
+  const nowIso = new Date().toISOString();
   const { data, error } = await supabase
     .from('emr_investigations' as any)
     .insert({
@@ -1200,6 +1301,7 @@ export async function createInvestigationRequest(
       eye: input.eye || 'N/A',
       operation_id: input.operationId || null,
       diagnosis_id: input.diagnosisId || null,
+      clinical_indication: input.clinicalIndication?.trim() || null,
       status,
       result_text: input.resultText?.trim() || null,
       result_unit: input.resultUnit?.trim() || null,
@@ -1209,9 +1311,9 @@ export async function createInvestigationRequest(
       previous_results: [],
       requested_by_staff_id: actor.userId || null,
       requested_by_name: actor.name || 'طبيب',
-      requested_at: new Date().toISOString(),
+      requested_at: nowIso,
       completed_by_name: status === 'completed' ? actor.name || 'طبيب' : null,
-      completed_at: status === 'completed' ? new Date().toISOString() : null,
+      completed_at: status === 'completed' ? nowIso : null,
     } as any)
     .select()
     .single();
@@ -1225,15 +1327,56 @@ export async function createInvestigationRequest(
     actionType: 'INVESTIGATION_CREATED',
     entityType: 'emr_investigation',
     entityId: mapped.id,
-    newValues: { testName: mapped.testName, status: mapped.status, eye: mapped.eye },
+    newValues: {
+      testName: mapped.testName,
+      category: mapped.category,
+      status: mapped.status,
+      eye: mapped.eye,
+      clinicalIndication: mapped.clinicalIndication,
+    },
   });
   return mapped;
+}
+
+export async function createInvestigationRequestsBatch(
+  items: Array<{
+    medicalRecordId: string;
+    encounterId: string;
+    patientId: string;
+    catalogId?: string;
+    testName: string;
+    testNameEn?: string;
+    category: InvestigationCategory;
+    eye: EmrInvestigation['eye'];
+    operationId?: string;
+    diagnosisId?: string;
+    clinicalIndication?: string;
+    interpretationNotes?: string;
+    resultUnit?: string;
+    referenceRange?: string;
+  }>,
+  actor: StaffActor,
+): Promise<EmrInvestigation[]> {
+  if (!items || items.length === 0) return [];
+  const created: EmrInvestigation[] = [];
+  for (const item of items) {
+    const res = await createInvestigationRequest(
+      {
+        ...item,
+        status: 'requested',
+      },
+      actor,
+    );
+    created.push(res);
+  }
+  return created;
 }
 
 export async function updateInvestigationResult(
   existing: EmrInvestigation,
   update: {
     status: InvestigationStatus;
+    clinicalIndication?: string;
     resultText?: string;
     resultUnit?: string;
     referenceRange?: string;
@@ -1255,19 +1398,29 @@ export async function updateInvestigationResult(
   }
 
   const nowIso = new Date().toISOString();
+  const isCompletedOrReviewed = update.status === 'completed' || update.status === 'reviewed';
   const { data, error } = await supabase
     .from('emr_investigations' as any)
     .update({
       status: update.status,
+      clinical_indication:
+        update.clinicalIndication !== undefined
+          ? update.clinicalIndication.trim() || null
+          : existing.clinicalIndication || null,
       result_text: update.resultText?.trim() || null,
       result_unit: update.resultUnit?.trim() || null,
       reference_range: update.referenceRange?.trim() || null,
       is_abnormal: Boolean(update.isAbnormal),
       interpretation_notes: update.interpretationNotes?.trim() || null,
-      attachment_id: update.attachmentId || existing.attachmentId || null,
+      attachment_id: update.attachmentId !== undefined ? update.attachmentId || null : existing.attachmentId || null,
       previous_results: nextPrev,
-      completed_by_name: update.status === 'completed' ? actor.name || 'طبيب' : existing.completedByName || null,
-      completed_at: update.status === 'completed' ? nowIso : existing.completedAt || null,
+      completed_by_name: isCompletedOrReviewed
+        ? existing.completedByName || actor.name || 'طبيب'
+        : existing.completedByName || null,
+      completed_at: isCompletedOrReviewed ? existing.completedAt || nowIso : existing.completedAt || null,
+      reviewed_by_staff_id: update.status === 'reviewed' ? actor.userId || null : existing.reviewedByStaffId || null,
+      reviewed_by_name: update.status === 'reviewed' ? actor.name || 'طبيب' : existing.reviewedByName || null,
+      reviewed_at: update.status === 'reviewed' ? nowIso : existing.reviewedAt || null,
     } as any)
     .eq('id', existing.id)
     .select()
@@ -1279,7 +1432,7 @@ export async function updateInvestigationResult(
     medicalRecordId: existing.medicalRecordId,
     encounterId: existing.encounterId,
     actor,
-    actionType: 'INVESTIGATION_RESULT_UPDATED',
+    actionType: update.status === 'reviewed' ? 'INVESTIGATION_REVIEWED' : 'INVESTIGATION_RESULT_UPDATED',
     entityType: 'emr_investigation',
     entityId: existing.id,
     previousValues: { status: existing.status, resultText: existing.resultText },
@@ -1289,8 +1442,256 @@ export async function updateInvestigationResult(
 }
 
 // ---------------------------------------------------------------------------
-// Prescriptions & Medications (Requires Doctor Review & Preserves History)
+// Prescriptions & Medications (Draft + Requires Doctor Review & Preserves History)
 // ---------------------------------------------------------------------------
+const buildPrescriptionItemPayloads = (rxId: string, items: EmrPrescriptionItem[]) =>
+  items.map((it) => ({
+    id: crypto.randomUUID(),
+    prescription_id: rxId,
+    medication_catalog_id: it.medicationCatalogId || null,
+    medication_name: it.medicationName.trim(),
+    generic_name: it.genericName?.trim() || null,
+    concentration: it.concentration?.trim() || null,
+    dosage_form: it.dosageForm?.trim() || null,
+    eye_route: it.eyeRoute || 'OU',
+    dosage: (it.dosage || '').trim(),
+    frequency: (it.frequency || '').trim(),
+    duration: (it.duration || '').trim(),
+    quantity: it.quantity?.trim() || null,
+    start_date: it.startDate || null,
+    end_date: it.endDate || null,
+    tapering_schedule: it.taperingSchedule?.trim() || null,
+    instructions: it.instructions?.trim() || null,
+    physician_notes: it.physicianNotes?.trim() || null,
+    allergy_alert: Boolean(it.allergyAlert),
+    allergy_match_text: it.allergyMatchText || null,
+  }));
+
+export async function saveDraftPrescription(
+  input: {
+    medicalRecordId: string;
+    encounterId: string;
+    patientId: string;
+    doctorName?: string;
+    allergyWarningsAcknowledged: string[];
+    notes?: string;
+    items: EmrPrescriptionItem[];
+  },
+  actor: StaffActor,
+): Promise<EmrPrescription> {
+  if (!input.items || input.items.length === 0) {
+    throw new Error('يجب إضافة دواء واحد على الأقل لحفظ مسودة الروشتة');
+  }
+
+  const rxId = crypto.randomUUID();
+  const rxNumber = `DRF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${rxId.slice(0, 6).toUpperCase()}`;
+  const nowIso = new Date().toISOString();
+
+  const { data: rxData, error: rxErr } = await supabase
+    .from('emr_prescriptions' as any)
+    .insert({
+      id: rxId,
+      medical_record_id: input.medicalRecordId,
+      encounter_id: input.encounterId,
+      patient_id: input.patientId,
+      prescription_number: rxNumber,
+      doctor_name: input.doctorName || actor.name || 'طبيب',
+      prescribed_by_staff_id: actor.userId || null,
+      doctor_reviewed: false,
+      allergy_warnings_acknowledged: input.allergyWarningsAcknowledged,
+      status: 'draft',
+      notes: input.notes?.trim() || null,
+      issued_at: nowIso,
+    } as any)
+    .select()
+    .single();
+  if (rxErr || !rxData) throw new Error(rxErr?.message || 'تعذر حفظ مسودة الروشتة');
+
+  const itemPayloads = buildPrescriptionItemPayloads(rxId, input.items);
+  const { data: itemsData, error: itemsErr } = await supabase
+    .from('emr_prescription_items' as any)
+    .insert(itemPayloads as any)
+    .select();
+  if (itemsErr) throw new Error(itemsErr.message || 'تعذر حفظ بنود مسودة الروشتة');
+
+  await recordEmrAudit({
+    patientId: input.patientId,
+    medicalRecordId: input.medicalRecordId,
+    encounterId: input.encounterId,
+    actor,
+    actionType: 'PRESCRIPTION_DRAFT_SAVED',
+    entityType: 'emr_prescription',
+    entityId: rxId,
+    newValues: { prescriptionNumber: rxNumber, itemsCount: itemPayloads.length },
+  });
+
+  return {
+    id: rxId,
+    medicalRecordId: input.medicalRecordId,
+    encounterId: input.encounterId,
+    patientId: input.patientId,
+    prescriptionNumber: rxNumber,
+    doctorName: String((rxData as any).doctor_name || ''),
+    prescribedByStaffId: actor.userId,
+    doctorReviewed: false,
+    allergyWarningsAcknowledged: input.allergyWarningsAcknowledged,
+    status: 'draft',
+    notes: input.notes?.trim() || undefined,
+    issuedAt: nowIso,
+    createdAt: String((rxData as any).created_at || nowIso),
+    items: Array.isArray(itemsData)
+      ? (itemsData as unknown as Record<string, unknown>[]).map(mapPrescriptionItemRow)
+      : itemPayloads.map((p) => mapPrescriptionItemRow(p as unknown as Record<string, unknown>)),
+  };
+}
+
+export async function updateDraftPrescription(
+  existing: EmrPrescription,
+  input: {
+    doctorName?: string;
+    allergyWarningsAcknowledged: string[];
+    notes?: string;
+    items: EmrPrescriptionItem[];
+  },
+  actor: StaffActor,
+): Promise<EmrPrescription> {
+  if (existing.status !== 'draft') {
+    throw new Error('لا يمكن تعديل روشتة معتمدة ومصدرة. يرجى إصدار روشتة جديدة.');
+  }
+  if (!input.items || input.items.length === 0) {
+    throw new Error('يجب أن تحتوي مسودة الروشتة على دواء واحد على الأقل');
+  }
+
+  const { data: rxData, error: rxErr } = await supabase
+    .from('emr_prescriptions' as any)
+    .update({
+      doctor_name: input.doctorName || existing.doctorName || actor.name || 'طبيب',
+      allergy_warnings_acknowledged: input.allergyWarningsAcknowledged,
+      notes: input.notes?.trim() || null,
+    } as any)
+    .eq('id', existing.id)
+    .select()
+    .single();
+  if (rxErr || !rxData) throw new Error(rxErr?.message || 'تعذر تحديث مسودة الروشتة');
+
+  const { error: delErr } = await supabase
+    .from('emr_prescription_items' as any)
+    .delete()
+    .eq('prescription_id', existing.id);
+  if (delErr) throw new Error(delErr.message || 'تعذر تحديث بنود مسودة الروشتة');
+
+  const itemPayloads = buildPrescriptionItemPayloads(existing.id, input.items);
+  const { data: itemsData, error: insErr } = await supabase
+    .from('emr_prescription_items' as any)
+    .insert(itemPayloads as any)
+    .select();
+  if (insErr) throw new Error(insErr.message || 'تعذر حفظ البنود المحدثة لمسودة الروشتة');
+
+  await recordEmrAudit({
+    patientId: existing.patientId,
+    medicalRecordId: existing.medicalRecordId,
+    encounterId: existing.encounterId,
+    actor,
+    actionType: 'PRESCRIPTION_DRAFT_UPDATED',
+    entityType: 'emr_prescription',
+    entityId: existing.id,
+    newValues: { itemsCount: itemPayloads.length },
+  });
+
+  return {
+    ...existing,
+    doctorName: String((rxData as any).doctor_name || ''),
+    allergyWarningsAcknowledged: input.allergyWarningsAcknowledged,
+    notes: input.notes?.trim() || undefined,
+    items: Array.isArray(itemsData)
+      ? (itemsData as unknown as Record<string, unknown>[]).map(mapPrescriptionItemRow)
+      : itemPayloads.map((p) => mapPrescriptionItemRow(p as unknown as Record<string, unknown>)),
+  };
+}
+
+export async function deleteDraftPrescription(existing: EmrPrescription, actor: StaffActor): Promise<void> {
+  if (existing.status !== 'draft') {
+    throw new Error('لا يمكن حذف روشتة مصدرة نهائياً. يمكن فقط إلغاؤها أو حفظ السجل.');
+  }
+  const { error: itemsDelErr } = await supabase
+    .from('emr_prescription_items' as any)
+    .delete()
+    .eq('prescription_id', existing.id);
+  if (itemsDelErr) throw new Error(itemsDelErr.message || 'تعذر حذف بنود المسودة');
+
+  const { error: rxDelErr } = await supabase
+    .from('emr_prescriptions' as any)
+    .delete()
+    .eq('id', existing.id);
+  if (rxDelErr) throw new Error(rxDelErr.message || 'تعذر حذف مسودة الروشتة');
+
+  await recordEmrAudit({
+    patientId: existing.patientId,
+    medicalRecordId: existing.medicalRecordId,
+    encounterId: existing.encounterId,
+    actor,
+    actionType: 'PRESCRIPTION_DRAFT_DELETED',
+    entityType: 'emr_prescription',
+    entityId: existing.id,
+    previousValues: { prescriptionNumber: existing.prescriptionNumber },
+  });
+}
+
+export async function finalizeDraftPrescription(
+  existing: EmrPrescription,
+  doctorReviewed: boolean,
+  actor: StaffActor,
+): Promise<EmrPrescription> {
+  if (!doctorReviewed) {
+    throw new Error('يجب تأكيد مراجعة واعتماد الطبيب قبل إصدار الروشتة');
+  }
+  if (!existing.items || existing.items.length === 0) {
+    throw new Error('يجب إضافة دواء واحد على الأقل للروشتة');
+  }
+  for (const it of existing.items) {
+    if (!it.dosage?.trim() || !it.frequency?.trim() || !it.duration?.trim()) {
+      throw new Error(`يرجى استكمال الجرعة والتكرار والمدة للدواء "${it.medicationName}" قبل الاعتماد`);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const finalNumber = existing.prescriptionNumber.startsWith('DRF-')
+    ? existing.prescriptionNumber.replace(/^DRF-/, 'RX-')
+    : existing.prescriptionNumber;
+
+  const { data: rxData, error: rxErr } = await supabase
+    .from('emr_prescriptions' as any)
+    .update({
+      prescription_number: finalNumber,
+      doctor_reviewed: true,
+      status: 'issued',
+      issued_at: nowIso,
+    } as any)
+    .eq('id', existing.id)
+    .select()
+    .single();
+  if (rxErr || !rxData) throw new Error(rxErr?.message || 'تعذر اعتماد وإصدار الروشتة');
+
+  await recordEmrAudit({
+    patientId: existing.patientId,
+    medicalRecordId: existing.medicalRecordId,
+    encounterId: existing.encounterId,
+    actor,
+    actionType: 'PRESCRIPTION_ISSUED',
+    entityType: 'emr_prescription',
+    entityId: existing.id,
+    newValues: { prescriptionNumber: finalNumber, itemsCount: existing.items.length },
+  });
+
+  return {
+    ...existing,
+    prescriptionNumber: finalNumber,
+    doctorReviewed: true,
+    status: 'issued',
+    issuedAt: nowIso,
+  };
+}
+
 export async function issuePrescription(
   input: {
     medicalRecordId: string;
@@ -1335,23 +1736,7 @@ export async function issuePrescription(
     .single();
   if (rxErr || !rxData) throw new Error(rxErr?.message || 'تعذر إصدار الروشتة الطبية');
 
-  const itemPayloads = input.items.map((it) => ({
-    id: crypto.randomUUID(),
-    prescription_id: rxId,
-    medication_catalog_id: it.medicationCatalogId || null,
-    medication_name: it.medicationName.trim(),
-    generic_name: it.genericName?.trim() || null,
-    dosage_form: it.dosageForm?.trim() || null,
-    eye_route: it.eyeRoute || 'OU',
-    dosage: it.dosage.trim(),
-    frequency: it.frequency.trim(),
-    duration: it.duration.trim(),
-    start_date: it.startDate || null,
-    end_date: it.endDate || null,
-    instructions: it.instructions?.trim() || null,
-    allergy_alert: Boolean(it.allergyAlert),
-    allergy_match_text: it.allergyMatchText || null,
-  }));
+  const itemPayloads = buildPrescriptionItemPayloads(rxId, input.items);
 
   const { data: itemsData, error: itemsErr } = await supabase
     .from('emr_prescription_items' as any)
@@ -1395,7 +1780,7 @@ export async function issuePrescription(
 }
 
 // ---------------------------------------------------------------------------
-// Encounter Procedures & Follow-ups
+// Encounter Procedures & Ophthalmic Surgery Plans
 // ---------------------------------------------------------------------------
 export async function addEncounterProcedure(
   input: {
@@ -1404,13 +1789,26 @@ export async function addEncounterProcedure(
     patientId: string;
     procedureCatalogId?: string;
     procedureName: string;
+    category?: string;
     laterality: EmrEncounterProcedure['laterality'];
+    surgicalSequence?: SurgicalSequence;
+    proposedDate?: string;
+    scheduledDate?: string;
+    surgeonId?: string;
+    surgeonName?: string;
+    anesthesiaType?: string;
+    prerequisites?: EmrSurgicalPrerequisiteItem[];
     operationId?: string;
     status: EmrEncounterProcedure['status'];
     notes?: string;
+    procedureComments?: string;
+    plannedDuration?: string;
+    postoperativeInstructions?: string;
+    followupSchedule?: string;
   },
   actor: StaffActor,
 ): Promise<EmrEncounterProcedure> {
+  const isCompletedStatus = input.status === 'performed' || input.status === 'completed';
   const { data, error } = await supabase
     .from('emr_encounter_procedures' as any)
     .insert({
@@ -1420,16 +1818,28 @@ export async function addEncounterProcedure(
       patient_id: input.patientId,
       procedure_catalog_id: input.procedureCatalogId || null,
       procedure_name: input.procedureName.trim(),
+      category: input.category || null,
       laterality: input.laterality,
+      surgical_sequence: input.surgicalSequence || 'N/A',
+      proposed_date: input.proposedDate || null,
+      scheduled_date: input.scheduledDate || null,
+      surgeon_id: input.surgeonId || null,
+      surgeon_name: input.surgeonName?.trim() || null,
+      anesthesia_type: input.anesthesiaType?.trim() || null,
+      prerequisites: input.prerequisites || [],
       operation_id: input.operationId || null,
       status: input.status,
-      performed_at: input.status === 'performed' ? new Date().toISOString() : null,
-      performed_by_name: input.status === 'performed' ? actor.name || 'طبيب' : null,
+      performed_at: isCompletedStatus ? new Date().toISOString() : null,
+      performed_by_name: isCompletedStatus ? actor.name || 'طبيب' : null,
       notes: input.notes?.trim() || null,
+      procedure_comments: input.procedureComments?.trim() || null,
+      planned_duration: input.plannedDuration?.trim() || null,
+      postoperative_instructions: input.postoperativeInstructions?.trim() || null,
+      followup_schedule: input.followupSchedule?.trim() || null,
     } as any)
     .select()
     .single();
-  if (error || !data) throw new Error(error?.message || 'تعذر تسجيل الإجراء الطبي');
+  if (error || !data) throw new Error(error?.message || 'تعذر تسجيل الإجراء أو الخطة الجراحية');
   const mapped = mapEncounterProcedureRow(data as unknown as Record<string, unknown>);
   await recordEmrAudit({
     patientId: input.patientId,
@@ -1439,7 +1849,86 @@ export async function addEncounterProcedure(
     actionType: 'PROCEDURE_RECORDED',
     entityType: 'emr_encounter_procedure',
     entityId: mapped.id,
-    newValues: { procedureName: mapped.procedureName, laterality: mapped.laterality, status: mapped.status },
+    newValues: {
+      procedureName: mapped.procedureName,
+      category: mapped.category,
+      laterality: mapped.laterality,
+      surgicalSequence: mapped.surgicalSequence,
+      status: mapped.status,
+    },
+  });
+  return mapped;
+}
+
+export async function updateEncounterProcedure(
+  existing: EmrEncounterProcedure,
+  update: Partial<{
+    status: EmrEncounterProcedure['status'];
+    laterality: EmrEncounterProcedure['laterality'];
+    surgicalSequence: SurgicalSequence;
+    proposedDate: string;
+    scheduledDate: string;
+    surgeonId: string;
+    surgeonName: string;
+    anesthesiaType: string;
+    prerequisites: EmrSurgicalPrerequisiteItem[];
+    operationId: string;
+    notes: string;
+    procedureComments: string;
+    plannedDuration: string;
+    postoperativeInstructions: string;
+    followupSchedule: string;
+  }>,
+  actor: StaffActor,
+): Promise<EmrEncounterProcedure> {
+  const nextStatus = update.status || existing.status;
+  const isCompletedStatus = nextStatus === 'performed' || nextStatus === 'completed';
+  const payload = {
+    status: nextStatus,
+    laterality: update.laterality || existing.laterality,
+    surgical_sequence: update.surgicalSequence ?? existing.surgicalSequence ?? 'N/A',
+    proposed_date: update.proposedDate !== undefined ? update.proposedDate || null : existing.proposedDate || null,
+    scheduled_date: update.scheduledDate !== undefined ? update.scheduledDate || null : existing.scheduledDate || null,
+    surgeon_id: update.surgeonId !== undefined ? update.surgeonId || null : existing.surgeonId || null,
+    surgeon_name: update.surgeonName !== undefined ? update.surgeonName.trim() || null : existing.surgeonName || null,
+    anesthesia_type:
+      update.anesthesiaType !== undefined ? update.anesthesiaType.trim() || null : existing.anesthesiaType || null,
+    prerequisites: update.prerequisites !== undefined ? update.prerequisites : existing.prerequisites || [],
+    operation_id: update.operationId !== undefined ? update.operationId || null : existing.operationId || null,
+    notes: update.notes !== undefined ? update.notes.trim() || null : existing.notes || null,
+    procedure_comments:
+      update.procedureComments !== undefined ? update.procedureComments.trim() || null : existing.procedureComments || null,
+    planned_duration:
+      update.plannedDuration !== undefined ? update.plannedDuration.trim() || null : existing.plannedDuration || null,
+    postoperative_instructions:
+      update.postoperativeInstructions !== undefined
+        ? update.postoperativeInstructions.trim() || null
+        : existing.postoperativeInstructions || null,
+    followup_schedule:
+      update.followupSchedule !== undefined ? update.followupSchedule.trim() || null : existing.followupSchedule || null,
+    performed_at: isCompletedStatus ? existing.performedAt || new Date().toISOString() : existing.performedAt || null,
+    performed_by_name: isCompletedStatus ? existing.performedByName || actor.name || 'طبيب' : existing.performedByName || null,
+  };
+
+  const { data, error } = await supabase
+    .from('emr_encounter_procedures' as any)
+    .update(payload as any)
+    .eq('id', existing.id)
+    .select()
+    .single();
+  if (error || !data) throw new Error(error?.message || 'تعذر تحديث الخطة الجراحية');
+
+  const mapped = mapEncounterProcedureRow(data as unknown as Record<string, unknown>);
+  await recordEmrAudit({
+    patientId: existing.patientId,
+    medicalRecordId: existing.medicalRecordId,
+    encounterId: existing.encounterId,
+    actor,
+    actionType: 'PROCEDURE_UPDATED',
+    entityType: 'emr_encounter_procedure',
+    entityId: existing.id,
+    previousValues: { status: existing.status, scheduledDate: existing.scheduledDate },
+    newValues: { status: mapped.status, scheduledDate: mapped.scheduledDate },
   });
   return mapped;
 }
@@ -1630,15 +2119,21 @@ export async function loadAllEmrCatalogs(): Promise<{
   medications: EmrMedicationCatalogItem[];
   procedures: EmrProcedureCatalogItem[];
   templates: EmrNoteTemplate[];
+  prescriptionTemplates: EmrPrescriptionTemplate[];
+  anesthesiaOptions: EmrAnesthesiaOption[];
+  surgicalPresets: EmrSurgicalPreset[];
   settings: EmrSettings;
 }> {
   await ensureClinicErpSchemaReady();
-  const [diagRes, invRes, medRes, procRes, tplRes, setRes] = await Promise.all([
+  const [diagRes, invRes, medRes, procRes, tplRes, rxTplRes, anesRes, spxRes, setRes] = await Promise.all([
     supabase.from('emr_diagnoses_catalog' as any).select('*').order('category').order('name_ar'),
     supabase.from('emr_investigations_catalog' as any).select('*').order('category').order('name_ar'),
     supabase.from('emr_medications_catalog' as any).select('*').order('category').order('name_ar'),
     supabase.from('emr_procedures_catalog' as any).select('*').order('category').order('name_ar'),
     supabase.from('emr_note_templates' as any).select('*').order('title'),
+    supabase.from('emr_prescription_templates' as any).select('*').order('title'),
+    supabase.from('emr_anesthesia_options' as any).select('*').order('name_ar'),
+    supabase.from('emr_surgical_presets' as any).select('*').order('title'),
     supabase.from('emr_settings' as any).select('*').eq('id', 1).maybeSingle(),
   ]);
 
@@ -1658,6 +2153,15 @@ export async function loadAllEmrCatalogs(): Promise<{
           planTemplate: t.plan_template ? String(t.plan_template) : undefined,
           isActive: t.is_active !== false,
         }))
+      : [],
+    prescriptionTemplates: Array.isArray(rxTplRes.data)
+      ? (rxTplRes.data as unknown as Record<string, unknown>[]).map(mapPrescriptionTemplateRow)
+      : [],
+    anesthesiaOptions: Array.isArray(anesRes.data)
+      ? (anesRes.data as unknown as Record<string, unknown>[]).map(mapAnesthesiaOptionRow)
+      : [],
+    surgicalPresets: Array.isArray(spxRes.data)
+      ? (spxRes.data as unknown as Record<string, unknown>[]).map(mapSurgicalPresetRow)
       : [],
     settings: {
       id: 1,
@@ -1769,7 +2273,10 @@ export async function toggleCatalogActiveState(
     | 'emr_investigations_catalog'
     | 'emr_medications_catalog'
     | 'emr_procedures_catalog'
-    | 'emr_note_templates',
+    | 'emr_note_templates'
+    | 'emr_anesthesia_options'
+    | 'emr_prescription_templates'
+    | 'emr_surgical_presets',
   id: string,
   isActive: boolean,
 ): Promise<void> {
@@ -1778,6 +2285,73 @@ export async function toggleCatalogActiveState(
     .update({ is_active: isActive, updated_at: new Date().toISOString() } as any)
     .eq('id', id);
   if (error) throw new Error(error.message || 'تعذر تحديث حالة التفعيل');
+}
+
+export async function saveAnesthesiaOption(
+  item: Partial<EmrAnesthesiaOption> & { nameAr: string; nameEn: string },
+): Promise<EmrAnesthesiaOption> {
+  const payload = {
+    code: item.code?.trim() || null,
+    name_ar: item.nameAr.trim(),
+    name_en: item.nameEn.trim(),
+    description: item.description?.trim() || null,
+    is_active: item.isActive !== false,
+    updated_at: new Date().toISOString(),
+  };
+  const res = item.id
+    ? await supabase.from('emr_anesthesia_options' as any).update(payload as any).eq('id', item.id).select().single()
+    : await supabase.from('emr_anesthesia_options' as any).insert({ id: crypto.randomUUID(), is_system: false, ...payload } as any).select().single();
+  if (res.error || !res.data) throw new Error(res.error?.message || 'تعذر حفظ نوع التخدير في القاموس');
+  return mapAnesthesiaOptionRow(res.data as unknown as Record<string, unknown>);
+}
+
+export async function savePrescriptionTemplate(
+  tpl: Partial<EmrPrescriptionTemplate> & { title: string; category: string; items: EmrPrescriptionTemplate['items'] },
+): Promise<EmrPrescriptionTemplate> {
+  const payload = {
+    title: tpl.title.trim(),
+    category: tpl.category.trim() || 'عام',
+    description: tpl.description?.trim() || null,
+    items: tpl.items || [],
+    default_notes: tpl.defaultNotes?.trim() || null,
+    is_active: tpl.isActive !== false,
+    updated_at: new Date().toISOString(),
+  };
+  const res = tpl.id
+    ? await supabase.from('emr_prescription_templates' as any).update(payload as any).eq('id', tpl.id).select().single()
+    : await supabase.from('emr_prescription_templates' as any).insert({ id: crypto.randomUUID(), ...payload } as any).select().single();
+  if (res.error || !res.data) throw new Error(res.error?.message || 'تعذر حفظ قالب الروشتة');
+  return mapPrescriptionTemplateRow(res.data as unknown as Record<string, unknown>);
+}
+
+export async function saveSurgicalPreset(
+  preset: Partial<EmrSurgicalPreset> & {
+    title: string;
+    category: string;
+    procedureName: string;
+    defaultLaterality: EmrSurgicalPreset['defaultLaterality'];
+  },
+): Promise<EmrSurgicalPreset> {
+  const payload = {
+    title: preset.title.trim(),
+    category: preset.category || 'other',
+    procedure_catalog_id: preset.procedureCatalogId || null,
+    procedure_name: preset.procedureName.trim(),
+    default_laterality: preset.defaultLaterality || 'OD',
+    default_anesthesia_type: preset.defaultAnesthesiaType?.trim() || null,
+    default_planned_duration: preset.defaultPlannedDuration?.trim() || null,
+    default_prerequisites: preset.defaultPrerequisites || [],
+    default_postoperative_instructions: preset.defaultPostoperativeInstructions?.trim() || null,
+    default_followup_schedule: preset.defaultFollowupSchedule?.trim() || null,
+    notes: preset.notes?.trim() || null,
+    is_active: preset.isActive !== false,
+    updated_at: new Date().toISOString(),
+  };
+  const res = preset.id
+    ? await supabase.from('emr_surgical_presets' as any).update(payload as any).eq('id', preset.id).select().single()
+    : await supabase.from('emr_surgical_presets' as any).insert({ id: crypto.randomUUID(), ...payload } as any).select().single();
+  if (res.error || !res.data) throw new Error(res.error?.message || 'تعذر حفظ الحزمة الجراحية');
+  return mapSurgicalPresetRow(res.data as unknown as Record<string, unknown>);
 }
 
 export async function saveEmrNoteTemplate(

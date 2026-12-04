@@ -3,11 +3,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import {
+  SEED_ANESTHESIA_OPTIONS,
   SEED_DIAGNOSES_CATALOG,
   SEED_INVESTIGATIONS_CATALOG,
   SEED_MEDICATIONS_CATALOG,
   SEED_NOTE_TEMPLATES,
+  SEED_PRESCRIPTION_TEMPLATES,
   SEED_PROCEDURES_CATALOG,
+  SEED_SURGICAL_PRESETS,
 } from "@/barada/emrCatalogSeeds";
 
 type Row = Record<string, unknown>;
@@ -402,6 +405,45 @@ const createInitialTables = (): Record<string, Row[]> => ({
     assessment_template: t.assessmentTemplate || null,
     plan_template: t.planTemplate || null,
     is_active: t.isActive,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_anesthesia_options: SEED_ANESTHESIA_OPTIONS.map((a) => ({
+    id: a.id,
+    code: a.code || null,
+    name_ar: a.nameAr,
+    name_en: a.nameEn,
+    description: a.description || null,
+    is_active: a.isActive,
+    is_system: a.isSystem,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_prescription_templates: SEED_PRESCRIPTION_TEMPLATES.map((tpl) => ({
+    id: tpl.id,
+    title: tpl.title,
+    category: tpl.category,
+    description: tpl.description || null,
+    items: tpl.items,
+    default_notes: tpl.defaultNotes || null,
+    is_active: tpl.isActive,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })),
+  emr_surgical_presets: SEED_SURGICAL_PRESETS.map((sp) => ({
+    id: sp.id,
+    title: sp.title,
+    category: sp.category,
+    procedure_catalog_id: sp.procedureCatalogId || null,
+    procedure_name: sp.procedureName,
+    default_laterality: sp.defaultLaterality,
+    default_anesthesia_type: sp.defaultAnesthesiaType || null,
+    default_planned_duration: sp.defaultPlannedDuration || null,
+    default_prerequisites: sp.defaultPrerequisites,
+    default_postoperative_instructions: sp.defaultPostoperativeInstructions || null,
+    default_followup_schedule: sp.defaultFollowupSchedule || null,
+    notes: sp.notes || null,
+    is_active: sp.isActive,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   })),
@@ -1211,6 +1253,12 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "P0001", message: "Finalized clinical notes cannot be silently overwritten; submit a documented amendment instead." } };
             }
           }
+          if (tableName === "emr_prescription_items") {
+            const parentRx = tables.emr_prescriptions.find((rx) => rx.id === rows[i].prescription_id);
+            if (parentRx?.status === "issued") {
+              return { data: null, error: { code: "P0001", message: "Issued prescriptions cannot be silently modified or deleted; create a new prescription instead." } };
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
           if (tableName === "bookings" && nextRow.status === "cancelled" && prevStatus !== "cancelled") {
@@ -1255,6 +1303,15 @@ function makeQueryBuilder(tableName: string) {
           }
           if (tableName === "emr_procedures_catalog" && tables.emr_encounter_procedures.some((p) => p.procedure_catalog_id === r.id)) {
             return { data: null, error: { code: "23503", message: "Cannot delete procedure catalog entry referenced by patient records; deactivate instead." } };
+          }
+          if (tableName === "emr_prescriptions" && r.status === "issued") {
+            return { data: null, error: { code: "P0001", message: "Issued prescriptions cannot be deleted." } };
+          }
+          if (tableName === "emr_prescription_items") {
+            const parentRx = tables.emr_prescriptions.find((rx) => rx.id === r.prescription_id);
+            if (parentRx?.status === "issued") {
+              return { data: null, error: { code: "P0001", message: "Issued prescriptions cannot be silently modified or deleted; create a new prescription instead." } };
+            }
           }
           removed.push(r);
         } else {
@@ -3010,6 +3067,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           const updated: Row = {
             ...enc,
             clinical_notes_status: "finalized",
+            release_status: enc.release_status === "released" ? "released" : "confirmed",
             finalized_at: nowIso,
             finalized_by_staff_id: uid || null,
             finalized_by_staff_name: actorName,
@@ -3031,6 +3089,49 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             reason: null,
             previous_values: null,
             new_values: { finalized_at: nowIso },
+            created_at: nowIso,
+          });
+          return { data: updated, error: null };
+        }
+        case "release_emr_encounter": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (uid && !checkMockPermission(uid, "emr", "emr_finalize_clinical_notes")) {
+            return { data: null, error: { code: "42501", message: "Permission denied: emr_finalize_clinical_notes required" } };
+          }
+          const encId = String(params._encounter_id || "");
+          const idx = tables.emr_encounters.findIndex((e) => e.id === encId);
+          if (idx < 0) return { data: null, error: { code: "P0002", message: "Encounter not found" } };
+          const enc = tables.emr_encounters[idx];
+          if (enc.clinical_notes_status !== "finalized") {
+            return { data: null, error: { code: "P0001", message: "Encounter must be finalized/confirmed before releasing to patient summary" } };
+          }
+          if (enc.release_status === "released") return { data: enc, error: null };
+          const nowIso = new Date().toISOString();
+          const actorName = String(params._actor_name || "طبيب");
+          const updated: Row = {
+            ...enc,
+            release_status: "released",
+            released_at: nowIso,
+            released_by_staff_id: uid || null,
+            released_by_staff_name: actorName,
+            updated_by_staff_id: uid || null,
+            updated_by_staff_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.emr_encounters[idx] = updated;
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: updated.patient_id,
+            medical_record_id: updated.medical_record_id,
+            encounter_id: encId,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "ENCOUNTER_RELEASED",
+            entity_type: "emr_encounter",
+            entity_id: encId,
+            reason: null,
+            previous_values: null,
+            new_values: { released_at: nowIso },
             created_at: nowIso,
           });
           return { data: updated, error: null };

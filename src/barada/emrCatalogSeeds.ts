@@ -1,9 +1,12 @@
 import type {
+  EmrAnesthesiaOption,
   EmrDiagnosisCatalogItem,
   EmrInvestigationCatalogItem,
   EmrMedicationCatalogItem,
   EmrNoteTemplate,
+  EmrPrescriptionTemplate,
   EmrProcedureCatalogItem,
+  EmrSurgicalPreset,
 } from './emrTypes';
 
 export const VA_SNELLEN_OPTIONS: string[] = [
@@ -102,29 +105,82 @@ export const DIAGNOSIS_CATEGORIES: Record<string, string> = {
 export const MEDICATION_CATEGORIES: Record<string, string> = {
   lubricants: 'أ. مرطبات العين والدموع الاصطناعية',
   antibiotics: 'ب. المضادات الحيوية العينية والجهازية',
-  anti_inflammatory: 'ج. مضادات الالتهاب والكورتيكوستيرويدات',
-  anti_glaucoma: 'د. علاجات ضغط العين والمياه الزرقاء',
-  antiallergic: 'هـ. مضادات الحساسية العينية',
-  antiviral_antifungal: 'و. مضادات الفيروسات والفطريات',
-  mydriatics: 'ز. قطرات توسيع الحدقة وشل التكيف',
-  other: 'ح. علاجات ومكملات أخرى',
+  corticosteroids: 'ج. الكورتيكوستيرويدات العينية',
+  antibiotic_corticosteroid: 'د. مركبات المضاد الحيوي + الكورتيكوستيرويد',
+  anti_inflammatory: 'هـ. مضادات الالتهاب غير الستيرويدية ومعدلات المناعة',
+  anti_glaucoma: 'و. علاجات ضغط العين والمياه الزرقاء',
+  antiallergic: 'ز. مضادات الحساسية العينية',
+  antivirals: 'ح. مضادات الفيروسات العينية',
+  antiviral_antifungal: 'ط. مضادات الفيروسات والفطريات',
+  mydriatics: 'ي. قطرات توسيع الحدقة وشل التكيف',
+  miotics: 'ك. القطرات المقبضة للحدقة (Miotics)',
+  other: 'ل. علاجات ومكملات أخرى',
 };
 
 export const PROCEDURE_CATEGORIES: Record<string, string> = {
-  cataract: 'أ. جراحات المياه البيضاء',
-  refractive: 'ب. جراحات تصحيح الإبصار',
-  retina: 'ج. إجراءات وجراحات الشبكية والجسم الزجاجي',
-  glaucoma: 'د. إجراءات وجراحات المياه الزرقاء',
-  cornea: 'هـ. إجراءات وجراحات القرنية',
-  strabismus: 'و. جراحات الحول وعيون الأطفال',
-  oculoplastic: 'ز. جراحات الجفون والقنوات الدمعية',
-  other: 'ح. إجراءات طبية أخرى',
+  cataract: 'أ. جراحات المياه البيضاء (Cataract)',
+  refractive: 'ب. جراحات تصحيح الإبصار (Refractive)',
+  lasik: 'ج. عمليات الليزك والفيمتو (LASIK / SMILE)',
+  glaucoma: 'د. إجراءات وجراحات المياه الزرقاء (Glaucoma)',
+  retina: 'هـ. جراحات الشبكية والجسم الزجاجي (Retina)',
+  posterior_segment: 'و. تدخلات الجزء الخلفي للعين (Posterior Segment)',
+  cornea: 'ز. إجراءات وجراحات القرنية (Cornea)',
+  oculoplastic: 'ح. تجميل الجفون والقنوات الدمعية (Oculoplastic)',
+  strabismus: 'ط. جراحات الحول وعيون الأطفال (Strabismus)',
+  extraocular_muscle: 'ي. جراحات عضلات العين الخارجية (Extraocular Muscle)',
+  trauma: 'ك. جراحات إصابات وطوارئ العيون (Ocular Trauma)',
+  laser_procedures: 'ل. إجراءات الليزر العلاجي (Laser Procedures)',
+  other: 'م. إجراءات طبية أخرى',
 };
 
 export const INVESTIGATION_CATEGORY_LABELS: Record<string, string> = {
   ophthalmic_imaging: 'أ. تصوير وفحوصات العين التخصصية',
   functional_diagnostic: 'ب. الفحوصات الوظيفية والتشخيصية للعين',
-  laboratory: 'ج. التحاليل المعملية الطبية',
+  systemic_investigations: 'ج. الفحوصات الطبية الجهازية',
+  imaging: 'د. الأشعة والتصوير التشخيصي (Imaging)',
+  cardiology: 'هـ. فحوصات وتقييم القلب والباطنة',
+  preoperative: 'و. تجهيزات وتقييمات ما قبل الجراحة',
+  laboratory: 'ز. التحاليل المعملية الطبية',
+};
+
+export const RELEASE_STATUS_LABELS: Record<string, string> = {
+  draft: 'مسودة قيد التحرير',
+  confirmed: 'مؤكدة / معتمدة إكلينيكياً',
+  released: 'مُفرج عنها ومعتمدة بالكامل',
+};
+
+export const INVESTIGATION_STATUS_LABELS: Record<string, string> = {
+  requested: 'مطلوب',
+  scheduled: 'مجدول',
+  completed: 'مكتمل (بنتيجة)',
+  reviewed: 'تمت المراجعة الطبية',
+  cancelled: 'ملغى',
+};
+
+export const SURGICAL_SEQUENCE_LABELS: Record<string, string> = {
+  od_first: 'العين اليمنى أولاً (OD First)',
+  os_first: 'العين اليسرى أولاً (OS First)',
+  simultaneous: 'كلتا العينين معاً (Simultaneous)',
+  single_eye: 'عين واحدة فقط (Single Eye)',
+  staged: 'على مراحل متتابعة (Staged)',
+  'N/A': 'غير محدد',
+};
+
+export const PROCEDURE_STATUS_LABELS: Record<string, string> = {
+  proposed: 'مقترحة',
+  planned: 'مخططة',
+  scheduled: 'مجدولة',
+  performed: 'تم إجراؤها',
+  completed: 'مكتملة',
+  cancelled: 'ملغاة',
+};
+
+export const SURGERY_PREREQUISITE_CATEGORY_LABELS: Record<string, string> = {
+  ocular: 'فحوصات عينية وتخصصية',
+  systemic_imaging: 'أشعة وفحوصات جهازية',
+  cardiology: 'تقييم القلب والباطنة',
+  preoperative: 'تجهيزات ما قبل الجراحة والتخدير',
+  laboratory: 'تحاليل معملية',
 };
 
 // Pre-seeded Ophthalmology Diagnoses Catalog (Categories A–J)
@@ -270,6 +326,21 @@ export const SEED_INVESTIGATIONS_CATALOG: EmrInvestigationCatalogItem[] = [
   { id: 'inv-034', code: 'LAB-12', category: 'laboratory', nameAr: 'تحاليل المناعة والتهاب العنبية (ANA / RF / ACE / HLA-B27)', nameEn: 'Autoimmune / Uveitis Panel', isActive: true, isSystem: true },
   { id: 'inv-035', code: 'LAB-13', category: 'laboratory', nameAr: 'تحاليل الغدة الدرقية (TSH / FT3 / FT4)', nameEn: 'Thyroid Profile', isActive: true, isSystem: true },
   { id: 'inv-036', code: 'LAB-14', category: 'laboratory', nameAr: 'مسحة ومزرعة من إفرازات العين', nameEn: 'Ocular Swab / Culture & Sensitivity', isActive: true, isSystem: true },
+  // D. General Imaging
+  { id: 'inv-037', code: 'IMG-13', category: 'imaging', nameAr: 'أشعة عادية على الصدر قبل العملية', nameEn: 'Chest X-Ray (PA View)', isActive: true, isSystem: true },
+  { id: 'inv-038', code: 'IMG-14', category: 'imaging', nameAr: 'رنين مغناطيسي على المخ والمحجر (MRI)', nameEn: 'MRI Brain & Orbit', isActive: true, isSystem: true },
+  { id: 'inv-039', code: 'IMG-15', category: 'imaging', nameAr: 'أشعة مقطعية على الجيوب الأنفية ومحجر العين', nameEn: 'CT Paranasal Sinuses & Orbit', isActive: true, isSystem: true },
+  // E. Cardiology
+  { id: 'inv-040', code: 'CRD-01', category: 'cardiology', nameAr: 'رسم قلب كهربائي (ECG)', nameEn: 'Electrocardiogram (12-Lead ECG)', isActive: true, isSystem: true },
+  { id: 'inv-041', code: 'CRD-02', category: 'cardiology', nameAr: 'موجات صوتية على القلب (Echo)', nameEn: 'Transthoracic Echocardiogram (Echo)', isActive: true, isSystem: true },
+  { id: 'inv-042', code: 'CRD-03', category: 'cardiology', nameAr: 'كشف وتقييم القلب والباطنة قبل الجراحة', nameEn: 'Cardiology & Medical Pre-op Clearance', isActive: true, isSystem: true },
+  // F. Systemic Investigations
+  { id: 'inv-043', code: 'SYS-01', category: 'systemic_investigations', nameAr: 'تقييم العلامات الحيوية وضغط الدم والنبض', nameEn: 'Systemic Vital Signs (BP / HR / Temp)', defaultUnit: 'mmHg', defaultReferenceRange: '120/80 mmHg', isActive: true, isSystem: true },
+  { id: 'inv-044', code: 'SYS-02', category: 'systemic_investigations', nameAr: 'مقياس سكر عشوائي سريع', nameEn: 'Random Blood Glucose (RBS)', defaultUnit: 'mg/dL', defaultReferenceRange: '< 140 mg/dL', isActive: true, isSystem: true },
+  // G. Preoperative Clearance
+  { id: 'inv-045', code: 'PRE-01', category: 'preoperative', nameAr: 'تقييم طبيب التخدير قبل العملية', nameEn: 'Pre-Anesthesia Evaluation', isActive: true, isSystem: true },
+  { id: 'inv-046', code: 'PRE-02', category: 'preoperative', nameAr: 'تقييم اللياقة الجراحية الشاملة', nameEn: 'Comprehensive Preoperative Clearance', isActive: true, isSystem: true },
+  { id: 'inv-047', code: 'PRE-03', category: 'preoperative', nameAr: 'مسحة تحضيرية واختبار حساسية قبل الجراحة', nameEn: 'Preoperative Microbial & Allergy Screen', isActive: true, isSystem: true },
 ];
 
 // Pre-seeded Ophthalmology Medications Catalog (Generic + Class only; NO fabricated prices/brands/concentrations)
@@ -316,6 +387,13 @@ export const SEED_MEDICATIONS_CATALOG: EmrMedicationCatalogItem[] = [
   // H. Other
   { id: 'med-033', code: 'MED-H01', category: 'other', genericName: 'Hypertonic Sodium Chloride Ophthalmic', nameAr: 'قطرة / مرهم محلول ملحي عالي التركيز لوذمة القرنية', nameEn: 'Hypertonic Saline Ophthalmic', dosageForm: 'قطرة / مرهم عين', defaultRoute: 'OD', allergyKeywords: [], isActive: true, isSystem: true },
   { id: 'med-034', code: 'MED-H02', category: 'other', genericName: 'Lutein / Zeaxanthin / AREDS2 Supplement', nameAr: 'مكمل غذائي لصحة الشبكية ومركز الإبصار', nameEn: 'Retinal Antioxidant Supplement', dosageForm: 'كبسولات', defaultRoute: 'oral', allergyKeywords: [], isActive: true, isSystem: true },
+  // Additional Corticosteroids, Antibiotic+Steroid combinations & Miotics
+  { id: 'med-035', code: 'MED-S01', category: 'corticosteroids', genericName: 'Prednisolone Acetate', nameAr: 'كورتيكوستيرويد موضعي (بريدنيزولون أسيتات)', nameEn: 'Prednisolone Acetate Ophthalmic Suspension', dosageForm: 'قطرة عين معلقة', defaultRoute: 'OD', allergyKeywords: ['prednisolone', 'steroid', 'كورتيزون'], isActive: true, isSystem: true },
+  { id: 'med-036', code: 'MED-S02', category: 'corticosteroids', genericName: 'Fluorometholone', nameAr: 'كورتيكوستيرويد موضعي لطيف (فلوروميثولون)', nameEn: 'Fluorometholone Ophthalmic Suspension', dosageForm: 'قطرة عين معلقة', defaultRoute: 'OU', allergyKeywords: ['fluorometholone', 'steroid', 'كورتيزون'], isActive: true, isSystem: true },
+  { id: 'med-037', code: 'MED-S03', category: 'corticosteroids', genericName: 'Dexamethasone Sodium Phosphate', nameAr: 'كورتيكوستيرويد موضعي (ديكساميثازون للعين)', nameEn: 'Dexamethasone Ophthalmic Drops / Ointment', dosageForm: 'قطرة / مرهم عين', defaultRoute: 'OD', allergyKeywords: ['dexamethasone', 'steroid', 'كورتيزون'], isActive: true, isSystem: true },
+  { id: 'med-038', code: 'MED-AC01', category: 'antibiotic_corticosteroid', genericName: 'Tobramycin / Dexamethasone', nameAr: 'مركب مضاد حيوي + كورتيكوستيرويد (توبراميسين / ديكساميثازون)', nameEn: 'Tobramycin + Dexamethasone Ophthalmic', dosageForm: 'قطرة / مرهم عين', defaultRoute: 'OD', allergyKeywords: ['tobramycin', 'dexamethasone', 'aminoglycoside', 'steroid'], isActive: true, isSystem: true },
+  { id: 'med-039', code: 'MED-AC02', category: 'antibiotic_corticosteroid', genericName: 'Moxifloxacin / Dexamethasone', nameAr: 'مركب مضاد حيوي + كورتيكوستيرويد (موكسيفلوكساسين / ديكساميثازون)', nameEn: 'Moxifloxacin + Dexamethasone Eye Drops', dosageForm: 'قطرة عين', defaultRoute: 'OD', allergyKeywords: ['moxifloxacin', 'dexamethasone', 'fluoroquinolone', 'steroid'], isActive: true, isSystem: true },
+  { id: 'med-040', code: 'MED-M01', category: 'miotics', genericName: 'Pilocarpine Hydrochloride', nameAr: 'قطرة مقبضة للحدقة (بيلوكاربين)', nameEn: 'Pilocarpine Ophthalmic Solution', dosageForm: 'قطرة عين', defaultRoute: 'OD', allergyKeywords: ['pilocarpine'], isActive: true, isSystem: true },
 ];
 
 // Pre-seeded Medical Procedures Catalog
@@ -351,6 +429,13 @@ export const SEED_PROCEDURES_CATALOG: EmrProcedureCatalogItem[] = [
   // H. Other
   { id: 'proc-022', code: 'PR-H01', category: 'other', nameAr: 'غسيل وتنظيف سطح العين وحالات الطوارئ', nameEn: 'Ocular Irrigation & Emergency Dressing', isActive: true, isSystem: true },
   { id: 'proc-023', code: 'PR-H02', category: 'other', nameAr: 'إزالة غرز جراحية من العين', nameEn: 'Ophthalmic Suture Removal', isActive: true, isSystem: true },
+  // I. LASIK / Trauma / Laser Procedures
+  { id: 'proc-024', code: 'PR-B04', category: 'lasik', nameAr: 'فيمتو ليزك لتصحيح الإبصار', nameEn: 'Femtosecond LASIK (Femto-LASIK)', isActive: true, isSystem: true },
+  { id: 'proc-025', code: 'PR-B05', category: 'lasik', nameAr: 'فيمتو سمايل لتصحيح الإبصار', nameEn: 'SMILE (Small Incision Lenticule Extraction)', isActive: true, isSystem: true },
+  { id: 'proc-026', code: 'PR-J01', category: 'trauma', nameAr: 'إصلاح ورتق جرح نافذ بالقرنية أو الصلبة', nameEn: 'Primary Corneal / Scleral Laceration Repair', isActive: true, isSystem: true },
+  { id: 'proc-027', code: 'PR-J02', category: 'trauma', nameAr: 'استخراج جسم غريب داخل مقلة العين', nameEn: 'Intraocular Foreign Body (IOFB) Removal', isActive: true, isSystem: true },
+  { id: 'proc-028', code: 'PR-L01', category: 'laser_procedures', nameAr: 'كي بؤري بالليزر أو ليزر الشبكية المحيطي', nameEn: 'Retinal Argon Laser Photocoagulation', isActive: true, isSystem: true },
+  { id: 'proc-029', code: 'PR-L02', category: 'laser_procedures', nameAr: 'فتح المحفظة الخلفية أو القزحية بالياج ليزر', nameEn: 'Nd:YAG Laser Capsulotomy / Iridotomy', isActive: true, isSystem: true },
 ];
 
 export const SEED_NOTE_TEMPLATES: EmrNoteTemplate[] = [
@@ -388,6 +473,128 @@ export const SEED_NOTE_TEMPLATES: EmrNoteTemplate[] = [
     chiefComplaintTemplate: 'حرقان وإدماع واحمرار بالعينين مع إحساس بجسم غريب',
     assessmentTemplate: 'تقييم طبقة الدمع والملتحمة والجفون',
     planTemplate: 'الالتزام بالمرطبات الخالية من المواد الحافظة والكمادات الدافئة وتجنب المهيجات',
+    isActive: true,
+  },
+];
+
+export const SEED_ANESTHESIA_OPTIONS: EmrAnesthesiaOption[] = [
+  { id: 'anes-001', code: 'ANES-01', nameAr: 'تخدير موضعي (Local Anesthesia)', nameEn: 'Local Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-002', code: 'ANES-02', nameAr: 'تخدير سطحي بالقطرة (Topical)', nameEn: 'Topical Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-003', code: 'ANES-03', nameAr: 'تخدير كلي (General Anesthesia)', nameEn: 'General Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-004', code: 'ANES-04', nameAr: 'تخدير خلف المقلة (Retrobulbar Block)', nameEn: 'Retrobulbar Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-005', code: 'ANES-05', nameAr: 'تخدير حول المقلة (Peribulbar Block)', nameEn: 'Peribulbar Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-006', code: 'ANES-06', nameAr: 'تخدير تحت محفظة تينون (Sub-Tenon)', nameEn: 'Sub-Tenon Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-007', code: 'ANES-07', nameAr: 'تخدير تحت الملتحمة (Subconjunctival)', nameEn: 'Subconjunctival Anesthesia', isActive: true, isSystem: true },
+  { id: 'anes-008', code: 'ANES-08', nameAr: 'إحصار العصب الوجهي (Van Lint / Facial Nerve Block)', nameEn: 'Van Lint / Facial Nerve Block', isActive: true, isSystem: true },
+];
+
+// Reusable medication scaffolds (NO auto-generated doses/instructions; physician fills/confirms every prescription)
+export const SEED_PRESCRIPTION_TEMPLATES: EmrPrescriptionTemplate[] = [
+  {
+    id: 'rxtpl-001',
+    title: 'حزمة جفاف العين والسطح الأمامي (مسودة للطبيب)',
+    category: 'lubricants',
+    description: 'قالب مسودة يضم مرطبات العين — يحدد الطبيب الجرعة والتكرار والمدة قبل الإصدار',
+    items: [
+      {
+        medicationCatalogId: 'med-002',
+        medicationName: 'قطرة مرطبة (هيالورونات الصوديوم)',
+        genericName: 'Sodium Hyaluronate',
+        dosageForm: 'قطرة عين',
+        eyeRoute: 'OU',
+      },
+      {
+        medicationCatalogId: 'med-004',
+        medicationName: 'جل مرطب للعين (كاربومير)',
+        genericName: 'Carbomer / Lubricating Eye Gel',
+        dosageForm: 'جل عيني',
+        eyeRoute: 'OU',
+      },
+    ],
+    isActive: true,
+  },
+  {
+    id: 'rxtpl-002',
+    title: 'حزمة تحضير/ما بعد جراحة المياه البيضاء (مسودة للطبيب)',
+    category: 'corticosteroids',
+    description: 'قالب مسودة مضاد حيوي + ستيرويد + مرطب — يراجع الطبيب الجرعة والتدريج قبل الإصدار',
+    items: [
+      {
+        medicationCatalogId: 'med-006',
+        medicationName: 'مضاد حيوي موضعى (موكسيفلوكساسين)',
+        genericName: 'Moxifloxacin',
+        dosageForm: 'قطرة عين',
+        eyeRoute: 'OD',
+      },
+      {
+        medicationCatalogId: 'med-035',
+        medicationName: 'كورتيكوستيرويد موضعي (بريدنيزولون أسيتات)',
+        genericName: 'Prednisolone Acetate',
+        dosageForm: 'قطرة عين معلقة',
+        eyeRoute: 'OD',
+      },
+      {
+        medicationCatalogId: 'med-002',
+        medicationName: 'قطرة مرطبة (هيالورونات الصوديوم)',
+        genericName: 'Sodium Hyaluronate',
+        dosageForm: 'قطرة عين',
+        eyeRoute: 'OD',
+      },
+    ],
+    isActive: true,
+  },
+];
+
+// Reusable surgical plan scaffolds (populate draft surgery plan only; never auto-schedule or auto-confirm)
+export const SEED_SURGICAL_PRESETS: EmrSurgicalPreset[] = [
+  {
+    id: 'spx-001',
+    title: 'حزمة عملية المياه البيضاء (فاكو + زرع عدسة)',
+    category: 'cataract',
+    procedureCatalogId: 'proc-001',
+    procedureName: 'إزالة المياه البيضاء بالموجات فوق الصوتية وزرع عدسة (فاكو)',
+    defaultLaterality: 'OD',
+    defaultAnesthesiaType: 'تخدير سطحي بالقطرة (Topical)',
+    defaultPlannedDuration: '25 - 35 دقيقة',
+    defaultPrerequisites: [
+      { category: 'ocular', name: 'قياس قوة العدسة المراد زرعها (IOL Master / A-Scan)' },
+      { category: 'ocular', name: 'أشعة مقطعية على مركز الإبصار (OCT Macula) عند اللزوم' },
+      { category: 'laboratory', name: 'صورة دم كاملة + سكر صائم وتراكمي + سيولة الدم + فيروسات' },
+      { category: 'cardiology', name: 'رسم قلب كهربائي (ECG) وتقييم الباطنة' },
+      { category: 'preoperative', name: 'موافقة كتابية وإقرار ما قبل الجراحة' },
+    ],
+    isActive: true,
+  },
+  {
+    id: 'spx-002',
+    title: 'حزمة عملية تصحيح الإبصار (Femto-LASIK)',
+    category: 'lasik',
+    procedureCatalogId: 'proc-024',
+    procedureName: 'فيمتو ليزك لتصحيح الإبصار',
+    defaultLaterality: 'OU',
+    defaultAnesthesiaType: 'تخدير سطحي بالقطرة (Topical)',
+    defaultPlannedDuration: '15 - 20 دقيقة',
+    defaultPrerequisites: [
+      { category: 'ocular', name: 'طبوغرافية القرنية / بنتاكام (Pentacam)' },
+      { category: 'ocular', name: 'قياس سمك القرنية (Pachymetry)' },
+      { category: 'preoperative', name: 'إيقاف العدسات اللاصقة قبل الفحص والجراحة حسب تعليمات الطبيب' },
+    ],
+    isActive: true,
+  },
+  {
+    id: 'spx-003',
+    title: 'حزمة الحقن داخل الجسم الزجاجي (Intravitreal Injection)',
+    category: 'posterior_segment',
+    procedureCatalogId: 'proc-006',
+    procedureName: 'حقن مادة دوائية داخل الجسم الزجاجي',
+    defaultLaterality: 'OD',
+    defaultAnesthesiaType: 'تخدير سطحي بالقطرة (Topical)',
+    defaultPlannedDuration: '10 - 15 دقيقة',
+    defaultPrerequisites: [
+      { category: 'ocular', name: 'أشعة مقطعية على مركز الإبصار (OCT Macula)' },
+      { category: 'systemic_imaging', name: 'قياس ضغط الدم والسكر قبل الإجراء' },
+      { category: 'preoperative', name: 'توقيع إقرار الموافقة الطبية للحقن' },
+    ],
     isActive: true,
   },
 ];
