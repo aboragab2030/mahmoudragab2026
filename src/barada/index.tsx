@@ -3260,8 +3260,6 @@ const handlePrint = (title: string, contentHtml: string) => {
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">أرقام الهواتف (كل رقم في سطر)</label><textarea value={phonesInput} onChange={e => setPhonesInput(e.target.value)} className={`${inputClass} fv-num`} rows={3} /></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">العناوين (كل عنوان في سطر)</label><textarea value={addressesInput} onChange={e => setAddressesInput(e.target.value)} className={inputClass} rows={3} /></div>
                            
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">مواعيد العمل (السبت - الخميس)</label><input type="text" value={tempSettings.workingHours.weekdays} onChange={e => setTempSettings({...tempSettings, workingHours: {...tempSettings.workingHours, weekdays: e.target.value}})} className={inputClass} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">مواعيد العمل (الجمعة)</label><input type="text" value={tempSettings.workingHours.friday} onChange={e => setTempSettings({...tempSettings, workingHours: {...tempSettings.workingHours, friday: e.target.value}})} className={inputClass} /></div>
                         </div>
 
                         <div className="space-y-5 mt-8 border-t border-[#DFEAF0] pt-7">
