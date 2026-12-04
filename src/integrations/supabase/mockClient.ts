@@ -258,6 +258,7 @@ const createInitialTables = (): Record<string, Row[]> => ({
   partner_renewal_alert_logs: [],
   partner_audit_logs: [],
   patients: [],
+  clinic_locations: [],
   clinic_audit_logs: [],
   accounting_categories: [
     { id: "acct-cat-rev-1", kind: "revenue", code: "rev_consultations", name_ar: "الكشوفات", description: null, is_system: true, is_active: true, display_order: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
@@ -435,7 +436,7 @@ const GENERAL_EVALUATION_PERMS_LIST = [
 
 function checkMockPermission(
   uid: string,
-  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr",
+  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "settings",
   perm: string,
 ): boolean {
   if (!uid) return false;
@@ -445,6 +446,9 @@ function checkMockPermission(
   if (!profile || profile.is_active === false) return false;
   if (!tables.user_roles.some((r) => r.user_id === uid)) return false;
   const perms = Array.isArray(profile.permissions) ? (profile.permissions as string[]) : [];
+  if (domain === "settings") {
+    return perms.includes(perm);
+  }
   if (domain === "general_evaluation" && perm === "*any*") {
     return GENERAL_EVALUATION_PERMS_LIST.some((p) => perms.includes(p));
   }
@@ -472,6 +476,118 @@ function checkMockPermission(
     ].includes(perm);
   }
   return false;
+}
+
+function parseMockHhmmMinutes(hhmm: string): number {
+  const m = String(hhmm || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return -1;
+  const h = parseInt(m[1], 10);
+  const min = parseInt(m[2], 10);
+  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 24 || min < 0 || min > 59) return -1;
+  return h * 60 + min;
+}
+
+function parseMockSlotMinutes(slot: string): number {
+  const raw = String(slot || "").trim();
+  if (/^\d{1,2}:\d{2}$/.test(raw)) return parseMockHhmmMinutes(raw);
+  const m = raw.match(/^(\d{1,2}):(\d{2})\s*(ص|م|صباحاً|مساءً|AM|PM|am|pm)?$/);
+  if (!m) return -1;
+  let h = parseInt(m[1], 10);
+  const min = parseInt(m[2], 10);
+  const period = (m[3] || "").trim();
+  if (Number.isNaN(h) || Number.isNaN(min)) return -1;
+  if ((period === "م" || period === "مساءً" || period.toUpperCase() === "PM") && h !== 12) h += 12;
+  if ((period === "ص" || period === "صباحاً" || period.toUpperCase() === "AM") && h === 12) h = 0;
+  return h * 60 + min;
+}
+
+function populateAndValidateMockBookingSchedule(
+  item: Row,
+  excludeBookingId?: unknown,
+): { code: string; message: string } | null {
+  if (item.location_id) {
+    const loc = tables.clinic_locations.find((l) => l.id === item.location_id);
+    if (loc) {
+      if (!item.location_name) item.location_name = loc.name;
+      if (!item.location_address) item.location_address = loc.address;
+      if (!item.location_governorate) item.location_governorate = loc.governorate;
+      if (!item.location_city) item.location_city = loc.city;
+    }
+  }
+
+  if (item.status !== "confirmed") return null;
+  const overrideReason = String(item.override_reason || "").trim();
+  if (overrideReason) return null;
+
+  const totalLocations = tables.clinic_locations.length;
+  const activeLocations = tables.clinic_locations.filter((l) => l.is_active !== false).length;
+
+  if (item.location_id) {
+    const loc = tables.clinic_locations.find((l) => l.id === item.location_id);
+    if (!loc) return { code: "P0001", message: "LOCATION_NOT_FOUND" };
+    if (loc.is_active === false) return { code: "P0001", message: "LOCATION_INACTIVE" };
+    const dow = String(new Date(`${String(item.date)}T12:00:00Z`).getUTCDay());
+    const schedule = (loc.weekly_schedule as Record<string, { enabled?: boolean; shifts?: Array<{ start?: string; end?: string }> }>) || {};
+    const dayCfg = schedule[dow];
+    if (!dayCfg || dayCfg.enabled !== true) {
+      return { code: "P0001", message: "LOCATION_CLOSED_DAY" };
+    }
+    const slotMin = parseMockSlotMinutes(String(item.time || ""));
+    const shifts = Array.isArray(dayCfg.shifts) ? dayCfg.shifts : [];
+    const inShift =
+      slotMin >= 0 &&
+      shifts.some((s) => {
+        const start = parseMockHhmmMinutes(String(s?.start || ""));
+        const end = parseMockHhmmMinutes(String(s?.end || ""));
+        return start >= 0 && end > start && slotMin >= start && slotMin < end;
+      });
+    if (!inShift) {
+      return { code: "P0001", message: "OUTSIDE_WORKING_HOURS" };
+    }
+  } else if (activeLocations > 0) {
+    return { code: "P0001", message: "LOCATION_REQUIRED" };
+  } else if (totalLocations > 0 && activeLocations === 0) {
+    return { code: "P0001", message: "LOCATION_INACTIVE" };
+  }
+
+  const doc = tables.doctors.find((d) => d.id === item.doctor_id || d.name === item.doctor_name);
+  if (doc) {
+    const exactExists = tables.bookings.some(
+      (b) =>
+        b.id !== excludeBookingId &&
+        b.status === "confirmed" &&
+        b.date === item.date &&
+        String(b.time || "").trim() === String(item.time || "").trim() &&
+        (b.doctor_id === doc.id || b.doctor_name === doc.name),
+    );
+    if (exactExists) return { code: "P0001", message: "SLOT_ALREADY_BOOKED" };
+
+    const dayMax = Number(doc.max_patients || 0);
+    if (dayMax > 0) {
+      const dayCount = tables.bookings.filter(
+        (b) =>
+          b.id !== excludeBookingId &&
+          b.status === "confirmed" &&
+          b.date === item.date &&
+          (b.doctor_id === doc.id || b.doctor_name === doc.name),
+      ).length;
+      if (dayCount >= dayMax) return { code: "P0001", message: "DOCTOR_DAY_FULL" };
+    }
+
+    const hourMax = Number(doc.patients_per_hour || 0);
+    if (hourMax > 0) {
+      const hourPart = String(item.time || "").trim().split(":")[0];
+      const periodPart = String(item.time || "").trim().split(" ")[1] || "";
+      const hourCount = tables.bookings.filter((b) => {
+        if (b.id === excludeBookingId || b.status !== "confirmed" || b.date !== item.date) return false;
+        if (b.doctor_id !== doc.id && b.doctor_name !== doc.name) return false;
+        const bt = String(b.time || "").trim();
+        return bt.split(":")[0] === hourPart && (bt.split(" ")[1] || "") === periodPart;
+      }).length;
+      if (hourCount >= hourMax) return { code: "P0001", message: "DOCTOR_HOUR_FULL" };
+    }
+  }
+  return null;
 }
 
 function isUuidLike(val: unknown): val is string {
@@ -885,6 +1001,13 @@ function makeQueryBuilder(tableName: string) {
         }
       }
 
+      if (tableName === "clinic_locations") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "settings", "manage_settings")) {
+          return { data: null, error: { code: "42501", message: "permission denied: manage_settings required" } };
+        }
+      }
+
       if (tableName === "bookings") {
         const uid = getActiveMockSession()?.user?.id || "";
         for (const item of items) {
@@ -899,27 +1022,9 @@ function makeQueryBuilder(tableName: string) {
           if (overrideReason && uid && !checkMockPermission(uid, "staff_booking", "staff_bookings_override_rules")) {
             return { data: null, error: { code: "42501", message: "permission denied: staff_bookings_override_rules required" } };
           }
-          if (item.status === "confirmed" && !overrideReason) {
-            const doc = tables.doctors.find((d) => d.id === item.doctor_id || d.name === item.doctor_name);
-            if (doc) {
-              const dayMax = Number(doc.max_patients || 0);
-              if (dayMax > 0) {
-                const dayCount = rows.filter((b) => b.status === "confirmed" && b.date === item.date && (b.doctor_id === doc.id || b.doctor_name === doc.name)).length;
-                if (dayCount >= dayMax) return { data: null, error: { code: "P0001", message: "DOCTOR_DAY_FULL" } };
-              }
-              const hourMax = Number(doc.patients_per_hour || 0);
-              if (hourMax > 0) {
-                const hourPart = String(item.time || "").trim().split(":")[0];
-                const periodPart = String(item.time || "").trim().split(" ")[1] || "";
-                const hourCount = rows.filter((b) => {
-                  if (b.status !== "confirmed" || b.date !== item.date) return false;
-                  if (b.doctor_id !== doc.id && b.doctor_name !== doc.name) return false;
-                  const bt = String(b.time || "").trim();
-                  return bt.split(":")[0] === hourPart && (bt.split(" ")[1] || "") === periodPart;
-                }).length;
-                if (hourCount >= hourMax) return { data: null, error: { code: "P0001", message: "DOCTOR_HOUR_FULL" } };
-              }
-            }
+          const validationErr = populateAndValidateMockBookingSchedule(item, item.id);
+          if (validationErr) {
+            return { data: null, error: validationErr };
           }
         }
       }
@@ -1035,10 +1140,31 @@ function makeQueryBuilder(tableName: string) {
         if (filters.every((fn) => fn(rows[i]))) {
           const prevStatus = rows[i].status;
           const nextRow: Row = { ...rows[i], ...(payload as Row), updated_at: new Date().toISOString() };
-          if (tableName === "bookings" && nextRow.payment_status !== rows[i].payment_status) {
-            const hasPaidPayment = tables.payments.some((p) => p.booking_id === rows[i].id && p.status === "paid");
-            if (!(nextRow.payment_status === "paid" && hasPaidPayment)) {
-              return { data: null, error: { code: "42501", message: "permission denied: booking payment_status cannot be confirmed directly" } };
+          if (tableName === "clinic_locations") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "settings", "manage_settings")) {
+              return { data: null, error: { code: "42501", message: "permission denied: manage_settings required" } };
+            }
+          }
+          if (tableName === "bookings") {
+            if (nextRow.payment_status !== rows[i].payment_status) {
+              const hasPaidPayment = tables.payments.some((p) => p.booking_id === rows[i].id && p.status === "paid");
+              if (!(nextRow.payment_status === "paid" && hasPaidPayment)) {
+                return { data: null, error: { code: "42501", message: "permission denied: booking payment_status cannot be confirmed directly" } };
+              }
+            }
+            const scheduleOrLocationChanged =
+              prevStatus !== "confirmed" ||
+              nextRow.doctor_id !== rows[i].doctor_id ||
+              nextRow.doctor_name !== rows[i].doctor_name ||
+              nextRow.location_id !== rows[i].location_id ||
+              nextRow.date !== rows[i].date ||
+              nextRow.time !== rows[i].time;
+            if (scheduleOrLocationChanged) {
+              const validationErr = populateAndValidateMockBookingSchedule(nextRow, rows[i].id);
+              if (validationErr) {
+                return { data: null, error: validationErr };
+              }
             }
           }
           if (tableName === "payments") {
@@ -1109,6 +1235,15 @@ function makeQueryBuilder(tableName: string) {
       const removed: Row[] = [];
       for (const r of rows) {
         if (filters.every((fn) => fn(r))) {
+          if (tableName === "clinic_locations") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "settings", "manage_settings")) {
+              return { data: null, error: { code: "42501", message: "permission denied: manage_settings required" } };
+            }
+            if (tables.bookings.some((b) => b.location_id === r.id)) {
+              return { data: null, error: { code: "P0001", message: "LOCATION_HAS_BOOKINGS" } };
+            }
+          }
           if (tableName === "emr_diagnoses_catalog" && tables.emr_encounter_diagnoses.some((d) => d.diagnosis_catalog_id === r.id)) {
             return { data: null, error: { code: "23503", message: "Cannot delete diagnosis catalog entry referenced by patient records; deactivate instead." } };
           }
@@ -1452,12 +1587,46 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               b.date === params._date &&
               b.status !== "cancelled"
             ) {
-              const key = String(b.time || "");
+              const parts = String(b.time || "").trim().split(":");
+              const hourPart = parts[0] || "";
+              const periodPart = (String(b.time || "").trim().split(" ")[1] || "").trim();
+              const key = `${hourPart} ${periodPart}`.trim();
               counts[key] = (counts[key] || 0) + 1;
             }
           }
           return {
-            data: Object.entries(counts).map(([time, count]) => ({ time, count })),
+            data: Object.entries(counts).map(([hour_key, booked]) => ({ hour_key, booked })),
+            error: null,
+          };
+        }
+        case "get_booking_slot_availability": {
+          const matched = tables.bookings.filter(
+            (b) =>
+              b.status === "confirmed" &&
+              b.date === params._date &&
+              (b.doctor_name === params._doctor_name ||
+                (params._location_id && b.location_id === params._location_id && b.doctor_name === params._doctor_name)),
+          );
+          const hourCounts: Record<string, number> = {};
+          const slotCounts: Record<string, { hour_key: string; slot_booked: number }> = {};
+          for (const b of matched) {
+            const slotTime = String(b.time || "").trim();
+            const hourPart = slotTime.split(":")[0] || "";
+            const periodPart = slotTime.split(" ")[1] || "";
+            const hourKey = `${hourPart} ${periodPart}`.trim();
+            hourCounts[hourKey] = (hourCounts[hourKey] || 0) + 1;
+            if (!slotCounts[slotTime]) {
+              slotCounts[slotTime] = { hour_key: hourKey, slot_booked: 0 };
+            }
+            slotCounts[slotTime].slot_booked += 1;
+          }
+          return {
+            data: Object.entries(slotCounts).map(([slot_time, info]) => ({
+              slot_time,
+              hour_key: info.hour_key,
+              slot_booked: info.slot_booked,
+              hour_booked: hourCounts[info.hour_key] || info.slot_booked,
+            })),
             error: null,
           };
         }

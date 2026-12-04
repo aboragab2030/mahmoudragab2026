@@ -32,6 +32,7 @@ export interface RealtimeData {
   medicalVideos: any[];
   medicalVideoCategories: any[];
   contractingCompanies: any[];
+  locations: any[];
   staffMembers: StaffMember[];
 }
 
@@ -91,6 +92,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     medicalVideos: [],
     medicalVideoCategories: [],
     contractingCompanies: [],
+    locations: [],
     staffMembers: [],
   });
   
@@ -127,6 +129,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalVideosRes,
         medicalCategoriesRes,
         contractingCompaniesRes,
+        locationsRes,
         profilesRes,
         rolesRes,
       ] = await Promise.all([
@@ -142,6 +145,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         supabase.from('medical_videos').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: false }),
         supabase.from('medical_video_categories').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
         supabase.from('contracting_companies').select('*').order('name', { ascending: true }),
+        supabase.from('clinic_locations').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
         supabase.from('profiles').select('user_id, name, username, login_username, permissions, is_active'),
         supabase.from('user_roles').select('user_id, role'),
       ]);
@@ -180,6 +184,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalVideos: medicalVideosData,
         medicalVideoCategories: medicalCategoriesData,
         contractingCompanies: contractingCompaniesRes.data || [],
+        locations: locationsRes.error ? [] : (locationsRes.data || []),
         staffMembers,
       };
 
@@ -379,6 +384,11 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'contracting_companies' },
           (payload) => handleRealtimeChange('contractingCompanies', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'clinic_locations' },
+          (payload) => handleRealtimeChange('locations', payload)
         )
         .on(
           'postgres_changes',

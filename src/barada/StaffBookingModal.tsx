@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
   CalendarDays,
   CheckCircle,
   Clock,
+  MapPin,
   Search,
   ShieldAlert,
   UserCheck,
@@ -11,8 +13,17 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { supabase } from '@/integrations/supabase/client';
 import { cairoTodayStr, arabicWeekday, upcomingDates } from './dateUtils';
 import { EGYPT_CENTERS } from './egyptData';
+import {
+  formatLocationFullAddress,
+  formatShiftsArabic,
+  generateSlotsForShifts,
+  getLocationShiftsForDate,
+  isLocationOpenOnDate,
+  type ClinicLocation,
+} from './clinicLocations';
 import {
   computeBookingExpectedFee,
   generateClinicTimeSlots,
@@ -62,6 +73,11 @@ export interface StaffBookingSubmitPayload {
   assignedStaffId?: string;
   assignedStaffName?: string;
   overrideReason?: string;
+  locationId?: string;
+  locationName?: string;
+  locationAddress?: string;
+  locationGovernorate?: string;
+  locationCity?: string;
 }
 
 interface StaffBookingModalProps {
@@ -72,6 +88,7 @@ interface StaffBookingModalProps {
   bookings: ValidationBooking[];
   contractingList: { id: number; name: string }[];
   staffMembers: StaffAssigneeOption[];
+  locations?: ClinicLocation[];
   workingHours: { weekdays: string; friday: string };
   currentUser: PermissionUser;
   actor: StaffActor;
@@ -90,6 +107,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   bookings,
   contractingList,
   staffMembers,
+  locations = [],
   workingHours,
   currentUser,
   actor,
@@ -119,6 +137,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   const [notes, setNotes] = useState('');
 
   const [doctorId, setDoctorId] = useState<number>(0);
+  const [locationId, setLocationId] = useState<string>('');
   const [service, setService] = useState<string>('');
   const [date, setDate] = useState<string>('');
   const [time, setTime] = useState<string>('');
@@ -127,10 +146,21 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'instapay' | 'wallet'>('cash');
   const [bookingSource, setBookingSource] = useState<BookingSourceType>(isAdmin ? 'admin' : 'staff');
   const [assignedStaffId, setAssignedStaffId] = useState<string>(actor.userId || '');
+  const [serverTakenSlots, setServerTakenSlots] = useState<string[]>([]);
 
   const [allowOverride, setAllowOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const activeLocations = useMemo(
+    () => (locations || []).filter((l) => l.isActive),
+    [locations],
+  );
+
+  const selectedLocation = useMemo(
+    () => activeLocations.find((l) => l.id === locationId) || null,
+    [activeLocations, locationId],
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -159,9 +189,13 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     }
     setPatientSearch('');
     setNotes('');
+    const initialLoc = activeLocations.length === 1 ? activeLocations[0] : (activeLocations[0] || null);
+    setLocationId(initialLoc?.id || '');
     setDoctorId(doctors[0]?.id || 0);
     setService(services[0]?.title || '');
-    const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr, true);
+    const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr, true).filter(
+      (d) => !initialLoc || isLocationOpenOnDate(initialLoc, d),
+    );
     setDate(firstDates[0] || '');
     setTime('');
     setBookingType('cash');
@@ -171,18 +205,67 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setAssignedStaffId(actor.userId || '');
     setAllowOverride(false);
     setOverrideReason('');
-  }, [isOpen, prefilledPatient, doctors, services, actor.userId, canCreatePatient, isAdmin, todayStr]);
+  }, [isOpen, prefilledPatient, doctors, services, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedDoctor = useMemo(
     () => doctors.find((d) => d.id === doctorId) || null,
     [doctors, doctorId],
   );
 
+  useEffect(() => {
+    setServerTakenSlots([]);
+    if (!isOpen || !selectedDoctor?.name || !date) return;
+    let cancelled = false;
+    supabase
+      .rpc('get_booking_slot_availability', {
+        _doctor_name: selectedDoctor.name,
+        _date: date,
+        _location_id: selectedLocation?.id || null,
+      })
+      .then(({ data, error }) => {
+        if (cancelled || error || !Array.isArray(data)) return;
+        setServerTakenSlots(
+          data
+            .map((r) => String((r as { slot_time?: string | null }).slot_time || '').trim())
+            .filter(Boolean),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedDoctor?.name, date, selectedLocation?.id]);
+
   // Staff can book same-day appointments; the public site cannot.
   const doctorDates = useMemo(
-    () => upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(d => d >= todayStr),
-    [selectedDoctor, todayStr],
+    () =>
+      upcomingDates(selectedDoctor?.availableDates || [], todayStr, true)
+        .filter((d) => d >= todayStr)
+        .filter((d) => !selectedLocation || allowOverride || isLocationOpenOnDate(selectedLocation, d)),
+    [selectedDoctor, todayStr, selectedLocation, allowOverride],
   );
+
+  const locationTimeSlots = useMemo(() => {
+    if (!selectedLocation || allowOverride) return TIME_SLOTS;
+    if (!date) return [];
+    const shifts = getLocationShiftsForDate(selectedLocation, date);
+    return generateSlotsForShifts(shifts);
+  }, [selectedLocation, date, allowOverride]);
+
+  const availableTimeSlots = useMemo(() => {
+    if (allowOverride) return locationTimeSlots;
+    return locationTimeSlots.filter((slot) => {
+      const takenServer = serverTakenSlots.includes(slot.trim());
+      if (takenServer) return false;
+      const takenLocal = bookings.some(
+        (b) =>
+          b.status === 'confirmed' &&
+          b.doctorId === doctorId &&
+          b.date === date &&
+          (b.time || '').trim() === slot.trim(),
+      );
+      return !takenLocal;
+    });
+  }, [locationTimeSlots, allowOverride, serverTakenSlots, bookings, doctorId, date]);
 
   const matchingPatients = useMemo(() => {
     if (!patientSearch.trim()) return [];
@@ -213,6 +296,10 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         workingHours,
         todayStr,
         allowSameDay: true,
+        location: selectedLocation,
+        totalLocationsCount: (locations || []).length,
+        activeLocationsCount: activeLocations.length,
+        serverTakenSlots,
       }),
     [
       patientName,
@@ -230,6 +317,10 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
       bookings,
       workingHours,
       todayStr,
+      selectedLocation,
+      locations,
+      activeLocations.length,
+      serverTakenSlots,
     ],
   );
 
@@ -247,10 +338,24 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setPatientSearch('');
   };
 
+  const handleLocationChange = (nextLocId: string) => {
+    setLocationId(nextLocId);
+    const nextLoc = activeLocations.find((l) => l.id === nextLocId) || null;
+    const valid = upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(
+      (d) => !nextLoc || allowOverride || isLocationOpenOnDate(nextLoc, d),
+    );
+    if (!valid.includes(date)) {
+      setDate(valid[0] || '');
+    }
+    setTime('');
+  };
+
   const handleDoctorChange = (nextId: number) => {
     setDoctorId(nextId);
     const nextDoc = doctors.find((d) => d.id === nextId);
-    const valid = upcomingDates(nextDoc?.availableDates || [], todayStr, true);
+    const valid = upcomingDates(nextDoc?.availableDates || [], todayStr, true).filter(
+      (d) => !selectedLocation || allowOverride || isLocationOpenOnDate(selectedLocation, d),
+    );
     if (!valid.includes(date)) {
       setDate(valid[0] || '');
     }
@@ -327,10 +432,15 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         assignedStaffId: effectiveAssignedId,
         assignedStaffName: effectiveAssignedName,
         overrideReason: !liveValidation.ok && liveValidation.overridable && allowOverride ? overrideReason.trim() : undefined,
+        locationId: selectedLocation?.id,
+        locationName: selectedLocation?.name,
+        locationAddress: selectedLocation?.address,
+        locationGovernorate: selectedLocation?.governorate,
+        locationCity: selectedLocation?.city,
       });
       onClose();
-    } catch (err: any) {
-      toast.error(err?.message || 'حدث خطأ أثناء حفظ حجز الموظف');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ حجز الموظف');
     } finally {
       setSubmitting(false);
     }
@@ -505,7 +615,55 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
             </div>
           </div>
 
-          {/* Step 2: Doctor, Service, Date & Time */}
+          {/* Step 2: Location, Doctor, Service, Date & Time */}
+          {(locations || []).length > 0 && (
+            <div className="bg-[#F5FAFC] p-4 rounded-2xl border border-[#DFEAF0] space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
+                <div>
+                  <label className="text-xs font-bold text-[#718394] mb-1 flex items-center gap-1.5">
+                    <Building2 size={14} className="text-[#087F8C]" /> مكان تقديم الخدمة (الفرع) *
+                  </label>
+                  {activeLocations.length > 0 ? (
+                    <select
+                      required
+                      value={locationId}
+                      onChange={(e) => handleLocationChange(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">-- اختر المكان --</option>
+                      {activeLocations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
+                      جميع أماكن تقديم الخدمة معطلة حالياً.
+                    </div>
+                  )}
+                </div>
+
+                {selectedLocation && (
+                  <div className="bg-white p-3 rounded-xl border border-[#DFEAF0] space-y-1 text-xs">
+                    <div className="font-bold text-[#172B3A] flex items-center gap-1.5">
+                      <MapPin size={13} className="text-[#087F8C] shrink-0" />
+                      <span>{formatLocationFullAddress(selectedLocation)}</span>
+                    </div>
+                    {date && (
+                      <div className="text-[11px] font-bold text-[#087F8C] fv-num">
+                        ساعات العمل يوم {arabicWeekday(date)}:{' '}
+                        {getLocationShiftsForDate(selectedLocation, date).length > 0
+                          ? formatShiftsArabic(getLocationShiftsForDate(selectedLocation, date))
+                          : 'مغلق في هذا اليوم'}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="text-xs font-bold text-[#718394] mb-1 block">الطبيب *</label>
@@ -536,7 +694,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
             <div>
               <label className="text-xs font-bold text-[#718394] mb-1 block">تاريخ الحجز *</label>
               {doctorDates.length > 0 && !allowOverride ? (
-                <select required value={date} onChange={(e) => setDate(e.target.value)} className={inputClass}>
+                <select required value={date} onChange={(e) => { setDate(e.target.value); setTime(''); }} className={inputClass}>
                   <option value="">اختر يوم العمل المتاح</option>
                   {doctorDates.map((d) => {
                     const count = bookings.filter((b) => b.doctorId === doctorId && b.date === d && b.status === 'confirmed').length;
@@ -554,7 +712,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
                   required
                   min={todayStr}
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(e) => { setDate(e.target.value); setTime(''); }}
                   className={inputClass}
                 />
               )}
@@ -563,11 +721,16 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
               <label className="text-xs font-bold text-[#718394] mb-1 block">الموعد (الساعة) *</label>
               <select required value={time} onChange={(e) => setTime(e.target.value)} className={inputClass}>
                 <option value="">اختر الوقت</option>
-                {TIME_SLOTS.map((slot) => (
+                {availableTimeSlots.map((slot) => (
                   <option key={slot} value={slot}>
                     {slot}
                   </option>
                 ))}
+                {availableTimeSlots.length === 0 && (
+                  <option value="" disabled>
+                    لا توجد مواعيد متاحة في هذا اليوم
+                  </option>
+                )}
               </select>
             </div>
             <div>

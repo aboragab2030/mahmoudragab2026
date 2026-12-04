@@ -18,6 +18,7 @@ export interface PublicSiteData {
   medicalVideoCategories: any[] | null;
   heroImages: any[] | null;
   partners: any[] | null;
+  locations: any[] | null;
   settings: any | null;
 }
 
@@ -29,6 +30,7 @@ type PublicTable =
   | 'medicalVideoCategories'
   | 'heroImages'
   | 'partners'
+  | 'locations'
   | 'settings';
 
 const fetchers: Record<PublicTable, () => Promise<any>> = {
@@ -72,6 +74,15 @@ const fetchers: Record<PublicTable, () => Promise<any>> = {
   },
   heroImages: async () => (await supabase.from('hero_images').select('*').order('created_at', { ascending: true })).data ?? [],
   partners: async () => (await supabase.from('partners').select('*').order('created_at', { ascending: true })).data ?? [],
+  locations: async () => {
+    const { data, error } = await supabase
+      .from('clinic_locations')
+      .select('*')
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: true });
+    if (error) return [];
+    return data ?? [];
+  },
   settings: async () =>
     (await supabase.from('app_settings_public').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle()).data ?? {},
 };
@@ -85,6 +96,7 @@ export function usePublicSiteData() {
     medicalVideoCategories: null,
     heroImages: null,
     partners: null,
+    locations: null,
     settings: null,
   });
 
@@ -109,6 +121,7 @@ export function usePublicSiteData() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'offers' }, () => refresh('offers'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'medical_videos' }, () => refresh('medicalVideos'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'medical_video_categories' }, () => refresh('medicalVideoCategories'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'clinic_locations' }, () => refresh('locations'))
       .subscribe();
 
     const onFallbackChanged = () => {

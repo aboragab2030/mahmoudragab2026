@@ -1,4 +1,10 @@
 import { cairoTodayStr, isDayFull, weekdayOf } from './dateUtils';
+import {
+  getLocationShiftsForDate,
+  isSlotInLocationShifts,
+  parseFlexibleTimeToMinutes,
+  type ClinicLocation,
+} from './clinicLocations';
 
 export type BookingSourceType = 'website' | 'staff' | 'admin';
 
@@ -49,6 +55,10 @@ export interface BookingRuleValidationInput {
   allowSameDay?: boolean;
   serverDayFull?: boolean;
   serverHourFull?: boolean;
+  location?: ClinicLocation | null;
+  totalLocationsCount?: number;
+  activeLocationsCount?: number;
+  serverTakenSlots?: string[];
 }
 
 export interface BookingRuleValidationResult {
@@ -90,18 +100,8 @@ export const generateClinicTimeSlots = (): string[] => {
   return slots;
 };
 
-export const timeSlotTo24hMinutes = (slot: string): number => {
-  const parts = slot.trim().split(' ');
-  const timePart = parts[0] || '';
-  const period = parts[1] || '';
-  const [hourStr, minuteStr] = timePart.split(':');
-  let hour = parseInt(hourStr, 10);
-  const minute = parseInt(minuteStr, 10);
-  if (Number.isNaN(hour) || Number.isNaN(minute)) return -1;
-  if (period === 'م' && hour !== 12) hour += 12;
-  if (period === 'ص' && hour === 12) hour = 0;
-  return hour * 60 + minute;
-};
+export const timeSlotTo24hMinutes = (slot: string): number =>
+  parseFlexibleTimeToMinutes(slot);
 
 export const parseWorkingHoursText = (
   text: string,
@@ -232,6 +232,35 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
     return { ok: false, code: 'PAST_DATE', message: 'عذراً، لا يمكن الحجز في تاريخ ماضٍ.', overridable: false };
   }
 
+  const hasLocationsConfigured = (input.totalLocationsCount ?? 0) > 0;
+  const activeLocCount = input.activeLocationsCount ?? 0;
+
+  if (input.location) {
+    if (!input.location.isActive) {
+      return {
+        ok: false,
+        code: 'LOCATION_INACTIVE',
+        message: 'عذراً، هذا المكان معطل حالياً ولا يستقبل حجوزات جديدة.',
+        overridable: false,
+      };
+    }
+  } else if (hasLocationsConfigured) {
+    if (activeLocCount === 0) {
+      return {
+        ok: false,
+        code: 'LOCATION_INACTIVE',
+        message: 'عذراً، جميع أماكن تقديم الخدمة معطلة حالياً ولا تتوفر مواعيد للحجز.',
+        overridable: false,
+      };
+    }
+    return {
+      ok: false,
+      code: 'LOCATION_REQUIRED',
+      message: 'يرجى اختيار مكان تقديم الخدمة أولاً.',
+      overridable: false,
+    };
+  }
+
   // Overridable clinic scheduling / capacity / policy rules (staff with permission + reason can override)
   if (input.date === todayStr && !input.allowSameDay) {
     return {
@@ -241,6 +270,27 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
       overridable: true,
     };
   }
+
+  if (input.location) {
+    const locationShifts = getLocationShiftsForDate(input.location, input.date);
+    if (locationShifts.length === 0) {
+      return {
+        ok: false,
+        code: 'LOCATION_CLOSED_DAY',
+        message: `المكان المختار (${input.location.name}) مغلق في هذا اليوم حسب جدول العمل.`,
+        overridable: true,
+      };
+    }
+    if (!isSlotInLocationShifts(input.time, locationShifts)) {
+      return {
+        ok: false,
+        code: 'OUTSIDE_WORKING_HOURS',
+        message: `الوقت المختار خارج ساعات وفترات العمل المحددة للمكان (${input.location.name}).`,
+        overridable: true,
+      };
+    }
+  }
+
   if (!input.doctor.availableDates || !input.doctor.availableDates.includes(input.date)) {
     return {
       ok: false,
@@ -261,19 +311,41 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
     };
   }
 
-  const friday = weekdayOf(input.date) === 5;
-  const hoursText = friday ? input.workingHours.friday : input.workingHours.weekdays;
-  const parsed = parseWorkingHoursText(hoursText);
-  if (parsed) {
-    const selectedMinutes = timeSlotTo24hMinutes(input.time);
-    if (selectedMinutes < parsed.start || selectedMinutes >= parsed.end) {
-      return {
-        ok: false,
-        code: 'OUTSIDE_WORKING_HOURS',
-        message: `الوقت المختار خارج ساعات العمل الرسمية (${hoursText}).`,
-        overridable: true,
-      };
+  if (!input.location) {
+    const friday = weekdayOf(input.date) === 5;
+    const hoursText = friday ? input.workingHours.friday : input.workingHours.weekdays;
+    const parsed = parseWorkingHoursText(hoursText);
+    if (parsed) {
+      const selectedMinutes = timeSlotTo24hMinutes(input.time);
+      if (selectedMinutes < parsed.start || selectedMinutes >= parsed.end) {
+        return {
+          ok: false,
+          code: 'OUTSIDE_WORKING_HOURS',
+          message: `الوقت المختار خارج ساعات العمل الرسمية (${hoursText}).`,
+          overridable: true,
+        };
+      }
     }
+  }
+
+  const normalizedSlot = input.time.trim();
+  const exactSlotTaken =
+    (input.serverTakenSlots && input.serverTakenSlots.some((s) => s.trim() === normalizedSlot)) ||
+    input.bookings.some(
+      (b) =>
+        b.status === 'confirmed' &&
+        (input.excludeBookingId === undefined || b.id !== input.excludeBookingId) &&
+        b.doctorId === input.doctor!.id &&
+        b.date === input.date &&
+        (b.time || '').trim() === normalizedSlot,
+    );
+  if (exactSlotTaken) {
+    return {
+      ok: false,
+      code: 'SLOT_ALREADY_BOOKED',
+      message: 'هذا الموعد محجوز بالفعل، يرجى اختيار موعد آخر.',
+      overridable: true,
+    };
   }
 
   if (

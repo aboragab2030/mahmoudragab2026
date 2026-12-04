@@ -774,6 +774,11 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
           contractingCompanyId: b.contracting_company_id ?? undefined,
           contractingCompanyName: companyName,
           contractingDocs: b.contracting_docs || undefined,
+          locationId: b.location_id || undefined,
+          locationName: b.location_name || undefined,
+          locationAddress: b.location_address || undefined,
+          locationGovernorate: b.location_governorate || undefined,
+          locationCity: b.location_city || undefined,
           ...reconciledPayment,
         };
       });

@@ -128,6 +128,11 @@ export type Database = {
           doctor_name: string
           governorate: string | null
           id: string
+          location_address: string | null
+          location_city: string | null
+          location_governorate: string | null
+          location_id: string | null
+          location_name: string | null
           notes: string | null
           patient_email: string | null
           patient_name: string
@@ -156,6 +161,11 @@ export type Database = {
           doctor_name: string
           governorate?: string | null
           id?: string
+          location_address?: string | null
+          location_city?: string | null
+          location_governorate?: string | null
+          location_id?: string | null
+          location_name?: string | null
           notes?: string | null
           patient_email?: string | null
           patient_name: string
@@ -184,6 +194,11 @@ export type Database = {
           doctor_name?: string
           governorate?: string | null
           id?: string
+          location_address?: string | null
+          location_city?: string | null
+          location_governorate?: string | null
+          location_id?: string | null
+          location_name?: string | null
           notes?: string | null
           patient_email?: string | null
           patient_name?: string
@@ -207,6 +222,57 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      clinic_locations: {
+        Row: {
+          address: string
+          city: string
+          created_at: string
+          created_by: string | null
+          display_order: number
+          governorate: string
+          id: string
+          is_active: boolean
+          name: string
+          notes: string | null
+          phone: string | null
+          updated_at: string
+          updated_by: string | null
+          weekly_schedule: Json
+        }
+        Insert: {
+          address: string
+          city?: string
+          created_at?: string
+          created_by?: string | null
+          display_order?: number
+          governorate?: string
+          id?: string
+          is_active?: boolean
+          name: string
+          notes?: string | null
+          phone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          weekly_schedule?: Json
+        }
+        Update: {
+          address?: string
+          city?: string
+          created_at?: string
+          created_by?: string | null
+          display_order?: number
+          governorate?: string
+          id?: string
+          is_active?: boolean
+          name?: string
+          notes?: string | null
+          phone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          weekly_schedule?: Json
+        }
+        Relationships: []
       }
       complaints: {
         Row: {
@@ -1741,6 +1807,15 @@ export type Database = {
           created_at: string
           doctor_name: string
           service: string
+        }[]
+      }
+      get_booking_slot_availability: {
+        Args: { _date: string; _doctor_name: string; _location_id?: string | null }
+        Returns: {
+          hour_booked: number
+          hour_key: string
+          slot_booked: number
+          slot_time: string
         }[]
       }
       get_doctor_hour_load: {
