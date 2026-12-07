@@ -131,6 +131,17 @@ import type {
 } from './emrTypes';
 import type { PatientRecord, StaffActor } from './patientsService';
 import { hasEmrPermission, type PermissionUser } from './permissions';
+import { StructuredExamField } from './StructuredExamField';
+import {
+  ADDITIONAL_EXAM_STRUCTURED_OPTIONS,
+  FUNDUS_STRUCTURED_OPTIONS,
+  HISTORY_STRUCTURED_OPTIONS,
+  INVESTIGATION_STRUCTURED_OPTIONS,
+  PRESCRIPTION_STRUCTURED_OPTIONS,
+  PROCEDURE_STRUCTURED_OPTIONS,
+  SLIT_LAMP_STRUCTURED_OPTIONS,
+} from './emrStructuredFieldOptions';
+import { normalizeFieldTokenKey } from './emrStructuredFieldUtils';
 
 export interface EmrBookingSummary {
   id: number;
@@ -456,6 +467,10 @@ export function EmrPatientFileView({
   const [invSearch, setInvSearch] = useState('');
   const [invCategoryFilter, setInvCategoryFilter] = useState<'all' | InvestigationCategory>('all');
   const [selectedInvCatalogIds, setSelectedInvCatalogIds] = useState<string[]>([]);
+  const [selectedCustomInvestigations, setSelectedCustomInvestigations] = useState<
+    Array<{ name: string; category: InvestigationCategory }>
+  >([]);
+  const [customInvInlineDraft, setCustomInvInlineDraft] = useState('');
   const [invReqForm, setInvReqForm] = useState<{
     catalogId: string;
     customName: string;
@@ -542,6 +557,8 @@ export function EmrPatientFileView({
 
   // Ophthalmic Surgery & Procedure builder
   const [procCategoryFilter, setProcCategoryFilter] = useState('');
+  const [procSearch, setProcSearch] = useState('');
+  const [prereqInvSearch, setPrereqInvSearch] = useState('');
   const [editingProc, setEditingProc] = useState<EmrEncounterProcedure | null>(null);
   const [procForm, setProcForm] = useState<{
     catalogId: string;
@@ -852,7 +869,20 @@ export function EmrPatientFileView({
   );
 
   const filteredProcCatalog = proceduresCatalog.filter(
-    (p) => p.isActive && (!procCategoryFilter || p.category === procCategoryFilter),
+    (p) =>
+      p.isActive &&
+      (!procCategoryFilter || p.category === procCategoryFilter) &&
+      (!procSearch.trim() ||
+        p.nameAr.toLowerCase().includes(procSearch.toLowerCase()) ||
+        p.nameEn.toLowerCase().includes(procSearch.toLowerCase())),
+  );
+
+  const filteredPrereqInvestigations = investigationsCatalog.filter(
+    (i) =>
+      i.isActive &&
+      (!prereqInvSearch.trim() ||
+        i.nameAr.toLowerCase().includes(prereqInvSearch.toLowerCase()) ||
+        i.nameEn.toLowerCase().includes(prereqInvSearch.toLowerCase())),
   );
 
   return (
@@ -1340,46 +1370,46 @@ export function EmrPatientFileView({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-bold text-[#718394] mb-1 block">عمليات عيون سابقة</label>
-                <textarea
-                  disabled={!canManageHistory}
-                  value={historyDraft.previousOcularSurgeries || ''}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, previousOcularSurgeries: e.target.value })}
-                  className={inputClass}
-                  rows={2}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-[#718394] mb-1 block">إصابات عيون سابقة</label>
-                <textarea
-                  disabled={!canManageHistory}
-                  value={historyDraft.previousOcularTrauma || ''}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, previousOcularTrauma: e.target.value })}
-                  className={inputClass}
-                  rows={2}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-[#718394] mb-1 block">أمراض عيون مزمنة (جلوكوما، قرنية مخروطية...)</label>
-                <textarea
-                  disabled={!canManageHistory}
-                  value={historyDraft.chronicEyeConditions || ''}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, chronicEyeConditions: e.target.value })}
-                  className={inputClass}
-                  rows={2}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-[#718394] mb-1 block">الأدوية الحالية (جهازية أو عينية)</label>
-                <textarea
-                  disabled={!canManageHistory}
-                  value={historyDraft.currentSystemicMedications || ''}
-                  onChange={(e) => setHistoryDraft({ ...historyDraft, currentSystemicMedications: e.target.value })}
-                  className={inputClass}
-                  rows={2}
-                />
-              </div>
+              <StructuredExamField
+                label="عمليات عيون سابقة"
+                disabled={!canManageHistory}
+                value={historyDraft.previousOcularSurgeries || ''}
+                options={HISTORY_STRUCTURED_OPTIONS.previousOcularSurgeries}
+                onChange={(val) =>
+                  setHistoryDraft((prev) => ({ ...prev, previousOcularSurgeries: val }))
+                }
+                placeholder="أضف عملية سابقة أو تفاصيل إضافية في نفس الخانة..."
+              />
+              <StructuredExamField
+                label="إصابات عيون سابقة"
+                disabled={!canManageHistory}
+                value={historyDraft.previousOcularTrauma || ''}
+                options={HISTORY_STRUCTURED_OPTIONS.previousOcularTrauma}
+                onChange={(val) =>
+                  setHistoryDraft((prev) => ({ ...prev, previousOcularTrauma: val }))
+                }
+                placeholder="أضف إصابة سابقة أو تفاصيل إضافية في نفس الخانة..."
+              />
+              <StructuredExamField
+                label="أمراض عيون مزمنة (جلوكوما، قرنية مخروطية...)"
+                disabled={!canManageHistory}
+                value={historyDraft.chronicEyeConditions || ''}
+                options={HISTORY_STRUCTURED_OPTIONS.chronicEyeConditions}
+                onChange={(val) =>
+                  setHistoryDraft((prev) => ({ ...prev, chronicEyeConditions: val }))
+                }
+                placeholder="أضف مرضاً عينياً مزمناً في نفس الخانة..."
+              />
+              <StructuredExamField
+                label="الأدوية الحالية (جهازية أو عينية)"
+                disabled={!canManageHistory}
+                value={historyDraft.currentSystemicMedications || ''}
+                options={HISTORY_STRUCTURED_OPTIONS.currentSystemicMedications}
+                onChange={(val) =>
+                  setHistoryDraft((prev) => ({ ...prev, currentSystemicMedications: val }))
+                }
+                placeholder="أضف دواءً حالياً أو جرعة في نفس الخانة..."
+              />
               <div>
                 <label className="text-xs font-bold text-[#718394] mb-1 block">استخدام العدسات اللاصقة</label>
                 <input
@@ -1846,17 +1876,19 @@ export function EmrPatientFileView({
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {(['OD', 'OS'] as EyeSideCode[]).map((eye) => {
-                    const slit = eye === 'OD' ? examDraft.slitLampOd : examDraft.slitLampOs;
-                    const fundus = eye === 'OD' ? examDraft.fundusOd : examDraft.fundusOs;
+                    const slitKey = eye === 'OD' ? 'slitLampOd' : 'slitLampOs';
+                    const fundusKey = eye === 'OD' ? 'fundusOd' : 'fundusOs';
+                    const slit = examDraft[slitKey];
+                    const fundus = examDraft[fundusKey];
                     const setSlit = (field: keyof typeof EMPTY_SLIT_LAMP, val: string) =>
                       setExamDraft((prev) => ({
                         ...prev,
-                        [eye === 'OD' ? 'slitLampOd' : 'slitLampOs']: { ...slit, [field]: val },
+                        [slitKey]: { ...prev[slitKey], [field]: val },
                       }));
                     const setFundus = (field: keyof typeof EMPTY_FUNDUS, val: string) =>
                       setExamDraft((prev) => ({
                         ...prev,
-                        [eye === 'OD' ? 'fundusOd' : 'fundusOs']: { ...fundus, [field]: val },
+                        [fundusKey]: { ...prev[fundusKey], [field]: val },
                       }));
 
                     return (
@@ -1864,101 +1896,102 @@ export function EmrPatientFileView({
                         <div className="text-sm font-black text-[#087F8C]">
                           {eye === 'OD' ? 'العين اليمنى (OD)' : 'العين اليسرى (OS)'}
                         </div>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <input
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <StructuredExamField
+                            label="الجفون والرموش"
                             disabled={!canManageExam}
                             value={slit.lidsAndLashes || ''}
-                            onChange={(e) => setSlit('lidsAndLashes', e.target.value)}
-                            placeholder="الجفون والرموش"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.lidsAndLashes}
+                            onChange={(val) => setSlit('lidsAndLashes', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="الملتحمة"
                             disabled={!canManageExam}
                             value={slit.conjunctiva || ''}
-                            onChange={(e) => setSlit('conjunctiva', e.target.value)}
-                            placeholder="الملتحمة"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.conjunctiva}
+                            onChange={(val) => setSlit('conjunctiva', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="القرنية"
                             disabled={!canManageExam}
                             value={slit.cornea || ''}
-                            onChange={(e) => setSlit('cornea', e.target.value)}
-                            placeholder="القرنية"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.cornea}
+                            onChange={(val) => setSlit('cornea', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="الغرفة الأمامية (AC)"
                             disabled={!canManageExam}
                             value={slit.anteriorChamber || ''}
-                            onChange={(e) => setSlit('anteriorChamber', e.target.value)}
-                            placeholder="الغرفة الأمامية (AC)"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.anteriorChamber}
+                            onChange={(val) => setSlit('anteriorChamber', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="القزحية"
                             disabled={!canManageExam}
                             value={slit.iris || ''}
-                            onChange={(e) => setSlit('iris', e.target.value)}
-                            placeholder="القزحية"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.iris}
+                            onChange={(val) => setSlit('iris', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="الحدقة"
                             disabled={!canManageExam}
                             value={slit.pupil || ''}
-                            onChange={(e) => setSlit('pupil', e.target.value)}
-                            placeholder="الحدقة"
-                            className={inputClass}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.pupil}
+                            onChange={(val) => setSlit('pupil', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="العدسة (Lens)"
                             disabled={!canManageExam}
                             value={slit.lens || ''}
-                            onChange={(e) => setSlit('lens', e.target.value)}
-                            placeholder="العدسة (Lens)"
-                            className={`${inputClass} col-span-2`}
+                            options={SLIT_LAMP_STRUCTURED_OPTIONS.lens}
+                            onChange={(val) => setSlit('lens', val)}
+                            className="sm:col-span-2"
                           />
                         </div>
 
                         <div className="pt-2 border-t border-[#DFEAF0] text-xs font-black text-[#1769AA]">فحص قاع العين (Fundus)</div>
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <input
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <StructuredExamField
+                            label="العصب البصري"
                             disabled={!canManageExam}
                             value={fundus.opticDisc || ''}
-                            onChange={(e) => setFundus('opticDisc', e.target.value)}
-                            placeholder="العصب البصري"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.opticDisc}
+                            onChange={(val) => setFundus('opticDisc', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="نسبة C/D Ratio"
                             disabled={!canManageExam}
                             value={fundus.cupDiscRatio || ''}
-                            onChange={(e) => setFundus('cupDiscRatio', e.target.value)}
-                            placeholder="نسبة C/D Ratio"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.cupDiscRatio}
+                            onChange={(val) => setFundus('cupDiscRatio', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="مركز الإبصار (Macula)"
                             disabled={!canManageExam}
                             value={fundus.macula || ''}
-                            onChange={(e) => setFundus('macula', e.target.value)}
-                            placeholder="مركز الإبصار (Macula)"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.macula}
+                            onChange={(val) => setFundus('macula', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="الأوعية الدموية"
                             disabled={!canManageExam}
                             value={fundus.vessels || ''}
-                            onChange={(e) => setFundus('vessels', e.target.value)}
-                            placeholder="الأوعية الدموية"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.vessels}
+                            onChange={(val) => setFundus('vessels', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="أطراف الشبكية"
                             disabled={!canManageExam}
                             value={fundus.periphery || ''}
-                            onChange={(e) => setFundus('periphery', e.target.value)}
-                            placeholder="أطراف الشبكية"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.periphery}
+                            onChange={(val) => setFundus('periphery', val)}
                           />
-                          <input
+                          <StructuredExamField
+                            label="الجسم الزجاجي"
                             disabled={!canManageExam}
                             value={fundus.vitreous || ''}
-                            onChange={(e) => setFundus('vitreous', e.target.value)}
-                            placeholder="الجسم الزجاجي"
-                            className={inputClass}
+                            options={FUNDUS_STRUCTURED_OPTIONS.vitreous}
+                            onChange={(val) => setFundus('vitreous', val)}
                           />
                         </div>
                       </div>
@@ -1970,41 +2003,41 @@ export function EmrPatientFileView({
                 <div className="mt-5 p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3">
                   <div className="text-xs font-black text-[#172B3A]">فحوصات إضافية وحقول مخصصة</div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <input
+                    <StructuredExamField
+                      label="حركة العين (EOM)"
                       disabled={!canManageExam}
                       value={examDraft.additionalExam.extraocularMovements || ''}
-                      onChange={(e) =>
-                        setExamDraft({
-                          ...examDraft,
-                          additionalExam: { ...examDraft.additionalExam, extraocularMovements: e.target.value },
-                        })
+                      options={ADDITIONAL_EXAM_STRUCTURED_OPTIONS.extraocularMovements}
+                      onChange={(val) =>
+                        setExamDraft((prev) => ({
+                          ...prev,
+                          additionalExam: { ...prev.additionalExam, extraocularMovements: val },
+                        }))
                       }
-                      placeholder="حركة العين (EOM)"
-                      className={inputClass}
                     />
-                    <input
+                    <StructuredExamField
+                      label="اختبار الغطاء والحول (Cover Test)"
                       disabled={!canManageExam}
                       value={examDraft.additionalExam.coverTest || ''}
-                      onChange={(e) =>
-                        setExamDraft({
-                          ...examDraft,
-                          additionalExam: { ...examDraft.additionalExam, coverTest: e.target.value },
-                        })
+                      options={ADDITIONAL_EXAM_STRUCTURED_OPTIONS.coverTest}
+                      onChange={(val) =>
+                        setExamDraft((prev) => ({
+                          ...prev,
+                          additionalExam: { ...prev.additionalExam, coverTest: val },
+                        }))
                       }
-                      placeholder="اختبار الغطاء والحول (Cover Test)"
-                      className={inputClass}
                     />
-                    <input
+                    <StructuredExamField
+                      label="طبقة الدمع (Tear Film / TBUT)"
                       disabled={!canManageExam}
                       value={examDraft.additionalExam.tearFilm || ''}
-                      onChange={(e) =>
-                        setExamDraft({
-                          ...examDraft,
-                          additionalExam: { ...examDraft.additionalExam, tearFilm: e.target.value },
-                        })
+                      options={ADDITIONAL_EXAM_STRUCTURED_OPTIONS.tearFilm}
+                      onChange={(val) =>
+                        setExamDraft((prev) => ({
+                          ...prev,
+                          additionalExam: { ...prev.additionalExam, tearFilm: val },
+                        }))
                       }
-                      placeholder="طبقة الدمع (Tear Film / TBUT)"
-                      className={inputClass}
                     />
                   </div>
 
@@ -2443,57 +2476,167 @@ export function EmrPatientFileView({
                 </select>
               </div>
 
-              {/* Multi-select investigation catalog grid */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-black text-[#087F8C]">
-                    تحديد فحوصات متعددة من القاموس ({selectedInvCatalogIds.length} محدد):
-                  </span>
-                  {selectedInvCatalogIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedInvCatalogIds([])}
-                      className="text-[11px] font-bold text-red-600 hover:underline"
-                    >
-                      مسح التحديد
-                    </button>
-                  )}
-                </div>
-                <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 p-2.5 bg-white rounded-xl border border-[#DFEAF0]">
-                  {filteredInvCatalog.length === 0 ? (
-                    <div className="col-span-full text-xs text-[#718394] text-center py-3">لا توجد فحوصات مطابقة للبحث.</div>
-                  ) : (
-                    filteredInvCatalog.map((item) => {
-                      const checked = selectedInvCatalogIds.includes(item.id);
-                      return (
-                        <label
-                          key={item.id}
-                          className={`flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                            checked ? 'bg-[#087F8C]/8 border-[#087F8C] text-[#172B3A]' : 'bg-[#F5FAFC] border-[#DFEAF0] text-[#172B3A]'
-                          }`}
+              {/* Multi-select investigation catalog grid + inline same-place add */}
+              {(() => {
+                const addInlineCustomInvestigation = (rawText: string) => {
+                  const clean = rawText.trim().replace(/\s+/g, ' ');
+                  if (!clean) return false;
+                  const targetKey = normalizeFieldTokenKey(clean);
+                  const dupCatalog = selectedInvCatalogIds.some((id) => {
+                    const catItem = investigationsCatalog.find((x) => x.id === id);
+                    return catItem && normalizeFieldTokenKey(catItem.nameAr) === targetKey;
+                  });
+                  const dupCustom = selectedCustomInvestigations.some(
+                    (c) => normalizeFieldTokenKey(c.name) === targetKey,
+                  );
+                  if (dupCatalog || dupCustom) {
+                    toast.info('هذا الفحص مضاف بالفعل في القائمة المحددة');
+                    return false;
+                  }
+                  const activeCat: InvestigationCategory =
+                    invCategoryFilter !== 'all' ? invCategoryFilter : invReqForm.category;
+                  setSelectedCustomInvestigations((prev) => [
+                    ...prev,
+                    { name: clean, category: activeCat },
+                  ]);
+                  return true;
+                };
+
+                const totalSelectedCount =
+                  selectedInvCatalogIds.length + selectedCustomInvestigations.length;
+
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-black text-[#087F8C]">
+                        تحديد فحوصات متعددة أو إضافتها من نفس المكان ({totalSelectedCount} محدد):
+                      </span>
+                      {totalSelectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedInvCatalogIds([]);
+                            setSelectedCustomInvestigations([]);
+                          }}
+                          className="text-[11px] font-bold text-red-600 hover:underline"
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setSelectedInvCatalogIds((prev) =>
-                                e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
-                              )
+                          مسح التحديد
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Inline add investigation directly in the same selection block */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={customInvInlineDraft}
+                        onChange={(e) => setCustomInvInlineDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (addInlineCustomInvestigation(customInvInlineDraft)) {
+                              setCustomInvInlineDraft('');
                             }
-                            className="mt-0.5"
-                          />
-                          <div className="min-w-0">
-                            <div className="font-black truncate">{item.nameAr}</div>
-                            <div className="text-[10px] text-[#718394] truncate">
-                              {item.nameEn} • {INVESTIGATION_CATEGORY_LABELS[item.category]}
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+                          }
+                        }}
+                        placeholder="أضف فحصاً أو تحليلاً إضافياً في نفس المكان دون تكرار..."
+                        aria-label="إضافة فحص في نفس المكان"
+                        className={`${inputClass} flex-1 min-w-[200px]`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (addInlineCustomInvestigation(customInvInlineDraft)) {
+                            setCustomInvInlineDraft('');
+                          }
+                        }}
+                        disabled={!customInvInlineDraft.trim()}
+                        className="px-3.5 py-2 bg-white border border-[#087F8C] text-[#087F8C] hover:bg-[#087F8C] hover:text-white disabled:opacity-40 rounded-xl text-xs font-black shrink-0 transition"
+                      >
+                        + إضافة فحص
+                      </button>
+                    </div>
+
+                    {selectedCustomInvestigations.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedCustomInvestigations.map((c) => (
+                          <span
+                            key={c.name}
+                            className="inline-flex items-center gap-1.5 bg-[#087F8C] text-white px-2.5 py-1 rounded-lg text-[11px] font-bold"
+                          >
+                            <span>{c.name}</span>
+                            <span className="opacity-80 text-[10px]">
+                              ({INVESTIGATION_CATEGORY_LABELS[c.category] || c.category})
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`حذف فحص ${c.name}`}
+                              onClick={() =>
+                                setSelectedCustomInvestigations((prev) =>
+                                  prev.filter((item) => item.name !== c.name),
+                                )
+                              }
+                              className="hover:text-red-200"
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 p-2.5 bg-white rounded-xl border border-[#DFEAF0]">
+                      {filteredInvCatalog.length === 0 ? (
+                        <div className="col-span-full text-xs text-[#718394] text-center py-3 space-y-2">
+                          <div>لا توجد فحوصات مطابقة للبحث.</div>
+                          {invSearch.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (addInlineCustomInvestigation(invSearch)) {
+                                  setInvSearch('');
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1 bg-[#087F8C]/10 text-[#087F8C] rounded-lg text-xs font-black hover:bg-[#087F8C] hover:text-white transition"
+                            >
+                              + إضافة "{invSearch.trim()}" في نفس المكان
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        filteredInvCatalog.map((item) => {
+                          const checked = selectedInvCatalogIds.includes(item.id);
+                          return (
+                            <label
+                              key={item.id}
+                              className={`flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                                checked ? 'bg-[#087F8C]/8 border-[#087F8C] text-[#172B3A]' : 'bg-[#F5FAFC] border-[#DFEAF0] text-[#172B3A]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedInvCatalogIds((prev) =>
+                                    e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                                  )
+                                }
+                                className="mt-0.5"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-black truncate">{item.nameAr}</div>
+                                <div className="text-[10px] text-[#718394] truncate">
+                                  {item.nameEn} • {INVESTIGATION_CATEGORY_LABELS[item.category]}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <input
@@ -2516,19 +2659,19 @@ export function EmrPatientFileView({
                     ))}
                   </select>
                 )}
-                <input
-                  type="text"
+                <StructuredExamField
+                  label="الدواعي السريرية للفحص"
                   value={invReqForm.clinicalIndication}
-                  onChange={(e) => setInvReqForm({ ...invReqForm, clinicalIndication: e.target.value })}
-                  placeholder="الدواعي السريرية للفحص (Clinical Indication)..."
-                  className={inputClass}
+                  options={INVESTIGATION_STRUCTURED_OPTIONS.clinicalIndications}
+                  onChange={(val) => setInvReqForm((prev) => ({ ...prev, clinicalIndication: val }))}
+                  placeholder="أضف داعي سريري في نفس الخانة..."
                 />
-                <input
-                  type="text"
+                <StructuredExamField
+                  label="ملاحظات الطبيب للطلب"
                   value={invReqForm.notes}
-                  onChange={(e) => setInvReqForm({ ...invReqForm, notes: e.target.value })}
-                  placeholder="ملاحظات الطبيب للطلب..."
-                  className={inputClass}
+                  options={INVESTIGATION_STRUCTURED_OPTIONS.notes}
+                  onChange={(val) => setInvReqForm((prev) => ({ ...prev, notes: val }))}
+                  placeholder="أضف ملاحظة للطلب في نفس الخانة..."
                 />
               </div>
 
@@ -2538,35 +2681,68 @@ export function EmrPatientFileView({
                   onClick={async () => {
                     const selectedItems = investigationsCatalog.filter((i) => selectedInvCatalogIds.includes(i.id));
                     const customName = invReqForm.customName.trim();
-                    if (selectedItems.length === 0 && !customName) {
-                      toast.error('يرجى تحديد فحص واحد على الأقل أو كتابة اسم فحص مخصص');
+                    if (
+                      selectedItems.length === 0 &&
+                      selectedCustomInvestigations.length === 0 &&
+                      !customName
+                    ) {
+                      toast.error('يرجى تحديد فحص واحد على الأقل أو إضافة فحص مخصص');
                       return;
                     }
                     try {
-                      const batchPayloads: Parameters<typeof createInvestigationRequestsBatch>[0] = selectedItems.map((chosen) => ({
-                        medicalRecordId: bundle.record.id,
-                        encounterId: currentEncounter.id,
-                        patientId: patient.id,
-                        catalogId: chosen.id,
-                        testName: chosen.nameAr,
-                        testNameEn: chosen.nameEn,
-                        category: chosen.category,
-                        eye:
-                          chosen.category === 'laboratory' ||
-                          chosen.category === 'cardiology' ||
-                          chosen.category === 'preoperative' ||
-                          chosen.category === 'systemic_investigations'
-                            ? invReqForm.eye === 'N/A'
-                              ? 'N/A'
-                              : invReqForm.eye
-                            : invReqForm.eye,
-                        clinicalIndication: invReqForm.clinicalIndication || undefined,
-                        resultUnit: chosen.defaultUnit,
-                        referenceRange: chosen.defaultReferenceRange,
-                        interpretationNotes: invReqForm.notes || undefined,
-                      }));
+                      const seenNames = new Set<string>();
+                      const batchPayloads: Parameters<typeof createInvestigationRequestsBatch>[0] = [];
 
-                      if (customName) {
+                      for (const chosen of selectedItems) {
+                        const key = normalizeFieldTokenKey(chosen.nameAr);
+                        if (seenNames.has(key)) continue;
+                        seenNames.add(key);
+                        batchPayloads.push({
+                          medicalRecordId: bundle.record.id,
+                          encounterId: currentEncounter.id,
+                          patientId: patient.id,
+                          catalogId: chosen.id,
+                          testName: chosen.nameAr,
+                          testNameEn: chosen.nameEn,
+                          category: chosen.category,
+                          eye:
+                            chosen.category === 'laboratory' ||
+                            chosen.category === 'cardiology' ||
+                            chosen.category === 'preoperative' ||
+                            chosen.category === 'systemic_investigations'
+                              ? invReqForm.eye === 'N/A'
+                                ? 'N/A'
+                                : invReqForm.eye
+                              : invReqForm.eye,
+                          clinicalIndication: invReqForm.clinicalIndication || undefined,
+                          resultUnit: chosen.defaultUnit,
+                          referenceRange: chosen.defaultReferenceRange,
+                          interpretationNotes: invReqForm.notes || undefined,
+                        });
+                      }
+
+                      for (const customItem of selectedCustomInvestigations) {
+                        const key = normalizeFieldTokenKey(customItem.name);
+                        if (seenNames.has(key)) continue;
+                        seenNames.add(key);
+                        batchPayloads.push({
+                          medicalRecordId: bundle.record.id,
+                          encounterId: currentEncounter.id,
+                          patientId: patient.id,
+                          catalogId: undefined,
+                          testName: customItem.name,
+                          testNameEn: undefined,
+                          category: customItem.category,
+                          eye: invReqForm.eye,
+                          clinicalIndication: invReqForm.clinicalIndication || undefined,
+                          resultUnit: undefined,
+                          referenceRange: undefined,
+                          interpretationNotes: invReqForm.notes || undefined,
+                        });
+                      }
+
+                      if (customName && !seenNames.has(normalizeFieldTokenKey(customName))) {
+                        seenNames.add(normalizeFieldTokenKey(customName));
                         let customCatalogId: string | undefined;
                         if (canManageCatalogs && invReqForm.saveToCatalog) {
                           const savedCat = await saveInvestigationCatalogEntry({
@@ -2601,6 +2777,8 @@ export function EmrPatientFileView({
                       }
                       toast.success(`تم تسجيل ${batchPayloads.length} طلب فحص بنجاح`);
                       setSelectedInvCatalogIds([]);
+                      setSelectedCustomInvestigations([]);
+                      setCustomInvInlineDraft('');
                       setInvReqForm({
                         ...invReqForm,
                         catalogId: '',
@@ -2617,8 +2795,15 @@ export function EmrPatientFileView({
                   className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
                 >
                   + طلب الفحوصات المحددة{' '}
-                  {selectedInvCatalogIds.length + (invReqForm.customName.trim() ? 1 : 0) > 0
-                    ? `(${selectedInvCatalogIds.length + (invReqForm.customName.trim() ? 1 : 0)})`
+                  {selectedInvCatalogIds.length +
+                    selectedCustomInvestigations.length +
+                    (invReqForm.customName.trim() ? 1 : 0) >
+                  0
+                    ? `(${
+                        selectedInvCatalogIds.length +
+                        selectedCustomInvestigations.length +
+                        (invReqForm.customName.trim() ? 1 : 0)
+                      })`
                     : ''}
                 </button>
                 {canManageCatalogs && invReqForm.customName.trim() && (
@@ -2965,108 +3150,150 @@ export function EmrPatientFileView({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
-                  <input
-                    type="text"
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <StructuredExamField
+                    label="اسم الدواء (اختيار / بحث / إضافة مخصصة)"
+                    selectionMode="single"
                     value={rxItemInput.customName}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, customName: e.target.value })}
-                    placeholder="أو اسم دواء مخصص..."
-                    className={`${inputClass} md:col-span-2`}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.medicationNames}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, customName: val }))
+                    }
+                    placeholder="أو اكتب اسم دواء مخصص في نفس الخانة..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="التركيز"
+                    selectionMode="single"
                     value={rxItemInput.concentration}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, concentration: e.target.value })}
-                    placeholder="التركيز (مثال: 0.5%)"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.concentrations}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, concentration: val }))
+                    }
+                    placeholder="أضف تركيزاً مخصصاً (مثال: 0.5%)..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="الشكل الصيدلي"
+                    selectionMode="single"
                     value={rxItemInput.dosageForm}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, dosageForm: e.target.value })}
-                    placeholder="الشكل الصيدلي"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.dosageForms}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, dosageForm: val }))
+                    }
+                    placeholder="أضف شكلاً صيدلياً في نفس الخانة..."
                   />
-                  <select
-                    value={rxItemInput.eyeRoute}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, eyeRoute: e.target.value as any })}
-                    className={inputClass}
-                  >
-                    {Object.entries(ROUTE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="الكمية"
+                    selectionMode="single"
                     value={rxItemInput.quantity}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, quantity: e.target.value })}
-                    placeholder="الكمية (مثال: 1 عبوة)"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.quantities}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, quantity: val }))
+                    }
+                    placeholder="أضف كمية مخصصة في نفس الخانة..."
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
-                  <input
-                    type="text"
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <StructuredExamField
+                    label="الجرعة"
+                    selectionMode="single"
                     value={rxItemInput.dosage}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, dosage: e.target.value })}
-                    placeholder="الجرعة (مثال: نقطة واحدة)"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.dosages}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, dosage: val }))
+                    }
+                    placeholder="أضف جرعة مخصصة (مثال: نقطة واحدة)..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="التكرار"
+                    selectionMode="single"
                     value={rxItemInput.frequency}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, frequency: e.target.value })}
-                    placeholder="التكرار (مثال: 3 مرات/يوم)"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.frequencies}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, frequency: val }))
+                    }
+                    placeholder="أضف تكراراً مخصصاً (مثال: 3 مرات/يوم)..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="المدة"
+                    selectionMode="single"
                     value={rxItemInput.duration}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, duration: e.target.value })}
-                    placeholder="المدة (مثال: 7 أيام)"
-                    className={inputClass}
-                  />
-                  <input
-                    type="date"
-                    value={rxItemInput.startDate}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, startDate: e.target.value })}
-                    className={`${inputClass} fv-num`}
-                    title="تاريخ البدء"
-                  />
-                  <input
-                    type="date"
-                    value={rxItemInput.endDate}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, endDate: e.target.value })}
-                    className={`${inputClass} fv-num`}
-                    title="تاريخ الانتهاء"
-                  />
-                  <input
-                    type="text"
-                    value={rxItemInput.taperingSchedule}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, taperingSchedule: e.target.value })}
-                    placeholder="جدول التدرج (Tapering)"
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.durations}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, duration: val }))
+                    }
+                    placeholder="أضف مدة مخصصة (مثال: 7 أيام)..."
                   />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
-                  <input
-                    type="text"
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-[#718394] block mb-1">العين / المسار</label>
+                    <select
+                      value={rxItemInput.eyeRoute}
+                      onChange={(e) => setRxItemInput({ ...rxItemInput, eyeRoute: e.target.value as any })}
+                      className={inputClass}
+                    >
+                      {Object.entries(ROUTE_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-[#718394] block mb-1">تاريخ البدء</label>
+                    <input
+                      type="date"
+                      value={rxItemInput.startDate}
+                      onChange={(e) => setRxItemInput({ ...rxItemInput, startDate: e.target.value })}
+                      className={`${inputClass} fv-num`}
+                      title="تاريخ البدء"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-[#718394] block mb-1">تاريخ الانتهاء</label>
+                    <input
+                      type="date"
+                      value={rxItemInput.endDate}
+                      onChange={(e) => setRxItemInput({ ...rxItemInput, endDate: e.target.value })}
+                      className={`${inputClass} fv-num`}
+                      title="تاريخ الانتهاء"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <StructuredExamField
+                    label="جدول التدرج (Tapering)"
+                    value={rxItemInput.taperingSchedule}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.taperingSchedules}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, taperingSchedule: val }))
+                    }
+                    placeholder="أضف جدول تدرج في نفس الخانة..."
+                  />
+                  <StructuredExamField
+                    label="تعليمات الاستخدام للمريض"
                     value={rxItemInput.instructions}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, instructions: e.target.value })}
-                    placeholder="تعليمات الاستخدام للمريض..."
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.instructions}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, instructions: val }))
+                    }
+                    placeholder="أضف تعليمات للمريض في نفس الخانة..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="ملاحظات الطبيب على الصنف"
                     value={rxItemInput.physicianNotes}
-                    onChange={(e) => setRxItemInput({ ...rxItemInput, physicianNotes: e.target.value })}
-                    placeholder="ملاحظات الطبيب على الصنف..."
-                    className={inputClass}
+                    options={PRESCRIPTION_STRUCTURED_OPTIONS.physicianNotes}
+                    onChange={(val) =>
+                      setRxItemInput((prev) => ({ ...prev, physicianNotes: val }))
+                    }
+                    placeholder="أضف ملاحظة للطبيب في نفس الخانة..."
                   />
+                </div>
+
+                <div className="flex justify-end">
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -3220,12 +3447,12 @@ export function EmrPatientFileView({
                         </div>
                       </div>
                     ))}
-                    <textarea
+                    <StructuredExamField
+                      label="ملاحظات عامة للروشتة"
                       value={rxNotes}
-                      onChange={(e) => setRxNotes(e.target.value)}
-                      placeholder="ملاحظات عامة للروشتة..."
-                      className={inputClass}
-                      rows={2}
+                      options={PRESCRIPTION_STRUCTURED_OPTIONS.rxNotes}
+                      onChange={setRxNotes}
+                      placeholder="أضف ملاحظة عامة للروشتة في نفس الخانة..."
                     />
                     <label className="flex items-center gap-2 text-xs font-black text-[#172B3A] pt-1">
                       <input
@@ -3556,6 +3783,13 @@ export function EmrPatientFileView({
                       </option>
                     ))}
                   </select>
+                  <input
+                    type="text"
+                    value={procSearch}
+                    onChange={(e) => setProcSearch(e.target.value)}
+                    placeholder="بحث في قاموس الإجراءات والعمليات..."
+                    className={inputClass}
+                  />
                   <select
                     value={procForm.catalogId}
                     onChange={(e) => {
@@ -3575,16 +3809,18 @@ export function EmrPatientFileView({
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="text"
-                    value={procForm.customName}
-                    onChange={(e) => setProcForm({ ...procForm, customName: e.target.value })}
-                    placeholder="أو اسم إجراء مخصص..."
-                    className={inputClass}
-                  />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <StructuredExamField
+                  label="اسم الإجراء / العملية الجراحية (اختيار / بحث / إضافة مخصصة)"
+                  selectionMode="single"
+                  value={procForm.customName}
+                  options={PROCEDURE_STRUCTURED_OPTIONS.procedureNames}
+                  onChange={(val) => setProcForm((prev) => ({ ...prev, customName: val }))}
+                  placeholder="أو اكتب اسم إجراء مخصص في نفس الخانة..."
+                />
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                   <select
                     value={procForm.laterality}
                     onChange={(e) => setProcForm({ ...procForm, laterality: e.target.value as any })}
@@ -3629,23 +3865,30 @@ export function EmrPatientFileView({
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={procForm.anesthesiaType}
-                    onChange={(e) => setProcForm({ ...procForm, anesthesiaType: e.target.value })}
-                    className={inputClass}
-                  >
-                    <option value="">نوع التخدير...</option>
-                    {effectiveAnesthesiaOptions
-                      .filter((a) => a.isActive)
-                      .map((a) => (
-                        <option key={a.id} value={a.nameAr}>
-                          {a.nameAr} ({a.nameEn})
-                        </option>
-                      ))}
-                  </select>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <StructuredExamField
+                    label="نوع التخدير"
+                    selectionMode="single"
+                    value={procForm.anesthesiaType}
+                    options={effectiveAnesthesiaOptions
+                      .filter((a) => a.isActive)
+                      .map((a) => a.nameAr)}
+                    onChange={(val) => setProcForm((prev) => ({ ...prev, anesthesiaType: val }))}
+                    placeholder="أضف نوع تخدير مخصص في نفس الخانة..."
+                  />
+                  <StructuredExamField
+                    label="المدة التقديرية"
+                    selectionMode="single"
+                    value={procForm.plannedDuration}
+                    options={PROCEDURE_STRUCTURED_OPTIONS.plannedDurations}
+                    onChange={(val) => setProcForm((prev) => ({ ...prev, plannedDuration: val }))}
+                    placeholder="أضف المدة التقديرية (مثال: 30 دقيقة)..."
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] font-bold text-[#718394] block mb-0.5">تاريخ الاقتراح</label>
                     <input
@@ -3664,56 +3907,45 @@ export function EmrPatientFileView({
                       className={`${inputClass} fv-num`}
                     />
                   </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">المدة التقديرية</label>
-                    <input
-                      type="text"
-                      value={procForm.plannedDuration}
-                      onChange={(e) => setProcForm({ ...procForm, plannedDuration: e.target.value })}
-                      placeholder="مثال: 30 دقيقة"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-[#718394] block mb-0.5">تعليقات طبية / تحضيرية</label>
-                    <input
-                      type="text"
-                      value={procForm.procedureComments}
-                      onChange={(e) => setProcForm({ ...procForm, procedureComments: e.target.value })}
-                      placeholder="تعليقات الجراح..."
-                      className={inputClass}
-                    />
-                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <input
-                    type="text"
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <StructuredExamField
+                    label="تعليقات طبية / تحضيرية"
+                    value={procForm.procedureComments}
+                    options={PROCEDURE_STRUCTURED_OPTIONS.procedureComments}
+                    onChange={(val) => setProcForm((prev) => ({ ...prev, procedureComments: val }))}
+                    placeholder="أضف تعليقاً طبياً أو تحضيرياً في نفس الخانة..."
+                  />
+                  <StructuredExamField
+                    label="تعليمات ما بعد الجراحة"
                     value={procForm.postoperativeInstructions}
-                    onChange={(e) => setProcForm({ ...procForm, postoperativeInstructions: e.target.value })}
-                    placeholder="تعليمات ما بعد الجراحة..."
-                    className={inputClass}
+                    options={PROCEDURE_STRUCTURED_OPTIONS.postoperativeInstructions}
+                    onChange={(val) =>
+                      setProcForm((prev) => ({ ...prev, postoperativeInstructions: val }))
+                    }
+                    placeholder="أضف تعليمات ما بعد الجراحة في نفس الخانة..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="خطة المتابعة بعد الجراحة"
                     value={procForm.followupSchedule}
-                    onChange={(e) => setProcForm({ ...procForm, followupSchedule: e.target.value })}
-                    placeholder="خطة المتابعة بعد الجراحة (مثال: يوم 1، أسبوع، شهر)"
-                    className={inputClass}
+                    options={PROCEDURE_STRUCTURED_OPTIONS.followupSchedules}
+                    onChange={(val) => setProcForm((prev) => ({ ...prev, followupSchedule: val }))}
+                    placeholder="أضف خطة متابعة في نفس الخانة..."
                   />
-                  <input
-                    type="text"
+                  <StructuredExamField
+                    label="ملاحظات عامة"
                     value={procForm.notes}
-                    onChange={(e) => setProcForm({ ...procForm, notes: e.target.value })}
-                    placeholder="ملاحظات عامة..."
-                    className={inputClass}
+                    options={PROCEDURE_STRUCTURED_OPTIONS.notes}
+                    onChange={(val) => setProcForm((prev) => ({ ...prev, notes: val }))}
+                    placeholder="أضف ملاحظة عامة في نفس الخانة..."
                   />
                 </div>
 
                 {/* Preoperative Prerequisites Checklist Builder */}
-                <div className="p-3 bg-white rounded-xl border border-[#DFEAF0] space-y-2">
+                <div className="p-3 bg-white rounded-xl border border-[#DFEAF0] space-y-2.5">
                   <div className="text-xs font-black text-[#087F8C]">قائمة التجهيزات والفحوصات السابقة للجراحة:</div>
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                     <select
                       value={newPrereqInput.category}
                       onChange={(e) =>
@@ -3727,6 +3959,13 @@ export function EmrPatientFileView({
                         </option>
                       ))}
                     </select>
+                    <input
+                      type="text"
+                      value={prereqInvSearch}
+                      onChange={(e) => setPrereqInvSearch(e.target.value)}
+                      placeholder="بحث في فحوصات القاموس..."
+                      className={inputClass}
+                    />
                     <select
                       value={newPrereqInput.catalogInvId}
                       onChange={(e) => {
@@ -3740,54 +3979,68 @@ export function EmrPatientFileView({
                       className={inputClass}
                     >
                       <option value="">اختر من فحوصات القاموس...</option>
-                      {investigationsCatalog
-                        .filter((i) => i.isActive)
-                        .map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.nameAr}
-                          </option>
-                        ))}
+                      {filteredPrereqInvestigations.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.nameAr}
+                        </option>
+                      ))}
                     </select>
-                    <input
-                      type="text"
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <StructuredExamField
+                      label="اسم المتطلب / التحليل"
+                      selectionMode="single"
                       value={newPrereqInput.title}
-                      onChange={(e) => setNewPrereqInput({ ...newPrereqInput, title: e.target.value })}
-                      placeholder="اسم المتطلب / التحليل..."
-                      className={inputClass}
+                      options={PROCEDURE_STRUCTURED_OPTIONS.prerequisiteTitles}
+                      onChange={(val) =>
+                        setNewPrereqInput((prev) => ({ ...prev, title: val }))
+                      }
+                      placeholder="أضف متطلباً أو تحليلاً مخصصاً في نفس الخانة..."
                     />
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newPrereqInput.remarks}
-                        onChange={(e) => setNewPrereqInput({ ...newPrereqInput, remarks: e.target.value })}
-                        placeholder="ملاحظة..."
-                        className={`${inputClass} flex-1`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!newPrereqInput.title.trim()) return;
-                          setProcForm((prev) => ({
-                            ...prev,
-                            prerequisites: [
-                              ...prev.prerequisites,
-                              {
-                                id: crypto.randomUUID(),
-                                category: newPrereqInput.category,
-                                investigationId: newPrereqInput.catalogInvId || undefined,
-                                name: newPrereqInput.title.trim(),
-                                completed: false,
-                                remarks: newPrereqInput.remarks.trim() || undefined,
-                              },
-                            ],
-                          }));
-                          setNewPrereqInput({ ...newPrereqInput, catalogInvId: '', title: '', remarks: '' });
-                        }}
-                        className="px-3 py-2 bg-[#087F8C]/10 text-[#087F8C] rounded-xl text-xs font-black shrink-0"
-                      >
-                        + بند
-                      </button>
-                    </div>
+                    <StructuredExamField
+                      label="ملاحظة المتطلب"
+                      value={newPrereqInput.remarks}
+                      options={PROCEDURE_STRUCTURED_OPTIONS.prerequisiteRemarks}
+                      onChange={(val) =>
+                        setNewPrereqInput((prev) => ({ ...prev, remarks: val }))
+                      }
+                      placeholder="أضف ملاحظة للمتطلب في نفس الخانة..."
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanTitle = newPrereqInput.title.trim();
+                        if (!cleanTitle) return;
+                        const exists = procForm.prerequisites.some(
+                          (pr) =>
+                            normalizeFieldTokenKey(pr.name) === normalizeFieldTokenKey(cleanTitle),
+                        );
+                        if (exists) {
+                          toast.info('هذا المتطلب مضاف بالفعل في قائمة التجهيزات');
+                          return;
+                        }
+                        setProcForm((prev) => ({
+                          ...prev,
+                          prerequisites: [
+                            ...prev.prerequisites,
+                            {
+                              id: crypto.randomUUID(),
+                              category: newPrereqInput.category,
+                              investigationId: newPrereqInput.catalogInvId || undefined,
+                              name: cleanTitle,
+                              completed: false,
+                              remarks: newPrereqInput.remarks.trim() || undefined,
+                            },
+                          ],
+                        }));
+                        setNewPrereqInput({ ...newPrereqInput, catalogInvId: '', title: '', remarks: '' });
+                      }}
+                      className="px-4 py-2 bg-[#087F8C]/10 text-[#087F8C] hover:bg-[#087F8C] hover:text-white rounded-xl text-xs font-black shrink-0 transition"
+                    >
+                      + بند في التجهيزات
+                    </button>
                   </div>
                   {procForm.prerequisites.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
@@ -3799,7 +4052,7 @@ export function EmrPatientFileView({
                           <span className="text-[#087F8C]">
                             [{SURGERY_PREREQUISITE_CATEGORY_LABELS[pr.category] || pr.category}]
                           </span>
-                          <span>{pr.name}</span>
+                          <span>{pr.name}{pr.remarks ? ` (${pr.remarks})` : ''}</span>
                           <button
                             type="button"
                             onClick={() =>
