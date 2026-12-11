@@ -73,9 +73,10 @@ const doctorActor: StaffActor = {
 };
 
 describe('1. EMR Granular Permissions & Strict Non-Inheritance', () => {
-  it('exposes all 23 required EMR permissions', () => {
-    expect(EMR_PERMISSIONS).toHaveLength(23);
+  it('exposes all 24 required EMR permissions', () => {
+    expect(EMR_PERMISSIONS).toHaveLength(24);
     expect(EMR_PERMISSIONS.map((p) => p.id)).toContain('emr_view');
+    expect(EMR_PERMISSIONS.map((p) => p.id)).toContain('emr_delete');
     expect(EMR_PERMISSIONS.map((p) => p.id)).toContain('emr_finalize_clinical_notes');
     expect(EMR_PERMISSIONS.map((p) => p.id)).toContain('emr_manage_settings');
   });

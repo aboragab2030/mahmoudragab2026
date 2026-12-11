@@ -27,6 +27,7 @@ export interface RealtimeData {
   paymentNotifications: any[];
   appNotifications: any[];
   complaints: any[];
+  patientEvaluations: any[];
   doctors: any[];
   services: any[];
   offers: any[];
@@ -87,6 +88,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     paymentNotifications: [],
     appNotifications: [],
     complaints: [],
+    patientEvaluations: [],
     doctors: [],
     services: [],
     offers: [],
@@ -124,6 +126,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         paymentNotificationsRes,
         appNotificationsRes,
         complaintsRes,
+        patientEvaluationsRes,
         doctorsRes,
         servicesRes,
         offersRes,
@@ -140,6 +143,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         supabase.from('payment_notifications').select('*').order('created_at', { ascending: false }),
         supabase.from('app_notifications').select('*').order('created_at', { ascending: false }),
         supabase.from('complaints').select('*').order('created_at', { ascending: false }),
+        supabase.from('patient_experience_evaluations' as any).select('id, created_at').order('created_at', { ascending: false }).limit(200),
         supabase.from('doctors').select('*').order('name', { ascending: true }),
         supabase.from('services').select('*').order('title', { ascending: true }),
         supabase.from('offers').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: false }),
@@ -179,6 +183,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         paymentNotifications: paymentNotificationsRes.data || [],
         appNotifications: appNotificationsRes.data || [],
         complaints: complaintsRes.data || [],
+        patientEvaluations: patientEvaluationsRes.error ? [] : (patientEvaluationsRes.data || []),
         doctors: doctorsRes.data || [],
         services: servicesRes.data || [],
         offers: offersData,
@@ -355,6 +360,11 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'complaints' },
           (payload) => handleRealtimeChange('complaints', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'patient_experience_evaluations' },
+          (payload) => handleRealtimeChange('patientEvaluations', payload)
         )
         .on(
           'postgres_changes',

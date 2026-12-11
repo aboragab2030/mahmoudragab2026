@@ -336,6 +336,8 @@ const createInitialTables = (): Record<string, Row[]> => ({
       default_iop_method: "goldmann",
       show_clinic_logo_on_print: true,
       print_footer_note: null,
+      medical_code_prefix: "PAT",
+      medical_code_next_number: 1001,
       custom_exam_schema: [],
       updated_by_staff_id: null,
       updated_at: new Date().toISOString(),
@@ -1141,6 +1143,17 @@ function makeQueryBuilder(tableName: string) {
         }
       }
 
+      if (tableName === "operations") {
+        for (const item of items) {
+          if (item.patient_id) {
+            const exists = tables.patients.some((p) => String(p.id) === String(item.patient_id));
+            if (!exists) {
+              return { data: null, error: { code: "23503", message: "كود المريض غير مرتبط بملف مريض موجود" } };
+            }
+          }
+        }
+      }
+
       if (tableName === "accounting_revenues") {
         for (const item of items) {
           if (item.source_table && item.source_id && item.status !== "reversed") {
@@ -1302,6 +1315,12 @@ function makeQueryBuilder(tableName: string) {
             const uid = getActiveMockSession()?.user?.id || "";
             if (!uid || !checkMockPermission(uid, "settings", "manage_settings")) {
               return { data: null, error: { code: "42501", message: "permission denied: manage_settings required" } };
+            }
+          }
+          if (tableName === "operations" && nextRow.patient_id) {
+            const exists = tables.patients.some((p) => String(p.id) === String(nextRow.patient_id));
+            if (!exists) {
+              return { data: null, error: { code: "23503", message: "كود المريض غير مرتبط بملف مريض موجود" } };
             }
           }
           if (tableName === "bookings") {
@@ -3115,6 +3134,105 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           persistMockTables();
           return { data: { ok: true, complaint_id: cid }, error: null };
         }
+        case "lookup_patient_demographics_by_code":
+        case "search_patients_demographics_for_operations":
+        case "get_patients_demographics_by_ids": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const prof = uid ? tables.profiles.find((p) => p.user_id === uid) : undefined;
+          const isAdmin = Boolean(uid && tables.user_roles.some((r) => r.user_id === uid && r.role === "admin"));
+          const hasRoleRow = Boolean(uid && tables.user_roles.some((r) => r.user_id === uid));
+          const hasOpsPerm = Boolean(
+            hasRoleRow &&
+              prof &&
+              prof.is_active !== false &&
+              Array.isArray(prof.permissions) &&
+              (prof.permissions as string[]).includes("manage_operations"),
+          );
+          const canLookup =
+            isAdmin ||
+            hasOpsPerm ||
+            checkMockPermission(uid, "patient", "patients_view") ||
+            checkMockPermission(uid, "patient", "patients_search") ||
+            checkMockPermission(uid, "emr", "emr_view");
+
+          if (!uid || !canLookup) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية الاستعلام عن بيانات المرضى" } };
+          }
+
+          const toAscii = (v: unknown) =>
+            String(v || "")
+              .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+              .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+
+          const projectDemographic = (p: Row) => {
+            const emr = tables.emr_medical_records.find((r) => String(r.patient_id) === String(p.id));
+            return {
+              id: p.id,
+              file_number: p.file_number ?? null,
+              mrn: emr?.mrn ?? null,
+              full_name: p.full_name ?? "",
+              phone: p.phone ?? "",
+              phone2: p.phone2 ?? null,
+              email: p.email ?? null,
+              age: p.age ?? null,
+              date_of_birth: p.date_of_birth ?? null,
+              governorate: p.governorate ?? null,
+              center: p.center ?? null,
+              address: p.address ?? null,
+            };
+          };
+
+          if (fn === "lookup_patient_demographics_by_code") {
+            const normalized = toAscii(params._code).trim().replace(/\s+/g, "").slice(0, 64).toUpperCase();
+            if (!normalized) return { data: [], error: null };
+            const found = tables.patients.find((p) => {
+              if (p.is_active === false) return false;
+              const fnum = String(p.file_number || "").trim().toUpperCase();
+              if (fnum === normalized) return true;
+              const emr = tables.emr_medical_records.find((r) => String(r.patient_id) === String(p.id));
+              return Boolean(emr && String(emr.mrn || "").trim().toUpperCase() === normalized);
+            });
+            return { data: found ? [projectDemographic(found)] : [], error: null };
+          }
+
+          if (fn === "search_patients_demographics_for_operations") {
+            const clean = toAscii(params._query).trim().slice(0, 80);
+            const qLower = clean.toLowerCase();
+            const qDigits = clean.replace(/\D/g, "");
+            const safeLimit = Math.min(Math.max(Number(params._limit) || 15, 1), 20);
+            const matched = tables.patients
+              .filter((p) => {
+                if (p.is_active === false) return false;
+                if (!qLower) return true;
+                const emr = tables.emr_medical_records.find((r) => String(r.patient_id) === String(p.id));
+                if (String(p.file_number || "").toLowerCase().includes(qLower)) return true;
+                if (emr && String(emr.mrn || "").toLowerCase().includes(qLower)) return true;
+                if (String(p.full_name || "").toLowerCase().includes(qLower)) return true;
+                if (qDigits) {
+                  if (String(p.phone || "").replace(/\D/g, "").includes(qDigits)) return true;
+                  if (String(p.phone2 || "").replace(/\D/g, "").includes(qDigits)) return true;
+                }
+                return false;
+              })
+              .sort((a, b) => {
+                const aExact = String(a.file_number || "").trim().toUpperCase() === clean.toUpperCase() ? 0 : 1;
+                const bExact = String(b.file_number || "").trim().toUpperCase() === clean.toUpperCase() ? 0 : 1;
+                if (aExact !== bExact) return aExact - bExact;
+                return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+              })
+              .slice(0, safeLimit)
+              .map(projectDemographic);
+            return { data: matched, error: null };
+          }
+
+          const ids = Array.isArray(params._ids)
+            ? (params._ids as unknown[]).map((v) => String(v || "").trim()).filter(Boolean).slice(0, 200)
+            : [];
+          if (ids.length === 0) return { data: [], error: null };
+          const idSet = new Set(ids);
+          const matched = tables.patients.filter((p) => idSet.has(String(p.id))).map(projectDemographic);
+          return { data: matched, error: null };
+        }
         case "lookup_complaint_replies_by_phone":
         case "lookup_complaint_reply": {
           const normDigits = (val: unknown) =>
@@ -3234,6 +3352,64 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             data: checkMockPermission(String(params._uid || ""), "emr", "*any*"),
             error: null,
           };
+        case "allocate_next_medical_code": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const canAlloc =
+            tables.user_roles.some((r) => r.user_id === uid && r.role === "admin") ||
+            checkMockPermission(uid, "patient", "patients_create") ||
+            checkMockPermission(uid, "staff_booking", "staff_bookings_create") ||
+            checkMockPermission(uid, "emr", "emr_create") ||
+            checkMockPermission(uid, "emr", "emr_manage_settings") ||
+            checkMockPermission(uid, "emr", "emr_view");
+          if (uid && !canAlloc) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنشاء كود طبي جديد" } };
+          }
+          let settingsRow = tables.emr_settings.find((s) => Number(s.id) === 1);
+          if (!settingsRow) {
+            settingsRow = {
+              id: 1,
+              allow_multiple_encounters_per_booking: false,
+              require_diagnosis_before_finalize: false,
+              require_allergy_check_on_prescription: true,
+              default_iop_method: "goldmann",
+              show_clinic_logo_on_print: true,
+              print_footer_note: null,
+              medical_code_prefix: "PAT",
+              medical_code_next_number: 1001,
+              custom_exam_schema: [],
+              updated_by_staff_id: null,
+              updated_at: new Date().toISOString(),
+            };
+            tables.emr_settings.push(settingsRow);
+          }
+          const rawPrefix =
+            settingsRow.medical_code_prefix !== undefined && settingsRow.medical_code_prefix !== null
+              ? String(settingsRow.medical_code_prefix)
+              : "PAT";
+          const prefix = rawPrefix.trim().replace(/[^A-Za-z0-9_/-]/g, "").slice(0, 16).toUpperCase();
+          let nextNum = Math.max(Math.floor(Number(settingsRow.medical_code_next_number) || 1001), 1);
+          let candidate = "";
+          for (let attempt = 0; attempt < 10000; attempt++) {
+            candidate = !prefix
+              ? String(nextNum)
+              : prefix.endsWith("-") || prefix.endsWith("_") || prefix.endsWith("/")
+                ? `${prefix}${nextNum}`
+                : `${prefix}-${nextNum}`;
+            const upperCand = candidate.toUpperCase();
+            const existsInPatients = tables.patients.some(
+              (p) => String(p.file_number || "").trim().toUpperCase() === upperCand,
+            );
+            const existsInEmr = tables.emr_medical_records.some(
+              (r) => String(r.mrn || "").trim().toUpperCase() === upperCand,
+            );
+            if (!existsInPatients && !existsInEmr) break;
+            nextNum += 1;
+          }
+          settingsRow.medical_code_next_number = Math.min(nextNum + 1, 999999999);
+          settingsRow.updated_at = new Date().toISOString();
+          persistMockTables();
+          return { data: candidate, error: null };
+        }
         case "get_or_create_emr_record": {
           const uid = getActiveMockSession()?.user?.id || "";
           if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_create")) {
@@ -3246,10 +3422,39 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           if (!patient) return { data: null, error: { code: "P0002", message: "Patient not found" } };
           const nowIso = new Date().toISOString();
           const actorName = String(params._actor_name || "موظف");
+          let mrn = String(patient.file_number || "").trim();
+          if (!mrn) {
+            const settingsRow = tables.emr_settings.find((s) => Number(s.id) === 1);
+            const rawPrefix =
+              settingsRow && settingsRow.medical_code_prefix !== undefined && settingsRow.medical_code_prefix !== null
+                ? String(settingsRow.medical_code_prefix)
+                : "PAT";
+            const prefix = rawPrefix.trim().replace(/[^A-Za-z0-9_/-]/g, "").slice(0, 16).toUpperCase();
+            let nextNum = Math.max(Math.floor(Number(settingsRow?.medical_code_next_number) || 1001), 1);
+            for (let attempt = 0; attempt < 10000; attempt++) {
+              mrn = !prefix
+                ? String(nextNum)
+                : prefix.endsWith("-") || prefix.endsWith("_") || prefix.endsWith("/")
+                  ? `${prefix}${nextNum}`
+                  : `${prefix}-${nextNum}`;
+              const upperCand = mrn.toUpperCase();
+              const taken =
+                tables.patients.some((p) => String(p.file_number || "").trim().toUpperCase() === upperCand) ||
+                tables.emr_medical_records.some((r) => String(r.mrn || "").trim().toUpperCase() === upperCand);
+              if (!taken) break;
+              nextNum += 1;
+            }
+            if (settingsRow) {
+              settingsRow.medical_code_next_number = Math.min(nextNum + 1, 999999999);
+              settingsRow.updated_at = nowIso;
+            }
+            patient.file_number = mrn;
+            patient.updated_at = nowIso;
+          }
           const rec: Row = {
             id: crypto.randomUUID(),
             patient_id: patientId,
-            mrn: String(patient.file_number || `EMR-${patientId.slice(-8)}`),
+            mrn,
             blood_group: null,
             emergency_contact_name: null,
             emergency_contact_phone: null,
@@ -3315,6 +3520,123 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           });
           persistMockTables();
           return { data: rec, error: null };
+        }
+        case "delete_emr_medical_record": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const canDelete =
+            tables.user_roles.some((r) => r.user_id === uid && r.role === "admin") ||
+            checkMockPermission(uid, "emr", "emr_delete");
+          if (uid && !canDelete) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف الملف الطبي" } };
+          }
+          const patientId = String(params._patient_id || "").trim();
+          if (!patientId) {
+            return { data: null, error: { code: "22023", message: "معرّف المريض مطلوب لحذف الملف الطبي" } };
+          }
+          const shouldDeletePatient = params._delete_patient_profile !== false;
+          const actorName = String(params._actor_name || "مدير / موظف").trim().slice(0, 160) || "مدير / موظف";
+          const patient = tables.patients.find((p) => String(p.id) === patientId) || null;
+          const record = tables.emr_medical_records.find((r) => String(r.patient_id) === patientId) || null;
+          if (!patient && !record) {
+            return { data: null, error: { code: "P0002", message: "الملف الطبي غير موجود أو تم حذفه مسبقاً" } };
+          }
+          const recordId = record ? String(record.id) : null;
+          const belongsToTarget = (row: Record<string, any>) =>
+            String(row.patient_id || "") === patientId ||
+            (recordId !== null && String(row.medical_record_id || "") === recordId);
+
+          const encountersCount = tables.emr_encounters.filter(belongsToTarget).length;
+          const storagePaths = tables.emr_attachments
+            .filter((a) => belongsToTarget(a) && a.storage_path && String(a.storage_path).trim())
+            .map((a) => String(a.storage_path));
+
+          const rxIds = new Set(
+            tables.emr_prescriptions.filter(belongsToTarget).map((rx) => String(rx.id)),
+          );
+          tables.emr_clinical_note_amendments = tables.emr_clinical_note_amendments.filter((r) => !belongsToTarget(r));
+          tables.emr_prescription_items = tables.emr_prescription_items.filter((r) => !rxIds.has(String(r.prescription_id)));
+          tables.emr_prescriptions = tables.emr_prescriptions.filter((r) => !belongsToTarget(r));
+          tables.emr_encounter_procedures = tables.emr_encounter_procedures.filter((r) => !belongsToTarget(r));
+          tables.emr_followups = tables.emr_followups.filter((r) => !belongsToTarget(r));
+          tables.emr_investigations = tables.emr_investigations.filter((r) => !belongsToTarget(r));
+          tables.emr_encounter_diagnoses = tables.emr_encounter_diagnoses.filter((r) => !belongsToTarget(r));
+          tables.emr_visual_acuity = tables.emr_visual_acuity.filter((r) => !belongsToTarget(r));
+          tables.emr_refraction = tables.emr_refraction.filter((r) => !belongsToTarget(r));
+          tables.emr_iop_measurements = tables.emr_iop_measurements.filter((r) => !belongsToTarget(r));
+          tables.emr_ophthalmic_examinations = tables.emr_ophthalmic_examinations.filter((r) => !belongsToTarget(r));
+          tables.emr_attachments = tables.emr_attachments.filter((r) => !belongsToTarget(r));
+          tables.emr_encounters = tables.emr_encounters.filter((r) => !belongsToTarget(r));
+          tables.emr_medical_history = tables.emr_medical_history.filter((r) => !belongsToTarget(r));
+          tables.emr_medical_records = tables.emr_medical_records.filter(
+            (r) => String(r.patient_id || "") !== patientId && (recordId === null || String(r.id) !== recordId),
+          );
+
+          for (const log of tables.emr_audit_logs) {
+            if (recordId !== null && String(log.medical_record_id || "") === recordId) {
+              log.medical_record_id = null;
+            }
+            if (shouldDeletePatient && String(log.patient_id || "") === patientId) {
+              log.patient_id = null;
+            }
+          }
+
+          if (shouldDeletePatient) {
+            tables.patients = tables.patients.filter((p) => String(p.id) !== patientId);
+            const preserveTables = [
+              "bookings",
+              "operations",
+              "patient_accounts",
+              "patient_account_transactions",
+              "patient_experience_evaluations",
+              "complaints",
+            ] as const;
+            for (const tblName of preserveTables) {
+              const rows = (tables as Record<string, any[]>)[tblName];
+              if (!Array.isArray(rows)) continue;
+              for (const row of rows) {
+                if (String(row.patient_id || "") === patientId) {
+                  row.patient_id = null;
+                }
+              }
+            }
+          }
+
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: shouldDeletePatient ? null : patientId,
+            medical_record_id: null,
+            encounter_id: null,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "EMR_RECORD_DELETED",
+            entity_type: "emr_medical_record",
+            entity_id: recordId || patientId,
+            reason: null,
+            previous_values: {
+              patientId,
+              medicalRecordId: recordId,
+              mrn: record?.mrn ?? null,
+              fileNumber: patient?.file_number ?? null,
+              patientName: patient?.full_name ?? null,
+              encountersCount,
+              attachmentsCount: storagePaths.length,
+            },
+            new_values: { deletedPatientProfile: shouldDeletePatient },
+            created_at: new Date().toISOString(),
+          });
+          persistMockTables();
+          return {
+            data: {
+              deleted: true,
+              patient_id: patientId,
+              medical_record_id: recordId,
+              mrn: record?.mrn ?? null,
+              file_number: patient?.file_number ?? null,
+              deleted_patient_profile: shouldDeletePatient,
+              storage_paths: storagePaths,
+            },
+            error: null,
+          };
         }
         case "finalize_emr_clinical_note": {
           const uid = getActiveMockSession()?.user?.id || "";

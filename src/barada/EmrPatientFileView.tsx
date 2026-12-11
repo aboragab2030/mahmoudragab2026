@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { calculatePatientAge } from './operationsPatientLink';
 import {
   Activity,
   AlertTriangle,
@@ -165,6 +166,7 @@ export interface EmrBookingSummary {
 export interface EmrOperationSummary {
   id: number;
   dbId?: string;
+  patientId?: string;
   patientName: string;
   patientPhone: string;
   doctorName: string;
@@ -201,11 +203,16 @@ interface EmrPatientFileViewProps {
     encounterType?: EncounterType;
   } | null;
   onBack: () => void;
+  onRequestDelete?: (mrn?: string) => void;
   onPrintReport: (title: string, html: string) => void;
   onCatalogUpdated?: () => void;
   onCreateLinkedOperation?: (opInput: {
+    patientId?: string;
     patientName: string;
     patientPhone: string;
+    patientPhone2?: string;
+    patientEmail?: string;
+    patientAge?: number;
     doctorName: string;
     surgeryType: string;
     eyeSide?: 'right' | 'left' | 'both';
@@ -265,6 +272,7 @@ export function EmrPatientFileView({
   inputClass,
   initialContext,
   onBack,
+  onRequestDelete,
   onPrintReport,
   onCatalogUpdated,
   onCreateLinkedOperation,
@@ -976,6 +984,15 @@ export function EmrPatientFileView({
                   </button>
                 )}
               </div>
+            )}
+            {onRequestDelete && (
+              <button
+                type="button"
+                onClick={() => onRequestDelete(bundle.record.mrn)}
+                className="px-3 py-2 bg-red-50 border border-red-200 text-red-600 rounded-xl text-xs font-black flex items-center gap-1.5 hover:bg-red-100 cursor-pointer transition-colors"
+              >
+                <Trash2 size={14} /> حذف الملف الطبي
+              </button>
             )}
           </div>
         </div>
@@ -4537,8 +4554,12 @@ export function EmrPatientFileView({
                               const targetDate = p.scheduledDate || p.proposedDate || new Date().toISOString().slice(0, 10);
                               try {
                                 const opId = await onCreateLinkedOperation({
+                                  patientId: patient.id,
                                   patientName: patient.fullName,
                                   patientPhone: patient.phone,
+                                  patientPhone2: patient.phone2,
+                                  patientEmail: patient.email,
+                                  patientAge: calculatePatientAge(patient.dateOfBirth, patient.age),
                                   doctorName: p.surgeonName || currentEncounter?.doctorName || doctors[0]?.name || '',
                                   surgeryType: p.procedureName,
                                   eyeSide,

@@ -1,5 +1,5 @@
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { cairoTodayStr, addDaysStr, weekdayOf, arabicWeekday, upcomingDates, isDayFull, resolveBookingDate } from './dateUtils';
 import { paymentOptionsFor, receiptError } from './paymentOptions';
 import { canCancelPatientBooking } from './paymentsLog';
@@ -47,13 +47,33 @@ import { PartnersSuccessHub } from './PartnersSuccessHub';
 import { PaymentsTab } from './PaymentsTab';
 import { InstapaySubmittedDialog, submitInstapay, type InstapaySubmissionInput, type InstapayResult } from './InstapayFeature';
 import { buildBookingsScheduleReportHtml, getBookingPaymentSummary, isBookingPaid, reconcileBookingPaymentData } from './bookingPaymentSummary';
+import {
+  type AlertableSidebarSection,
+  SIDEBAR_ALERT_CLASSES,
+  type SidebarSeenTimestamps,
+  buildBaselineSeenTimestamps,
+  computeLatestActivityTimestamps,
+  computeSidebarSectionAlerts,
+  markSidebarSectionSeen,
+  readStoredSidebarSeen,
+  writeStoredSidebarSeen,
+} from './sidebarActivityAlerts';
 import { usePaymobEnabled, startPaymobCheckout, PaymobResultDialog, PaymobSettingsPanel } from './PaymobFeature';
 import { StaffManagement } from './StaffManagement';
-import { canAccessSection, firstAccessibleSection, hasEmrPermission, hasPatientPermission, hasStaffBookingPermission, type DashboardSection } from './permissions';
+import { canAccessSection, canLookupOperationPatientDemographics, firstAccessibleSection, hasEmrPermission, hasPatientPermission, hasStaffBookingPermission, type DashboardSection } from './permissions';
 import { AccountingHub } from './AccountingHub';
 import { PatientManagementModal } from './PatientManagementModal';
 import { StaffBookingModal, type StaffBookingSubmitPayload } from './StaffBookingModal';
 import { ensureClinicErpSchemaReady, listPatients, recordClinicAudit, type PatientRecord } from './patientsService';
+import {
+  getPatientsDemographicsByIds,
+  lookupPatientDemographicsByCode,
+  normalizePatientCodeInput,
+  patientRecordToDemographic,
+  resolveOperationDisplayDemographics,
+  searchPatientsDemographicsForOperations,
+  type PatientDemographicSummary,
+} from './operationsPatientLink';
 import OverviewDashboard from './OverviewDashboard';
 import { createOperation, updateOperation, setOperationFields, deleteOperation, submitComplaint, markBookingReminderSent, mapOperationRow, mapComplaintRow, numericId, readLocalOperations, readLocalComplaints, importLocalRecords } from './clinicRecords';
 import { OffersSection } from './OffersSection';
@@ -95,6 +115,7 @@ interface StatItem {
 
 interface Operation {
   id: number;
+  patientId?: string;
   patientName: string;
   patientPhone: string;
   patientPhone2?: string;
@@ -2325,6 +2346,55 @@ const AdminPanel = ({
   };
   
   const [activeTab, setActiveTab] = useState<DashboardSection>('overview');
+  const sidebarUserKey = currentUserUuid || currentUser?.name || '';
+  const latestSidebarActivity = useMemo(
+    () =>
+      computeLatestActivityTimestamps({
+        bookings: realtimeData.bookings,
+        payments: realtimeData.payments,
+        patientEvaluations: realtimeData.patientEvaluations,
+        complaints: realtimeData.complaints,
+      }),
+    [realtimeData.bookings, realtimeData.payments, realtimeData.patientEvaluations, realtimeData.complaints],
+  );
+  const [sidebarSeen, setSidebarSeen] = useState<SidebarSeenTimestamps | null>(null);
+  const hydratedSidebarUserRef = useRef<string>('');
+
+  useEffect(() => {
+    if (realtimeLoading || !sidebarUserKey) return;
+    if (hydratedSidebarUserRef.current === sidebarUserKey) return;
+    hydratedSidebarUserRef.current = sidebarUserKey;
+    const stored = readStoredSidebarSeen(sidebarUserKey);
+    if (stored) {
+      setSidebarSeen(stored);
+    } else {
+      const baseline = buildBaselineSeenTimestamps(latestSidebarActivity);
+      setSidebarSeen(baseline);
+      writeStoredSidebarSeen(sidebarUserKey, baseline);
+    }
+  }, [realtimeLoading, sidebarUserKey, latestSidebarActivity]);
+
+  useEffect(() => {
+    if (!sidebarSeen || !sidebarUserKey) return;
+    if (
+      activeTab !== 'overview' &&
+      activeTab !== 'reminders' &&
+      activeTab !== 'payments' &&
+      activeTab !== 'general-evaluation'
+    ) {
+      return;
+    }
+    const updated = markSidebarSectionSeen(sidebarSeen, activeTab, latestSidebarActivity);
+    if (updated !== sidebarSeen) {
+      setSidebarSeen(updated);
+      writeStoredSidebarSeen(sidebarUserKey, updated);
+    }
+  }, [activeTab, latestSidebarActivity, sidebarSeen, sidebarUserKey]);
+
+  const sidebarAlerts = useMemo(
+    () => computeSidebarSectionAlerts(latestSidebarActivity, sidebarSeen, activeTab),
+    [latestSidebarActivity, sidebarSeen, activeTab],
+  );
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
   const [contactLogs, setContactLogs] = useState<any[]>([]);
@@ -2349,8 +2419,24 @@ const AdminPanel = ({
   const [newPartner, setNewPartner] = useState({ name: '', logo: '', description: '' });
   const [newService, setNewService] = useState({ title: '', description: '', iconName: 'Eye', color: 'text-blue-600', price: 200 });
   const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
-  const [newOp, setNewOp] = useState<Omit<Operation, 'id' | 'reminderSent' | 'status'>>({ patientName: '', patientPhone: '', patientPhone2: '', patientEmail: '', patientAge: undefined, doctorName: '', surgeryType: '', eyeSide: undefined, date: '', cost: 0, notes: '', contractingCompanyId: undefined });
+  const [newOp, setNewOp] = useState<Omit<Operation, 'id' | 'reminderSent' | 'status'>>({ patientId: undefined, patientName: '', patientPhone: '', patientPhone2: '', patientEmail: '', patientAge: undefined, doctorName: '', surgeryType: '', eyeSide: undefined, date: '', cost: 0, notes: '', contractingCompanyId: undefined });
   const [editingOpId, setEditingOpId] = useState<number | null>(null);
+  const [opPatientCode, setOpPatientCode] = useState('');
+  const [linkedOpPatient, setLinkedOpPatient] = useState<PatientDemographicSummary | null>(null);
+  const [opPatientLookupStatus, setOpPatientLookupStatus] = useState<'idle' | 'loading' | 'found' | 'not_found' | 'error'>('idle');
+  const [opPatientLookupError, setOpPatientLookupError] = useState('');
+  const [opPatientSearchResults, setOpPatientSearchResults] = useState<PatientDemographicSummary[]>([]);
+  const [showOpPatientDropdown, setShowOpPatientDropdown] = useState(false);
+  const [linkedPatientsById, setLinkedPatientsById] = useState<Record<string, PatientDemographicSummary>>({});
+  const opLookupSeqRef = useRef(0);
+  const opLookupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const legacyUnlinkedOpSnapshotRef = useRef<{
+    patientName: string;
+    patientPhone: string;
+    patientPhone2?: string;
+    patientEmail?: string;
+    patientAge?: number;
+  } | null>(null);
   const [tempSettings, setTempSettings] = useState<AppSettings>(settings);
   const [phonesInput, setPhonesInput] = useState(settings.phones.join('\n'));
   const [addressesInput, setAddressesInput] = useState(settings.addresses.join('\n'));
@@ -2742,21 +2828,238 @@ const handlePrint = (title: string, contentHtml: string) => {
   const handleGetCurrentLocation = () => { if (navigator.geolocation) { navigator.geolocation.getCurrentPosition((position) => { const lat = position.coords.latitude; const lng = position.coords.longitude; setTempSettings(prev => ({ ...prev, mapLocationUrl: `https://www.google.com/maps?q=${lat},${lng}` })); }, (error) => alert('تعذر تحديد الموقع.')); } else alert('المتصفح لا يدعم تحديد الموقع.'); };
 
   // Helper function to validate operation input
+  const canLookupOpPatient = canLookupOperationPatientDemographics(currentUser);
+  const linkedOpPatientIdsKey = Array.from(
+    new Set(operations.map((o) => o.patientId).filter((id): id is string => Boolean(id))),
+  )
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (activeTab !== 'operations' || !canLookupOpPatient || !linkedOpPatientIdsKey) return;
+    let cancelled = false;
+    const ids = linkedOpPatientIdsKey.split(',');
+    void getPatientsDemographicsByIds(ids).then((map) => {
+      if (!cancelled && Object.keys(map).length > 0) {
+        setLinkedPatientsById((prev) => ({ ...prev, ...map }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canLookupOpPatient, linkedOpPatientIdsKey]);
+
+  useEffect(() => {
+    return () => {
+      if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+    };
+  }, []);
+
+  const resetOpFormState = () => {
+    if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+    opLookupSeqRef.current += 1;
+    legacyUnlinkedOpSnapshotRef.current = null;
+    setEditingOpId(null);
+    setOpPatientCode('');
+    setLinkedOpPatient(null);
+    setOpPatientLookupStatus('idle');
+    setOpPatientLookupError('');
+    setOpPatientSearchResults([]);
+    setShowOpPatientDropdown(false);
+    setNewOp({
+      patientId: undefined,
+      patientName: '',
+      patientPhone: '',
+      patientPhone2: '',
+      patientEmail: '',
+      patientAge: undefined,
+      doctorName: '',
+      surgeryType: '',
+      eyeSide: undefined,
+      date: '',
+      cost: 0,
+      notes: '',
+      contractingCompanyId: undefined,
+    });
+  };
+
+  const applyLinkedOpPatient = (patient: PatientDemographicSummary) => {
+    if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+    opLookupSeqRef.current += 1;
+    setLinkedOpPatient(patient);
+    setLinkedPatientsById((prev) => ({ ...prev, [patient.id]: patient }));
+    setOpPatientCode(patient.fileNumber || patient.mrn || '');
+    setOpPatientLookupStatus('found');
+    setOpPatientLookupError('');
+    setShowOpPatientDropdown(false);
+    setNewOp((prev) => ({
+      ...prev,
+      patientId: patient.id,
+      patientName: patient.fullName,
+      patientPhone: patient.phone,
+      patientPhone2: patient.phone2 || '',
+      patientEmail: patient.email || '',
+      patientAge: patient.resolvedAge,
+    }));
+  };
+
+  const clearLinkedOpPatient = () => {
+    if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+    opLookupSeqRef.current += 1;
+    const legacySnapshot = legacyUnlinkedOpSnapshotRef.current;
+    setOpPatientCode('');
+    setLinkedOpPatient(null);
+    setOpPatientLookupStatus('idle');
+    setOpPatientLookupError('');
+    setOpPatientSearchResults([]);
+    setShowOpPatientDropdown(false);
+    setNewOp((prev) => ({
+      ...prev,
+      patientId: undefined,
+      patientName: legacySnapshot ? legacySnapshot.patientName : '',
+      patientPhone: legacySnapshot ? legacySnapshot.patientPhone : '',
+      patientPhone2: legacySnapshot ? legacySnapshot.patientPhone2 || '' : '',
+      patientEmail: legacySnapshot ? legacySnapshot.patientEmail || '' : '',
+      patientAge: legacySnapshot ? legacySnapshot.patientAge : undefined,
+    }));
+  };
+
+  const runOpPatientCodeLookup = async (rawCode: string, includeSearchDropdown = false) => {
+    if (!canLookupOpPatient) {
+      setOpPatientLookupStatus('error');
+      setOpPatientLookupError('ليست لديك صلاحية الاستعلام عن بيانات المرضى.');
+      return;
+    }
+    const trimmed = rawCode.trim();
+    if (!trimmed) {
+      setOpPatientLookupStatus('idle');
+      setOpPatientLookupError('');
+      if (includeSearchDropdown) {
+        const list = await searchPatientsDemographicsForOperations('', 10);
+        setOpPatientSearchResults(list);
+      } else {
+        setOpPatientSearchResults([]);
+      }
+      return;
+    }
+
+    const seq = ++opLookupSeqRef.current;
+    setOpPatientLookupStatus('loading');
+    setOpPatientLookupError('');
+    try {
+      const [exactRes, searchList] = await Promise.all([
+        lookupPatientDemographicsByCode(trimmed),
+        includeSearchDropdown
+          ? searchPatientsDemographicsForOperations(trimmed, 10)
+          : Promise.resolve<PatientDemographicSummary[]>([]),
+      ]);
+      if (seq !== opLookupSeqRef.current) return;
+      if (includeSearchDropdown) {
+        setOpPatientSearchResults(searchList);
+      }
+      if (exactRes.unauthorized) {
+        setLinkedOpPatient(null);
+        setOpPatientLookupStatus('error');
+        setOpPatientLookupError('ليست لديك صلاحية الاستعلام عن بيانات المرضى.');
+        return;
+      }
+      if (exactRes.patient) {
+        applyLinkedOpPatient(exactRes.patient);
+        return;
+      }
+      setLinkedOpPatient(null);
+      setOpPatientLookupStatus('not_found');
+      setOpPatientLookupError(
+        'لم يتم العثور على مريض بهذا الكود. تأكد من كود المريض أو اختره من نتائج البحث (لن يتم إنشاء ملف مكرر).',
+      );
+    } catch (err: any) {
+      if (seq !== opLookupSeqRef.current) return;
+      setLinkedOpPatient(null);
+      setOpPatientLookupStatus('error');
+      setOpPatientLookupError(err?.message || 'تعذر التحقق من كود المريض حالياً.');
+    }
+  };
+
+  const handleOpPatientCodeChange = (rawValue: string) => {
+    setOpPatientCode(rawValue);
+    if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+
+    const normalized = normalizePatientCodeInput(rawValue);
+    const linkedCode = linkedOpPatient ? normalizePatientCodeInput(linkedOpPatient.fileNumber) : '';
+    const linkedMrn = linkedOpPatient?.mrn ? normalizePatientCodeInput(linkedOpPatient.mrn) : '';
+
+    if (linkedOpPatient && normalized !== linkedCode && (!linkedMrn || normalized !== linkedMrn)) {
+      const legacySnapshot = legacyUnlinkedOpSnapshotRef.current;
+      setLinkedOpPatient(null);
+      setNewOp((prev) => ({
+        ...prev,
+        patientId: undefined,
+        patientName: legacySnapshot ? legacySnapshot.patientName : '',
+        patientPhone: legacySnapshot ? legacySnapshot.patientPhone : '',
+        patientPhone2: legacySnapshot ? legacySnapshot.patientPhone2 || '' : '',
+        patientEmail: legacySnapshot ? legacySnapshot.patientEmail || '' : '',
+        patientAge: legacySnapshot ? legacySnapshot.patientAge : undefined,
+      }));
+    }
+
+    if (!rawValue.trim()) {
+      opLookupSeqRef.current += 1;
+      setOpPatientLookupStatus('idle');
+      setOpPatientLookupError('');
+      setShowOpPatientDropdown(false);
+      setOpPatientSearchResults([]);
+      return;
+    }
+
+    setShowOpPatientDropdown(true);
+    setOpPatientLookupStatus('loading');
+    setOpPatientLookupError('');
+    opLookupTimerRef.current = setTimeout(() => {
+      void runOpPatientCodeLookup(rawValue, true);
+    }, 280);
+  };
+
+  const openPatientProfileById = async (patientId: string) => {
+    if (!hasPatientPermission(currentUser, 'patients_view') && !hasPatientPermission(currentUser, 'patients_edit')) {
+      return;
+    }
+    try {
+      const patients = await listPatients();
+      const matched = patients.find((p) => p.id === patientId) || null;
+      setSelectedPatientForProfile(matched);
+      setPatientModalMode(matched ? 'profile' : 'list');
+      setIsPatientModalOpen(true);
+    } catch {
+      alert('تعذر فتح ملف المريض للتعديل حالياً.');
+    }
+  };
+
   const validateOperationInput = (): boolean => {
+    if (opPatientCode.trim() !== '' && (!newOp.patientId || opPatientLookupStatus === 'loading' || opPatientLookupStatus === 'not_found' || opPatientLookupStatus === 'error')) {
+      alert(
+        opPatientLookupStatus === 'loading'
+          ? 'جاري التحقق من كود المريض، يرجى الانتظار لحظة ثم المحاولة مرة أخرى.'
+          : 'كود المريض المدخل غير صحيح أو غير موجود. يرجى إدخال كود مريض صحيح أو مسح الخانة قبل الحفظ.',
+      );
+      return false;
+    }
+
     if (!newOp.patientName || !newOp.doctorName || !newOp.surgeryType || !newOp.date) { 
       alert('يرجى ملء جميع الحقول المطلوبة للعملية'); 
       return false; 
     }
     
-    // Validate phone number format if provided
-    const egyptianPhoneRegex = /^01[0-9]{9}$/;
-    if (newOp.patientPhone && newOp.patientPhone.trim() !== '' && !egyptianPhoneRegex.test(newOp.patientPhone)) {
-      alert('عذراً، يجب أن يكون رقم الهاتف 11 رقماً ويبدأ بـ 01 (مثال: 01012345678).');
-      return false;
-    }
-    if (newOp.patientPhone2 && newOp.patientPhone2.trim() !== '' && !egyptianPhoneRegex.test(newOp.patientPhone2)) {
-      alert('عذراً، يجب أن يكون رقم الهاتف الثاني 11 رقماً ويبدأ بـ 01 (مثال: 01012345678).');
-      return false;
+    // Validate phone number format if entered manually (linked patients keep their canonical registered phone)
+    if (!newOp.patientId) {
+      const egyptianPhoneRegex = /^01[0-9]{9}$/;
+      if (newOp.patientPhone && newOp.patientPhone.trim() !== '' && !egyptianPhoneRegex.test(newOp.patientPhone)) {
+        alert('عذراً، يجب أن يكون رقم الهاتف 11 رقماً ويبدأ بـ 01 (مثال: 01012345678).');
+        return false;
+      }
+      if (newOp.patientPhone2 && newOp.patientPhone2.trim() !== '' && !egyptianPhoneRegex.test(newOp.patientPhone2)) {
+        alert('عذراً، يجب أن يكون رقم الهاتف الثاني 11 رقماً ويبدأ بـ 01 (مثال: 01012345678).');
+        return false;
+      }
     }
     
     // Validate email format if provided
@@ -2779,8 +3082,10 @@ const handlePrint = (title: string, contentHtml: string) => {
     }
 
     // Validate age if provided
-    if (newOp.patientAge !== undefined && (isNaN(newOp.patientAge) || newOp.patientAge < 1 || newOp.patientAge > 120)) {
-      alert('عذراً، يجب أن يكون السن بين 1 و 120 سنة.');
+    const minAge = newOp.patientId ? 0 : 1;
+    const maxAge = newOp.patientId ? 130 : 120;
+    if (newOp.patientAge !== undefined && (isNaN(newOp.patientAge) || newOp.patientAge < minAge || newOp.patientAge > maxAge)) {
+      alert(`عذراً، يجب أن يكون السن بين ${minAge} و ${maxAge} سنة.`);
       return false;
     }
     
@@ -2792,7 +3097,8 @@ const handlePrint = (title: string, contentHtml: string) => {
     const saved = await createOperation({ ...newOp, status: 'pending', reminderSent: false });
     if (!saved) return;
     setOperations(prev => prev.some(o => o.dbId === saved.dbId) ? prev : [...prev, saved]);
-    setNewOp({ patientName: '', patientPhone: '', patientPhone2: '', patientEmail: '', patientAge: undefined, doctorName: '', surgeryType: '', eyeSide: undefined, date: '', cost: 0, notes: '', contractingCompanyId: undefined }); alert('تمت إضافة العملية بنجاح');
+    resetOpFormState();
+    alert('تمت إضافة العملية بنجاح');
   };
 
   const handleSaveOpEdit = async () => {
@@ -2800,8 +3106,9 @@ const handlePrint = (title: string, contentHtml: string) => {
     if (!validateOperationInput()) return;
     const target = operations.find(o => o.id === editingOpId);
     if (target?.dbId && !(await updateOperation(target.dbId, newOp))) return;
-    setOperations(prev => prev.map(o => o.id === editingOpId ? { ...o, patientName: newOp.patientName, patientPhone: newOp.patientPhone, patientPhone2: newOp.patientPhone2, patientEmail: newOp.patientEmail, patientAge: newOp.patientAge, doctorName: newOp.doctorName, surgeryType: newOp.surgeryType, eyeSide: newOp.eyeSide, date: newOp.date, cost: newOp.cost, notes: newOp.notes, contractingCompanyId: newOp.contractingCompanyId } : o));
-    setEditingOpId(null); setNewOp({ patientName: '', patientPhone: '', patientPhone2: '', patientEmail: '', patientAge: undefined, doctorName: '', surgeryType: '', eyeSide: undefined, date: '', cost: 0, notes: '', contractingCompanyId: undefined }); alert('تم تحديث بيانات العملية بنجاح');
+    setOperations(prev => prev.map(o => o.id === editingOpId ? { ...o, patientId: newOp.patientId, patientName: newOp.patientName, patientPhone: newOp.patientPhone, patientPhone2: newOp.patientPhone2, patientEmail: newOp.patientEmail, patientAge: newOp.patientAge, doctorName: newOp.doctorName, surgeryType: newOp.surgeryType, eyeSide: newOp.eyeSide, date: newOp.date, cost: newOp.cost, notes: newOp.notes, contractingCompanyId: newOp.contractingCompanyId } : o));
+    resetOpFormState();
+    alert('تم تحديث بيانات العملية بنجاح');
   };
 
   const handleToggleOpStatus = async (id: number, status: 'confirmed' | 'cancelled' | 'pending') => {
@@ -2810,7 +3117,56 @@ const handlePrint = (title: string, contentHtml: string) => {
     setOperations(prev => prev.map(op => op.id === id ? { ...op, status } : op));
   };
 
-  const handleStartEditOp = (op: Operation) => { setEditingOpId(op.id); setNewOp({ patientName: op.patientName, patientPhone: op.patientPhone || '', patientPhone2: op.patientPhone2 || '', patientEmail: op.patientEmail || '', patientAge: op.patientAge, doctorName: op.doctorName, surgeryType: op.surgeryType, eyeSide: op.eyeSide, date: op.date, cost: op.cost, notes: op.notes || '', contractingCompanyId: op.contractingCompanyId }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const handleStartEditOp = (op: Operation) => {
+    if (opLookupTimerRef.current) clearTimeout(opLookupTimerRef.current);
+    opLookupSeqRef.current += 1;
+    setEditingOpId(op.id);
+    setShowOpPatientDropdown(false);
+    setOpPatientSearchResults([]);
+    setOpPatientLookupError('');
+
+    const cachedPatient = op.patientId ? linkedPatientsById[op.patientId] : undefined;
+    if (!op.patientId) {
+      legacyUnlinkedOpSnapshotRef.current = {
+        patientName: op.patientName,
+        patientPhone: op.patientPhone || '',
+        patientPhone2: op.patientPhone2 || '',
+        patientEmail: op.patientEmail || '',
+        patientAge: op.patientAge,
+      };
+      setLinkedOpPatient(null);
+      setOpPatientCode('');
+      setOpPatientLookupStatus('idle');
+      setNewOp({ patientId: undefined, patientName: op.patientName, patientPhone: op.patientPhone || '', patientPhone2: op.patientPhone2 || '', patientEmail: op.patientEmail || '', patientAge: op.patientAge, doctorName: op.doctorName, surgeryType: op.surgeryType, eyeSide: op.eyeSide, date: op.date, cost: op.cost, notes: op.notes || '', contractingCompanyId: op.contractingCompanyId });
+    } else if (cachedPatient) {
+      legacyUnlinkedOpSnapshotRef.current = null;
+      setLinkedOpPatient(cachedPatient);
+      setOpPatientCode(cachedPatient.fileNumber || cachedPatient.mrn || '');
+      setOpPatientLookupStatus('found');
+      setNewOp({ patientId: cachedPatient.id, patientName: cachedPatient.fullName, patientPhone: cachedPatient.phone, patientPhone2: cachedPatient.phone2 || '', patientEmail: cachedPatient.email || '', patientAge: cachedPatient.resolvedAge ?? op.patientAge, doctorName: op.doctorName, surgeryType: op.surgeryType, eyeSide: op.eyeSide, date: op.date, cost: op.cost, notes: op.notes || '', contractingCompanyId: op.contractingCompanyId });
+    } else {
+      legacyUnlinkedOpSnapshotRef.current = null;
+      setLinkedOpPatient(null);
+      setOpPatientCode('');
+      setOpPatientLookupStatus('loading');
+      setNewOp({ patientId: op.patientId, patientName: op.patientName, patientPhone: op.patientPhone || '', patientPhone2: op.patientPhone2 || '', patientEmail: op.patientEmail || '', patientAge: op.patientAge, doctorName: op.doctorName, surgeryType: op.surgeryType, eyeSide: op.eyeSide, date: op.date, cost: op.cost, notes: op.notes || '', contractingCompanyId: op.contractingCompanyId });
+      if (canLookupOpPatient) {
+        const seq = ++opLookupSeqRef.current;
+        void getPatientsDemographicsByIds([op.patientId]).then((map) => {
+          if (seq !== opLookupSeqRef.current) return;
+          const fetched = op.patientId ? map[op.patientId] : undefined;
+          if (fetched) {
+            applyLinkedOpPatient(fetched);
+          } else {
+            setOpPatientLookupStatus('idle');
+          }
+        });
+      } else {
+        setOpPatientLookupStatus('idle');
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   
   const handleExportData = () => { void downloadFullBackup(backupFileName); };
   const handleImportData = (e: React.ChangeEvent<HTMLInputElement>) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void restoreFromFile(file); };
@@ -2872,15 +3228,36 @@ const handlePrint = (title: string, contentHtml: string) => {
   });
 
   const filteredOperations = operations.filter(op => { 
+    const resolved = resolveOperationDisplayDemographics(op, linkedPatientsById);
     let matches = true; 
     if (opFilterDoctor) matches = matches && op.doctorName === opFilterDoctor; 
     if (opFilterService) matches = matches && op.surgeryType === opFilterService; 
     if (opFilterStatus) matches = matches && op.status === opFilterStatus; 
     if (opFilterStart) matches = matches && op.date >= opFilterStart; 
     if (opFilterEnd) matches = matches && op.date <= opFilterEnd; 
-    if (opFilterContracting) matches = matches && op.contractingCompanyId === Number(opFilterContracting); // Added filter
-    if (opSearchName) matches = matches && op.patientName.toLowerCase().includes(opSearchName.toLowerCase()); 
-    if (opSearchPhone) matches = matches && !!((op.patientPhone && op.patientPhone.includes(opSearchPhone)) || (op.patientPhone2 && op.patientPhone2.includes(opSearchPhone)));
+    if (opFilterContracting) {
+      matches =
+        matches &&
+        (Number(opFilterContracting) === -1
+          ? !op.contractingCompanyId
+          : op.contractingCompanyId === Number(opFilterContracting));
+    }
+    if (opSearchName) {
+      const q = opSearchName.trim().toLowerCase();
+      matches =
+        matches &&
+        (resolved.patientName.toLowerCase().includes(q) ||
+          op.patientName.toLowerCase().includes(q) ||
+          Boolean(resolved.patientCode && resolved.patientCode.toLowerCase().includes(q)));
+    }
+    if (opSearchPhone) {
+      matches =
+        matches &&
+        Boolean(
+          (resolved.patientPhone && resolved.patientPhone.includes(opSearchPhone)) ||
+            (resolved.patientPhone2 && resolved.patientPhone2.includes(opSearchPhone)),
+        );
+    }
     return matches; 
   }).sort((a, b) => b.date.localeCompare(a.date));
 
@@ -2895,7 +3272,17 @@ const handlePrint = (title: string, contentHtml: string) => {
 
   const getDoctorStats = () => doctors.map(doc => { const bookingsCount = allBookings.filter(b => b.doctorId === doc.id && (!reportStart || b.date >= reportStart) && (!reportEnd || b.date <= reportEnd) && b.status === 'confirmed').length; const operationsCount = operations.filter(op => op.doctorName === doc.name && (!reportStart || op.date >= reportStart) && (!reportEnd || op.date <= reportEnd) && op.status === 'confirmed').length; return { ...doc, bookingsCount, operationsCount, total: bookingsCount + operationsCount }; }).sort((a,b) => { if (reportSortBy === 'bookings') return b.bookingsCount - a.bookingsCount; if (reportSortBy === 'operations') return b.operationsCount - a.operationsCount; return b.total - a.total; });
   const doctorStats = getDoctorStats(); const top5Doctors = doctorStats.slice(0, 5); const maxStatValue = Math.max(...doctorStats.map(d => d.total), 1);
-  const tabClass = (id: string) => `w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all duration-200 ${activeTab === id ? 'bg-[#087F8C] text-white shadow-[0_8px_20px_-6px_rgba(8,127,140,0.45)] translate-x-0.5' : 'bg-transparent text-[#718394] hover:bg-[#F5FAFC] hover:text-[#087F8C]'}`;
+  const tabClass = (id: string) => {
+    const alertClass = activeTab !== id ? SIDEBAR_ALERT_CLASSES[id as AlertableSidebarSection] : undefined;
+    const hasAlert = activeTab !== id && Boolean(sidebarAlerts[id as AlertableSidebarSection]);
+    const toneClass =
+      activeTab === id
+        ? 'bg-[#087F8C] text-white shadow-[0_8px_20px_-6px_rgba(8,127,140,0.45)] translate-x-0.5'
+        : hasAlert && alertClass
+          ? alertClass
+          : 'bg-transparent text-[#718394] hover:bg-[#F5FAFC] hover:text-[#087F8C]';
+    return `w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all duration-200 ${toneClass}`;
+  };
   const inputClass = "w-full bg-white border border-[#DFEAF0] rounded-xl p-3 text-[#172B3A] focus:ring-2 focus:ring-[#25B8C7]/25 focus:border-[#087F8C] focus:outline-hidden transition-all font-medium";
   const cardClass = "bg-white p-6 md:p-8 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]";
   
@@ -3142,33 +3529,40 @@ const handlePrint = (title: string, contentHtml: string) => {
                           onSubmitBooking={onCreateStaffBooking}
                         />
 
-                        <PatientManagementModal
-                          isOpen={isPatientModalOpen}
-                          initialMode={patientModalMode}
-                          initialPatient={selectedPatientForProfile}
-                          onClose={() => { setIsPatientModalOpen(false); setSelectedPatientForProfile(null); }}
-                          currentUser={currentUser}
-                          actor={{ userId: currentUserUuid, name: currentUser.name }}
-                          bookings={allBookings}
-                          operations={operations}
-                          inputClass={inputClass}
-                          onCreateBookingForPatient={(patient) => {
-                            setIsPatientModalOpen(false);
-                            setStaffBookingPrefillPatient(patient);
-                            setIsStaffBookingOpen(true);
-                          }}
-                          onOpenEmr={(patient) => {
-                            setIsPatientModalOpen(false);
-                            setEmrTargetContext({
-                              patientId: patient.id,
-                              patientPhone: patient.phone,
-                              patientName: patient.fullName,
-                            });
-                            setActiveTab('emr');
-                          }}
-                        />
                     </div>
                 )}
+                <PatientManagementModal
+                  isOpen={isPatientModalOpen}
+                  initialMode={patientModalMode}
+                  initialPatient={selectedPatientForProfile}
+                  onClose={() => { setIsPatientModalOpen(false); setSelectedPatientForProfile(null); }}
+                  currentUser={currentUser}
+                  actor={{ userId: currentUserUuid, name: currentUser.name }}
+                  bookings={allBookings}
+                  operations={operations}
+                  inputClass={inputClass}
+                  onPatientSaved={(patient) => {
+                    const demo = patientRecordToDemographic(patient);
+                    setLinkedPatientsById((prev) => ({ ...prev, [demo.id]: demo }));
+                    if (linkedOpPatient?.id === demo.id || newOp.patientId === demo.id) {
+                      applyLinkedOpPatient(demo);
+                    }
+                  }}
+                  onCreateBookingForPatient={(patient) => {
+                    setIsPatientModalOpen(false);
+                    setStaffBookingPrefillPatient(patient);
+                    setIsStaffBookingOpen(true);
+                  }}
+                  onOpenEmr={(patient) => {
+                    setIsPatientModalOpen(false);
+                    setEmrTargetContext({
+                      patientId: patient.id,
+                      patientPhone: patient.phone,
+                      patientName: patient.fullName,
+                    });
+                    setActiveTab('emr');
+                  }}
+                />
                 {activeTab === 'users' && (
                   <div className="space-y-8 animate-in fade-in duration-300">
                     {/* Staff Management from Supabase */}
@@ -3598,8 +3992,12 @@ const handlePrint = (title: string, contentHtml: string) => {
                     onPrintReport={handlePrint}
                     onCreateLinkedOperation={async (opInput) => {
                       const saved = await createOperation({
+                        patientId: opInput.patientId,
                         patientName: opInput.patientName,
                         patientPhone: opInput.patientPhone,
+                        patientPhone2: opInput.patientPhone2,
+                        patientEmail: opInput.patientEmail,
+                        patientAge: opInput.patientAge,
                         doctorName: opInput.doctorName,
                         surgeryType: opInput.surgeryType,
                         eyeSide: opInput.eyeSide,
@@ -3762,10 +4160,174 @@ const handlePrint = (title: string, contentHtml: string) => {
                      <div className={cardClass}>
                         <h3 className="text-xl font-black text-[#172B3A] mb-6 flex items-center gap-2">{editingOpId ? <Edit2 size={22} className="text-[#087F8C]"/> : <Plus size={22} className="text-[#087F8C]"/>} {editingOpId ? 'تعديل سجل عملية' : 'تسجيل عملية جراحية جديدة'}</h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">اسم المريض</label><input type="text" value={newOp.patientName} onChange={e => setNewOp({...newOp, patientName: e.target.value})} className={inputClass} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف</label><input type="text" value={newOp.patientPhone} onChange={e => setNewOp({...newOp, patientPhone: e.target.value})} className={`${inputClass} fv-num`} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف 2 (اختياري)</label><input type="text" value={newOp.patientPhone2 || ''} onChange={e => setNewOp({...newOp, patientPhone2: e.target.value})} className={`${inputClass} fv-num`} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">السن</label><input type="number" min={1} max={120} value={newOp.patientAge ?? ''} onChange={e => setNewOp({...newOp, patientAge: e.target.value ? Number(e.target.value) : undefined})} className={`${inputClass} fv-num`} placeholder="السن" /></div>
+                           {canLookupOpPatient && (
+                             <div className="relative">
+                               <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                                 كود المريض (رقم الملف / MRN)
+                               </label>
+                               <div className="relative flex items-center">
+                                 <input
+                                   type="text"
+                                   value={opPatientCode}
+                                   onChange={(e) => handleOpPatientCodeChange(e.target.value)}
+                                   onFocus={() => {
+                                     if (!linkedOpPatient && canLookupOpPatient) {
+                                       setShowOpPatientDropdown(true);
+                                       void searchPatientsDemographicsForOperations(opPatientCode, 10).then(setOpPatientSearchResults);
+                                     }
+                                   }}
+                                   onBlur={() => {
+                                     setTimeout(() => setShowOpPatientDropdown(false), 180);
+                                   }}
+                                   onKeyDown={(e) => {
+                                     if (e.key === 'Enter') {
+                                       e.preventDefault();
+                                       void runOpPatientCodeLookup(opPatientCode, true);
+                                     } else if (e.key === 'Escape') {
+                                       setShowOpPatientDropdown(false);
+                                     }
+                                   }}
+                                   className={`${inputClass} fv-mono pl-16 ${opPatientLookupStatus === 'not_found' || opPatientLookupStatus === 'error' ? 'border-red-300 focus:border-red-500' : linkedOpPatient ? 'border-emerald-300 bg-[#F5FAFC]' : ''}`}
+                                   placeholder="مثال: PAT-2026-123456 أو ابحث..."
+                                   autoComplete="off"
+                                 />
+                                 <div className="absolute left-2 flex items-center gap-1">
+                                   {(opPatientCode || linkedOpPatient) && (
+                                     <button
+                                       type="button"
+                                       onClick={clearLinkedOpPatient}
+                                       className="p-1.5 text-[#718394] hover:text-red-600 rounded-lg transition-colors"
+                                       title="مسح / فك ربط المريض"
+                                     >
+                                       <X size={14} />
+                                     </button>
+                                   )}
+                                   <button
+                                     type="button"
+                                     onClick={() => void runOpPatientCodeLookup(opPatientCode, true)}
+                                     className="p-1.5 text-[#087F8C] hover:bg-[#087F8C]/10 rounded-lg transition-colors"
+                                     title="استدعاء بيانات المريض"
+                                   >
+                                     <Search size={14} />
+                                   </button>
+                                 </div>
+                               </div>
+                               {showOpPatientDropdown && !linkedOpPatient && opPatientSearchResults.length > 0 && (
+                                 <div className="absolute z-30 right-0 left-0 mt-1.5 bg-white border border-[#DFEAF0] rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-[#DFEAF0]/60">
+                                   {opPatientSearchResults.map((p) => (
+                                     <button
+                                       key={p.id}
+                                       type="button"
+                                       onMouseDown={(e) => {
+                                         e.preventDefault();
+                                         applyLinkedOpPatient(p);
+                                       }}
+                                       className="w-full text-right px-3 py-2.5 hover:bg-[#F5FAFC] transition-colors flex items-center justify-between gap-2"
+                                     >
+                                       <div className="min-w-0">
+                                         <div className="text-xs font-bold text-[#172B3A] truncate">{p.fullName}</div>
+                                         <div className="text-[10px] text-[#718394] fv-num truncate" dir="ltr">
+                                           {p.phone}
+                                           {p.fullAddress ? ` • ${p.fullAddress}` : ''}
+                                         </div>
+                                       </div>
+                                       <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] font-black fv-mono">
+                                         {p.fileNumber}
+                                       </span>
+                                     </button>
+                                   ))}
+                                 </div>
+                               )}
+                               {opPatientLookupStatus === 'loading' && (
+                                 <p className="text-[11px] text-[#087F8C] font-bold mt-1">جاري البحث عن بيانات المريض...</p>
+                               )}
+                               {(opPatientLookupStatus === 'not_found' || opPatientLookupStatus === 'error') && opPatientLookupError && (
+                                 <p className="text-[11px] text-red-600 font-bold mt-1">{opPatientLookupError}</p>
+                               )}
+                               {editingOpId && !newOp.patientId && !opPatientCode && (
+                                 <p className="text-[10px] text-[#718394] font-medium mt-1">
+                                   سجل سابق غير مرتبط بملف مريض — يمكنك إدخال كود المريض لربطه دون فقدان البيانات.
+                                 </p>
+                               )}
+                             </div>
+                           )}
+                           {linkedOpPatient && (
+                             <div className="md:col-span-2 lg:col-span-3 bg-[#F5FAFC] border border-[#087F8C]/25 rounded-xl p-4">
+                               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                 <div className="flex items-center gap-2 text-xs font-black text-[#087F8C]">
+                                   <CheckCircle size={15} />
+                                   <span>تم الربط بملف المريض</span>
+                                   <span className="px-2 py-0.5 rounded-md bg-[#087F8C]/10 text-[#087F8C] text-[10px] fv-mono">
+                                     {linkedOpPatient.fileNumber}
+                                   </span>
+                                   <span className="text-[10px] font-bold text-[#718394] flex items-center gap-1">
+                                     <Lock size={11} /> للعرض فقط
+                                   </span>
+                                 </div>
+                                 <div className="flex flex-wrap items-center gap-2">
+                                   {hasPatientPermission(currentUser, 'patients_edit') && (
+                                     <button
+                                       type="button"
+                                       onClick={() => void openPatientProfileById(linkedOpPatient.id)}
+                                       className="text-[11px] font-bold text-[#1769AA] hover:underline flex items-center gap-1"
+                                     >
+                                       <Edit2 size={12} /> تعديل بيانات المريض
+                                     </button>
+                                   )}
+                                   {hasEmrPermission(currentUser, 'emr_view') && (
+                                     <button
+                                       type="button"
+                                       onClick={() => {
+                                         setEmrTargetContext({
+                                           patientId: linkedOpPatient.id,
+                                           patientPhone: linkedOpPatient.phone,
+                                           patientName: linkedOpPatient.fullName,
+                                         });
+                                         setActiveTab('emr');
+                                       }}
+                                       className="text-[11px] font-bold text-[#087F8C] hover:underline flex items-center gap-1"
+                                     >
+                                       <Stethoscope size={12} /> فتح الملف الطبي
+                                     </button>
+                                   )}
+                                   <button
+                                     type="button"
+                                     onClick={clearLinkedOpPatient}
+                                     className="text-[11px] font-bold text-red-600 hover:underline flex items-center gap-1"
+                                   >
+                                     <X size={12} /> فك الربط
+                                   </button>
+                                 </div>
+                               </div>
+                               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                                 <div>
+                                   <span className="text-[10px] font-bold text-[#718394] block">الاسم الكامل</span>
+                                   <span className="font-bold text-[#172B3A]">{linkedOpPatient.fullName}</span>
+                                 </div>
+                                 <div>
+                                   <span className="text-[10px] font-bold text-[#718394] block">رقم الهاتف</span>
+                                   <span className="font-bold text-[#172B3A] fv-num" dir="ltr">
+                                     {linkedOpPatient.phone}
+                                     {linkedOpPatient.phone2 ? ` / ${linkedOpPatient.phone2}` : ''}
+                                   </span>
+                                 </div>
+                                 <div>
+                                   <span className="text-[10px] font-bold text-[#718394] block">العنوان الكامل</span>
+                                   <span className="font-bold text-[#172B3A]">{linkedOpPatient.fullAddress || 'غير مسجل'}</span>
+                                 </div>
+                                 <div>
+                                   <span className="text-[10px] font-bold text-[#718394] block">السن</span>
+                                   <span className="font-bold text-[#172B3A] fv-num">
+                                     {linkedOpPatient.resolvedAge !== undefined ? `${linkedOpPatient.resolvedAge} سنة` : 'غير مسجل'}
+                                   </span>
+                                 </div>
+                               </div>
+                             </div>
+                           )}
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">اسم المريض</label><input type="text" value={newOp.patientName} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientName: e.target.value})} className={`${inputClass} ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} /></div>
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف</label><input type="text" value={newOp.patientPhone} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientPhone: e.target.value})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} /></div>
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف 2 (اختياري)</label><input type="text" value={newOp.patientPhone2 || ''} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientPhone2: e.target.value})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} /></div>
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">السن</label><input type="number" min={linkedOpPatient ? 0 : 1} max={130} value={newOp.patientAge ?? ''} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientAge: e.target.value ? Number(e.target.value) : undefined})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} placeholder="السن" /></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">الطبيب الجراح</label><select value={newOp.doctorName} onChange={e => setNewOp({...newOp, doctorName: e.target.value})} className={inputClass}><option value="">اختر الطبيب</option>{doctors.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}</select></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">نوع العملية</label><input type="text" value={newOp.surgeryType} onChange={e => setNewOp({...newOp, surgeryType: e.target.value})} className={inputClass} placeholder="مياه بيضاء، ليزك..." /></div>
                            <div>
@@ -3801,7 +4363,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                         </div>
                         <div className="mt-8 flex gap-3">
                            <button onClick={editingOpId ? handleSaveOpEdit : handleAddOp} className="fv-btn-primary text-white font-bold py-3 px-8 rounded-xl flex items-center gap-2 cursor-pointer">{editingOpId ? 'حفظ التعديلات' : 'تسجيل العملية'}</button>
-                           {editingOpId && <button onClick={() => { setEditingOpId(null); setNewOp({ patientName: '', patientPhone: '', patientPhone2: '', patientEmail: '', patientAge: undefined, doctorName: '', surgeryType: '', eyeSide: undefined, date: '', cost: 0, notes: '', contractingCompanyId: undefined }); }} className="bg-[#F5FAFC] text-[#718394] border border-[#DFEAF0] font-bold py-3 px-8 rounded-xl hover:text-[#172B3A] cursor-pointer">إلغاء</button>}
+                           {editingOpId && <button onClick={resetOpFormState} className="bg-[#F5FAFC] text-[#718394] border border-[#DFEAF0] font-bold py-3 px-8 rounded-xl hover:text-[#172B3A] cursor-pointer">إلغاء</button>}
                         </div>
                      </div>
                      <div className={cardClass}>
@@ -3830,25 +4392,38 @@ const handlePrint = (title: string, contentHtml: string) => {
                                   <option value="cancelled">ملغاة</option>
                               </select>
 
-                              <input type="text" placeholder="بحث باسم المريض..." value={opSearchName} onChange={e => setOpSearchName(e.target.value)} className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl p-2 text-xs font-bold text-[#172B3A] outline-hidden focus:border-[#087F8C] w-36" />
+                              <input type="text" placeholder="بحث بالاسم أو الكود..." value={opSearchName} onChange={e => setOpSearchName(e.target.value)} className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl p-2 text-xs font-bold text-[#172B3A] outline-hidden focus:border-[#087F8C] w-36" />
                               
-                              <button onClick={() => handlePrint('تقرير سجل العمليات', `<table><thead><tr><th>المريض</th><th>الهواتف</th><th>العملية</th><th>العين</th><th>جهة التعاقد</th><th>الطبيب</th><th>التاريخ</th><th>التكلفة</th><th>الحالة</th></tr></thead><tbody>${filteredOperations.map(op => {
+                              <button onClick={() => {
+                                const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+                                handlePrint('تقرير سجل العمليات', `<table><thead><tr><th>كود المريض</th><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>العملية</th><th>العين</th><th>جهة التعاقد</th><th>الطبيب</th><th>التاريخ</th><th>التكلفة</th><th>الحالة</th></tr></thead><tbody>${filteredOperations.map(op => {
+                                  const resolved = resolveOperationDisplayDemographics(op, linkedPatientsById);
                                   const company = contractingList.find(c => c.id === op.contractingCompanyId);
-                                  return `<tr><td>${op.patientName}</td><td>${op.patientPhone} ${op.patientPhone2 ? '/ ' + op.patientPhone2 : ''}</td><td>${op.surgeryType}</td><td>${op.eyeSide ? EYE_SIDE_LABELS[op.eyeSide] : '-'}</td><td>${company ? company.name : 'حساب خاص'}</td><td>${op.doctorName}</td><td>${op.date}</td><td>${op.cost}</td><td>${op.status === 'confirmed' ? 'ناجحة' : op.status === 'cancelled' ? 'ملغاة' : 'مجدولة'}</td></tr>`;
-                              }).join('')}</tbody></table>`)} className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] p-2 rounded-xl hover:bg-[#087F8C]/10 cursor-pointer transition-colors" title="طباعة السجل"><Printer size={18}/></button>
+                                  return `<tr><td>${esc(resolved.patientCode || '-')}</td><td>${esc(resolved.patientName)}</td><td>${esc(resolved.patientPhone)}${resolved.patientPhone2 ? ' / ' + esc(resolved.patientPhone2) : ''}</td><td>${esc(resolved.patientAddress || '-')}</td><td>${esc(op.surgeryType)}</td><td>${op.eyeSide ? EYE_SIDE_LABELS[op.eyeSide] : '-'}</td><td>${esc(company ? company.name : 'حساب خاص')}</td><td>${esc(op.doctorName)}</td><td>${esc(op.date)}</td><td>${esc(op.cost)}</td><td>${op.status === 'confirmed' ? 'ناجحة' : op.status === 'cancelled' ? 'ملغاة' : 'مجدولة'}</td></tr>`;
+                                }).join('')}</tbody></table>`);
+                              }} className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] p-2 rounded-xl hover:bg-[#087F8C]/10 cursor-pointer transition-colors" title="طباعة السجل"><Printer size={18}/></button>
                            </div>
                         </div>
                         <div className="overflow-x-auto rounded-2xl border border-[#DFEAF0]">
                            <table className="w-full text-right">
                               <thead className="bg-[#F5FAFC] text-[#718394] text-xs font-bold border-b border-[#DFEAF0]"><tr><th className="p-3.5">المريض / التعاقد</th><th className="p-3.5">العملية</th><th className="p-3.5">الطبيب</th><th className="p-3.5">التاريخ</th><th className="p-3.5">الحالة</th><th className="p-3.5 text-center">إجراءات</th></tr></thead>
                               <tbody className="divide-y divide-[#DFEAF0]/70">
-                                 {filteredOperations.map(op => (
+                                 {filteredOperations.map(op => {
+                                    const resolved = resolveOperationDisplayDemographics(op, linkedPatientsById);
+                                    return (
                                     <tr key={op.id} className="hover:bg-[#F5FAFC] transition-colors">
                                        <td className="p-3.5 font-bold text-[#172B3A]">
-                                         <div>{op.patientName}</div>
+                                         <div className="flex flex-wrap items-center gap-1.5">
+                                           <span>{resolved.patientName}</span>
+                                           {resolved.patientCode && (
+                                             <span className="px-2 py-0.5 bg-[#087F8C]/10 text-[#087F8C] rounded-md text-[10px] font-black fv-mono">
+                                               {resolved.patientCode}
+                                             </span>
+                                           )}
+                                         </div>
                                          <div className="flex flex-wrap gap-2 items-center mt-1">
-                                            <span className="text-[11px] text-[#718394] font-medium fv-mono" dir="ltr">{op.patientPhone}</span>
-                                            {op.patientAge ? <span className="text-[11px] text-[#718394] font-medium fv-num">({op.patientAge} سنة)</span> : null}
+                                            <span className="text-[11px] text-[#718394] font-medium fv-mono" dir="ltr">{resolved.patientPhone}</span>
+                                            {resolved.patientAge !== undefined ? <span className="text-[11px] text-[#718394] font-medium fv-num">({resolved.patientAge} سنة)</span> : null}
                                             {op.contractingCompanyId ? (
                                                 <span className="px-2 py-0.5 bg-[#087F8C]/10 text-[#087F8C] rounded-md text-[10px] font-black border border-[#087F8C]/20">
                                                     {contractingList.find(c => c.id === op.contractingCompanyId)?.name || 'تعاقد'}
@@ -3857,6 +4432,9 @@ const handlePrint = (title: string, contentHtml: string) => {
                                                 <span className="px-2 py-0.5 bg-[#F5FAFC] text-[#718394] rounded-md text-[10px] font-bold border border-[#DFEAF0]">حساب خاص</span>
                                             )}
                                          </div>
+                                         {resolved.patientAddress && (
+                                           <div className="text-[10px] text-[#718394] font-medium mt-0.5">{resolved.patientAddress}</div>
+                                         )}
                                        </td>
                                        <td className="p-3.5 text-sm font-bold text-[#087F8C]">
                                          <div>{op.surgeryType}</div>
@@ -3874,8 +4452,9 @@ const handlePrint = (title: string, contentHtml: string) => {
                                             <button
                                               onClick={() => {
                                                 setEmrTargetContext({
-                                                  patientPhone: op.patientPhone,
-                                                  patientName: op.patientName,
+                                                  patientId: op.patientId,
+                                                  patientPhone: resolved.patientPhone,
+                                                  patientName: resolved.patientName,
                                                   operationId: op.dbId,
                                                   doctorName: op.doctorName,
                                                   visitDate: op.date,
@@ -3894,7 +4473,8 @@ const handlePrint = (title: string, contentHtml: string) => {
                                           {currentUser.role === 'admin' && (<button onClick={() => setDeletingOpIdModal(op.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors" title="حذف"><Trash2 size={16}/></button>)}
                                        </td>
                                     </tr>
-                                 ))}
+                                    );
+                                 })}
                               </tbody>
                            </table>
                         </div>

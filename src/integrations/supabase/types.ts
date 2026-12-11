@@ -840,10 +840,12 @@ export type Database = {
           created_at: string
           date: string
           doctor_name: string
+          eye_side: string | null
           id: string
           notes: string | null
           patient_age: number | null
           patient_email: string | null
+          patient_id: string | null
           patient_name: string
           patient_phone: string
           patient_phone2: string | null
@@ -858,10 +860,12 @@ export type Database = {
           created_at?: string
           date: string
           doctor_name: string
+          eye_side?: string | null
           id?: string
           notes?: string | null
           patient_age?: number | null
           patient_email?: string | null
+          patient_id?: string | null
           patient_name: string
           patient_phone: string
           patient_phone2?: string | null
@@ -876,10 +880,12 @@ export type Database = {
           created_at?: string
           date?: string
           doctor_name?: string
+          eye_side?: string | null
           id?: string
           notes?: string | null
           patient_age?: number | null
           patient_email?: string | null
+          patient_id?: string | null
           patient_name?: string
           patient_phone?: string
           patient_phone2?: string | null

@@ -17,6 +17,7 @@ import {
 import { toast } from 'sonner';
 import { withMinSpin } from '@/lib/refreshSpin';
 import { EGYPT_CENTERS } from './egyptData';
+import { operationBelongsToPatient } from './operationsPatientLink';
 import {
   isValidEgyptianPhone,
   normalizePhone,
@@ -67,6 +68,7 @@ export interface PatientModalBookingItem {
 
 export interface PatientModalOperationItem {
   id: number;
+  patientId?: string;
   patientName: string;
   patientPhone: string;
   doctorName: string;
@@ -239,8 +241,7 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
 
   const patientOperations = useMemo(() => {
     if (!selectedPatient || !canViewHistory) return [];
-    const normP = normalizePhone(selectedPatient.phone);
-    return operations.filter((op) => normalizePhone(op.patientPhone) === normP);
+    return operations.filter((op) => operationBelongsToPatient(op, selectedPatient));
   }, [selectedPatient, operations, canViewHistory]);
 
   const patientAccountingSummary = useMemo(() => {

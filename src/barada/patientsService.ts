@@ -11,6 +11,7 @@ export interface PatientRecord {
   nationalId?: string;
   email?: string;
   age?: number;
+  dateOfBirth?: string;
   governorate?: string;
   center?: string;
   address?: string;
@@ -43,6 +44,64 @@ export interface StaffActor {
   name: string;
 }
 
+export const DEFAULT_MEDICAL_CODE_PREFIX = 'PAT';
+export const DEFAULT_MEDICAL_CODE_START_NUMBER = 1001;
+
+const ARABIC_NUMERALS_RE = /[٠-٩۰-۹]/g;
+const toAsciiNums = (value: string): string =>
+  value.replace(ARABIC_NUMERALS_RE, (ch) => {
+    const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(ch);
+    if (ar >= 0) return String(ar);
+    const fa = '۰۱۲۳۴۵۶۷۸۹'.indexOf(ch);
+    return fa >= 0 ? String(fa) : ch;
+  });
+
+export function normalizeMedicalCodePrefix(rawPrefix?: string | null): string {
+  if (rawPrefix === undefined || rawPrefix === null) return DEFAULT_MEDICAL_CODE_PREFIX;
+  return toAsciiNums(String(rawPrefix))
+    .trim()
+    .replace(/[^A-Za-z0-9_/-]/g, '')
+    .slice(0, 16)
+    .toUpperCase();
+}
+
+export function normalizeMedicalCodeStartNumber(rawValue?: number | string | null): number {
+  const cleaned = typeof rawValue === 'string' ? toAsciiNums(rawValue).trim() : rawValue;
+  const parsed = Number(cleaned);
+  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_MEDICAL_CODE_START_NUMBER;
+  return Math.min(Math.floor(parsed), 999999999);
+}
+
+export function formatMedicalCode(
+  rawPrefix?: string | null,
+  rawNumber?: number | string | null,
+): string {
+  const prefix = normalizeMedicalCodePrefix(rawPrefix);
+  const num = normalizeMedicalCodeStartNumber(rawNumber);
+  if (!prefix) return String(num);
+  if (prefix.endsWith('-') || prefix.endsWith('_') || prefix.endsWith('/')) {
+    return `${prefix}${num}`;
+  }
+  return `${prefix}-${num}`;
+}
+
+export async function allocateNextMedicalCode(): Promise<string> {
+  const { data, error } = await (supabase as any).rpc('allocate_next_medical_code');
+  if (!error && typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+  const isMissingRpc =
+    error?.code === '42883' ||
+    error?.code === 'PGRST202' ||
+    /could not find the function/i.test(error?.message || '');
+  if (error && !isMissingRpc) {
+    if (error.code === '42501') {
+      throw new Error('ليس لديك صلاحية إنشاء كود طبي جديد');
+    }
+  }
+  return `PAT-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+}
+
 let erpSchemaEnsured = false;
 
 export async function ensureClinicErpSchemaReady(): Promise<void> {
@@ -64,6 +123,7 @@ export const mapPatientRow = (r: Record<string, unknown>): PatientRecord => ({
   nationalId: r.national_id ? String(r.national_id) : undefined,
   email: r.email ? String(r.email) : undefined,
   age: typeof r.age === 'number' ? r.age : r.age ? Number(r.age) : undefined,
+  dateOfBirth: r.date_of_birth ? String(r.date_of_birth) : undefined,
   governorate: r.governorate ? String(r.governorate) : undefined,
   center: r.center ? String(r.center) : undefined,
   address: r.address ? String(r.address) : undefined,
@@ -207,7 +267,7 @@ export async function savePatientRecord(
     return mapped;
   }
 
-  const fileNumber = `PAT-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+  const fileNumber = await allocateNextMedicalCode();
   const insertPayload = {
     id: crypto.randomUUID(),
     file_number: fileNumber,

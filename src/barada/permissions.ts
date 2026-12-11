@@ -137,6 +137,7 @@ export const EMR_PERMISSIONS: { id: string; label: string; group: string }[] = [
   { id: 'emr_view', label: 'عرض الملف الطبي الإلكتروني', group: 'الملف الطبي الإلكتروني' },
   { id: 'emr_create', label: 'إنشاء سجل وزيارة طبية جديدة', group: 'الملف الطبي الإلكتروني' },
   { id: 'emr_edit', label: 'تعديل بيانات الزيارة والملف الطبي', group: 'الملف الطبي الإلكتروني' },
+  { id: 'emr_delete', label: 'حذف الملف الطبي نهائياً', group: 'الملف الطبي الإلكتروني' },
   { id: 'emr_view_patient_history', label: 'عرض الخط الزمني والتاريخ الطبي للمريض', group: 'الملف الطبي الإلكتروني' },
   { id: 'emr_manage_medical_history', label: 'إدارة التاريخ المرضي والحساسية', group: 'الملف الطبي الإلكتروني' },
   { id: 'emr_manage_diagnoses', label: 'إدارة التشخيصات الطبية', group: 'الملف الطبي الإلكتروني' },
@@ -333,4 +334,21 @@ export function hasEmrPermission(user: PermissionUser, perm: string): boolean {
   const perms = user.permissions || [];
   return perms.includes(perm);
 }
+
+/**
+ * Allows looking up minimal patient demographics (name, phone, address, age) by Patient Code
+ * inside the Operations Log without granting access to clinical EMR data or patient editing.
+ */
+export function canLookupOperationPatientDemographics(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return (
+    perms.includes('manage_operations') ||
+    hasPatientPermission(user, 'patients_view') ||
+    hasPatientPermission(user, 'patients_search') ||
+    hasEmrPermission(user, 'emr_view')
+  );
+}
+
 

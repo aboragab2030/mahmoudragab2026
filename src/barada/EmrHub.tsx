@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BookOpen,
   CalendarDays,
   Download,
@@ -13,6 +14,7 @@ import {
   Settings,
   Stethoscope,
   TestTube2,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -31,6 +33,7 @@ import {
   type EmrOperationSummary,
 } from './EmrPatientFileView';
 import {
+  deletePatientMedicalFile,
   loadAllEmrCatalogs,
   loadEmrOverviewSummary,
   recordEmrAudit,
@@ -58,6 +61,7 @@ import {
   type StaffActor,
 } from './patientsService';
 import { hasEmrPermission, type PermissionUser } from './permissions';
+import { operationBelongsToPatient } from './operationsPatientLink';
 
 export interface EmrDeepLinkContext {
   patientId?: string;
@@ -83,8 +87,12 @@ interface EmrHubProps {
   inputClass: string;
   onPrintReport: (title: string, html: string) => void;
   onCreateLinkedOperation?: (opInput: {
+    patientId?: string;
     patientName: string;
     patientPhone: string;
+    patientPhone2?: string;
+    patientEmail?: string;
+    patientAge?: number;
     doctorName: string;
     surgeryType: string;
     eyeSide?: 'right' | 'left' | 'both';
@@ -115,6 +123,7 @@ export function EmrHub({
   );
 
   const canView = hasEmrPermission(currentUser, 'emr_view');
+  const canDelete = hasEmrPermission(currentUser, 'emr_delete');
   const canExport = hasEmrPermission(currentUser, 'emr_export');
   const canManageCatalogs =
     hasEmrPermission(currentUser, 'emr_manage_catalogs') ||
@@ -130,6 +139,9 @@ export function EmrHub({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null);
   const [activeContext, setActiveContext] = useState<EmrDeepLinkContext | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ patient: PatientRecord; mrn?: string } | null>(null);
+  const [deletePatientProfile, setDeletePatientProfile] = useState(true);
+  const [deletingFile, setDeletingFile] = useState(false);
 
   // Overview & worklist data
   const [totalRecords, setTotalRecords] = useState(0);
@@ -160,6 +172,8 @@ export function EmrHub({
     requireAllergyCheckOnPrescription: true,
     defaultIopMethod: 'goldmann',
     showClinicLogoOnPrint: true,
+    medicalCodePrefix: 'PAT',
+    medicalCodeNextNumber: 1001,
     customExamSchema: [],
     updatedAt: '',
   });
@@ -291,6 +305,91 @@ export function EmrHub({
     setActiveContext(ctx);
   };
 
+  const openDeleteModal = (patient: PatientRecord, mrn?: string) => {
+    if (!canDelete) return;
+    setDeletePatientProfile(true);
+    setDeleteTarget({ patient, mrn });
+  };
+
+  const handleConfirmDeleteMedicalFile = async () => {
+    if (!deleteTarget || deletingFile || !canDelete) return;
+    setDeletingFile(true);
+    try {
+      const targetId = deleteTarget.patient.id;
+      const result = await deletePatientMedicalFile(targetId, actor, { deletePatientProfile });
+      toast.success(
+        result.deletedPatientProfile
+          ? 'تم حذف الملف الطبي وبطاقة المريض بنجاح'
+          : 'تم حذف السجل الطبي للمريض بنجاح مع الإبقاء على بطاقة المريض',
+      );
+      setDeleteTarget(null);
+      if (selectedPatient?.id === targetId) {
+        setSelectedPatient(null);
+        setActiveContext(null);
+        onClearInitialContext?.();
+      }
+      await loadData(false);
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر حذف الملف الطبي');
+    } finally {
+      setDeletingFile(false);
+    }
+  };
+
+  const deleteConfirmationModal = deleteTarget ? (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#0B1F35]/65 backdrop-blur-xs animate-in fade-in duration-200">
+      <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 md:p-8 text-center border border-[#DFEAF0]">
+        <div className="w-16 h-16 bg-red-50 text-red-600 rounded-2xl border border-red-200 flex items-center justify-center mx-auto mb-5">
+          <AlertTriangle size={32} />
+        </div>
+        <h3 className="text-xl font-black text-[#172B3A] mb-2">تأكيد حذف الملف الطبي</h3>
+        <div className="bg-[#F5FAFC] p-4 rounded-2xl mb-4 border border-[#DFEAF0] text-right space-y-1">
+          <p className="text-xs text-[#718394] font-bold">هل أنت متأكد من حذف الملف الطبي للمريض:</p>
+          <p className="text-base font-black text-red-600">{deleteTarget.patient.fullName}</p>
+          <div className="text-xs font-bold text-[#172B3A] fv-mono" dir="ltr">
+            {deleteTarget.mrn || deleteTarget.patient.fileNumber}
+          </div>
+          {deleteTarget.patient.phone && (
+            <div className="text-xs text-[#718394] fv-num" dir="ltr">
+              {deleteTarget.patient.phone}
+            </div>
+          )}
+        </div>
+        <p className="text-xs text-[#718394] font-semibold mb-4 leading-relaxed text-right">
+          سيتم حذف كافة الزيارات السريرية والتشخيصات والقياسات والفحوصات والروشتات والمرفقات الطبية نهائياً، بينما تبقى سجلات الحجوزات والمدفوعات والعمليات محفوظة دون تأثر.
+        </p>
+        <label className="flex items-center gap-2 text-right text-xs font-bold text-[#172B3A] mb-6 cursor-pointer select-none bg-[#F5FAFC] px-3.5 py-2.5 rounded-xl border border-[#DFEAF0]">
+          <input
+            type="checkbox"
+            checked={deletePatientProfile}
+            onChange={(e) => setDeletePatientProfile(e.target.checked)}
+            disabled={deletingFile}
+            className="w-4 h-4 accent-red-600 rounded"
+          />
+          <span>حذف بطاقة المريض من قائمة الملفات أيضاً</span>
+        </label>
+        <div className="flex gap-3">
+          <button
+            type="button"
+            disabled={deletingFile}
+            onClick={() => void handleConfirmDeleteMedicalFile()}
+            className="flex-1 bg-red-600 text-white font-black py-3 rounded-xl hover:bg-red-700 disabled:opacity-60 transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Trash2 size={16} /> {deletingFile ? 'جاري الحذف...' : 'تأكيد الحذف'}
+          </button>
+          <button
+            type="button"
+            disabled={deletingFile}
+            onClick={() => setDeleteTarget(null)}
+            className="flex-1 bg-[#F5FAFC] text-[#718394] border border-[#DFEAF0] font-black py-3 rounded-xl hover:bg-white disabled:opacity-60 transition-all cursor-pointer"
+          >
+            تراجع
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   const handleExportSummary = async () => {
     if (!canExport) return;
     try {
@@ -349,51 +448,54 @@ export function EmrHub({
       return Boolean(bPhone && (bPhone === normPatientPhone || (normPatientPhone2 && bPhone === normPatientPhone2)));
     });
 
-    const patientOperations = operations.filter((op) => {
-      const opPhone = normalizePhone(op.patientPhone);
-      return Boolean(opPhone && (opPhone === normPatientPhone || (normPatientPhone2 && opPhone === normPatientPhone2)));
-    });
+    const patientOperations = operations.filter((op) =>
+      operationBelongsToPatient(op, selectedPatient),
+    );
 
     return (
-      <EmrPatientFileView
-        patient={selectedPatient}
-        currentUser={currentUser}
-        actor={actor}
-        doctors={doctors}
-        patientBookings={patientBookings}
-        patientOperations={patientOperations}
-        diagnosesCatalog={diagnoses}
-        investigationsCatalog={investigationsCatalog}
-        medicationsCatalog={medications}
-        proceduresCatalog={procedures}
-        noteTemplates={templates}
-        prescriptionTemplates={prescriptionTemplates}
-        anesthesiaOptions={anesthesiaOptions}
-        surgicalPresets={surgicalPresets}
-        emrSettings={emrSettings}
-        cardClass={cardClass}
-        inputClass={inputClass}
-        initialContext={
-          activeContext
-            ? {
-                bookingId: activeContext.bookingId,
-                operationId: activeContext.operationId,
-                doctorName: activeContext.doctorName,
-                visitDate: activeContext.visitDate,
-                encounterType: activeContext.encounterType,
-              }
-            : null
-        }
-        onBack={() => {
-          setSelectedPatient(null);
-          setActiveContext(null);
-          onClearInitialContext?.();
-          void loadData(false);
-        }}
-        onPrintReport={onPrintReport}
-        onCatalogUpdated={() => void loadData(false)}
-        onCreateLinkedOperation={onCreateLinkedOperation}
-      />
+      <>
+        <EmrPatientFileView
+          patient={selectedPatient}
+          currentUser={currentUser}
+          actor={actor}
+          doctors={doctors}
+          patientBookings={patientBookings}
+          patientOperations={patientOperations}
+          diagnosesCatalog={diagnoses}
+          investigationsCatalog={investigationsCatalog}
+          medicationsCatalog={medications}
+          proceduresCatalog={procedures}
+          noteTemplates={templates}
+          prescriptionTemplates={prescriptionTemplates}
+          anesthesiaOptions={anesthesiaOptions}
+          surgicalPresets={surgicalPresets}
+          emrSettings={emrSettings}
+          cardClass={cardClass}
+          inputClass={inputClass}
+          initialContext={
+            activeContext
+              ? {
+                  bookingId: activeContext.bookingId,
+                  operationId: activeContext.operationId,
+                  doctorName: activeContext.doctorName,
+                  visitDate: activeContext.visitDate,
+                  encounterType: activeContext.encounterType,
+                }
+              : null
+          }
+          onBack={() => {
+            setSelectedPatient(null);
+            setActiveContext(null);
+            onClearInitialContext?.();
+            void loadData(false);
+          }}
+          onRequestDelete={canDelete ? (mrn) => openDeleteModal(selectedPatient, mrn) : undefined}
+          onPrintReport={onPrintReport}
+          onCatalogUpdated={() => void loadData(false)}
+          onCreateLinkedOperation={onCreateLinkedOperation}
+        />
+        {deleteConfirmationModal}
+      </>
     );
   }
 
@@ -540,8 +642,8 @@ export function EmrHub({
                   const bCount = allBookings.filter(
                     (b) => b.patientId === p.id || (normP && normalizePhone(b.phone) === normP),
                   ).length;
-                  const opCount = operations.filter(
-                    (o) => normP && normalizePhone(o.patientPhone) === normP,
+                  const opCount = operations.filter((o) =>
+                    operationBelongsToPatient(o, p),
                   ).length;
                   return (
                     <div
@@ -741,8 +843,8 @@ export function EmrHub({
                     const bCount = allBookings.filter(
                       (b) => b.patientId === p.id || (normP && normalizePhone(b.phone) === normP),
                     ).length;
-                    const opCount = operations.filter(
-                      (o) => normP && normalizePhone(o.patientPhone) === normP,
+                    const opCount = operations.filter((o) =>
+                      operationBelongsToPatient(o, p),
                     ).length;
                     return (
                       <tr key={p.id} className="hover:bg-[#F5FAFC] transition-colors">
@@ -772,13 +874,25 @@ export function EmrHub({
                           )}
                         </td>
                         <td className="p-3.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => openPatientEmr(p)}
-                            className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <FileText size={14} /> فتح الملف الطبي
-                          </button>
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openPatientEmr(p)}
+                              className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <FileText size={14} /> فتح الملف الطبي
+                            </button>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => openDeleteModal(p)}
+                                title="حذف الملف الطبي"
+                                className="px-3 py-2 bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 rounded-xl text-xs font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Trash2 size={14} /> حذف
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -986,6 +1100,7 @@ export function EmrHub({
           onReload={() => loadData(false)}
         />
       )}
+      {deleteConfirmationModal}
     </div>
   );
 }

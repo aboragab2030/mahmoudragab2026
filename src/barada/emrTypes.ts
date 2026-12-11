@@ -577,6 +577,8 @@ export interface EmrSettings {
   defaultIopMethod: IopMethod;
   showClinicLogoOnPrint: boolean;
   printFooterNote?: string;
+  medicalCodePrefix?: string;
+  medicalCodeNextNumber?: number;
   customExamSchema: Array<{ key: string; label: string; defaultEye: 'OD' | 'OS' | 'OU' | 'general' }>;
   updatedAt: string;
 }

@@ -12,6 +12,7 @@ export const numericId = (uuid: string) => parseInt(String(uuid).slice(-8), 16) 
 export const mapOperationRow = (o: any) => ({
   id: numericId(o.id),
   dbId: o.id as string,
+  patientId: o.patient_id ? String(o.patient_id) : undefined,
   patientName: o.patient_name,
   patientPhone: o.patient_phone,
   patientPhone2: o.patient_phone2 || undefined,
@@ -68,6 +69,7 @@ export const mapComplaintRow = (c: any) => ({
 });
 
 const operationToRow = (op: any) => ({
+  patient_id: op.patientId ? String(op.patientId) : null,
   patient_name: op.patientName,
   patient_phone: op.patientPhone,
   patient_phone2: op.patientPhone2 || null,
@@ -83,9 +85,16 @@ const operationToRow = (op: any) => ({
 });
 
 const fail = (action: string, error: any) => {
-  console.error(`Operation ${action} failed:`, error);
+  console.error(`Operation ${action} failed:`, error?.code || 'unknown_error');
   const denied = error?.code === '42501' || /row-level security|permission/i.test(error?.message || '');
-  alert(denied ? 'مش مسموح لحسابك بالإجراء ده. كلم مدير النظام.' : 'تعذر حفظ التغيير في قاعدة البيانات، حاول مرة أخرى.');
+  const invalidPatientRef = error?.code === '23503';
+  alert(
+    denied
+      ? 'مش مسموح لحسابك بالإجراء ده. كلم مدير النظام.'
+      : invalidPatientRef
+        ? 'كود المريض المحدد غير مرتبط بملف مريض موجود في قاعدة البيانات.'
+        : 'تعذر حفظ التغيير في قاعدة البيانات، حاول مرة أخرى.',
+  );
   return null;
 };
 

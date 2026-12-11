@@ -1,5 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
-import { ensureClinicErpSchemaReady, type StaffActor } from './patientsService';
+import {
+  DEFAULT_MEDICAL_CODE_PREFIX,
+  ensureClinicErpSchemaReady,
+  normalizeMedicalCodePrefix,
+  normalizeMedicalCodeStartNumber,
+  type StaffActor,
+} from './patientsService';
 import type {
   AttachmentCategory,
   EmrAnesthesiaOption,
@@ -2428,6 +2434,11 @@ export async function loadAllEmrCatalogs(): Promise<{
       defaultIopMethod: (rawSet.default_iop_method as IopMethod) || 'goldmann',
       showClinicLogoOnPrint: rawSet.show_clinic_logo_on_print !== false,
       printFooterNote: rawSet.print_footer_note ? String(rawSet.print_footer_note) : undefined,
+      medicalCodePrefix:
+        rawSet.medical_code_prefix !== undefined && rawSet.medical_code_prefix !== null
+          ? normalizeMedicalCodePrefix(String(rawSet.medical_code_prefix))
+          : DEFAULT_MEDICAL_CODE_PREFIX,
+      medicalCodeNextNumber: normalizeMedicalCodeStartNumber(rawSet.medical_code_next_number as number | string | null),
       customExamSchema: Array.isArray(rawSet.custom_exam_schema)
         ? (rawSet.custom_exam_schema as EmrSettings['customExamSchema'])
         : [],
@@ -2640,6 +2651,8 @@ export async function saveEmrNoteTemplate(
 }
 
 export async function saveEmrSettings(settings: EmrSettings, actor: StaffActor): Promise<EmrSettings> {
+  const medicalCodePrefix = normalizeMedicalCodePrefix(settings.medicalCodePrefix);
+  const medicalCodeNextNumber = normalizeMedicalCodeStartNumber(settings.medicalCodeNextNumber);
   const payload = {
     id: 1,
     allow_multiple_encounters_per_booking: settings.allowMultipleEncountersPerBooking,
@@ -2648,6 +2661,8 @@ export async function saveEmrSettings(settings: EmrSettings, actor: StaffActor):
     default_iop_method: settings.defaultIopMethod,
     show_clinic_logo_on_print: settings.showClinicLogoOnPrint,
     print_footer_note: settings.printFooterNote?.trim() || null,
+    medical_code_prefix: medicalCodePrefix,
+    medical_code_next_number: medicalCodeNextNumber,
     custom_exam_schema: settings.customExamSchema || [],
     updated_by_staff_id: actor.userId || null,
     updated_at: new Date().toISOString(),
@@ -2657,7 +2672,17 @@ export async function saveEmrSettings(settings: EmrSettings, actor: StaffActor):
     .upsert(payload as any)
     .select()
     .single();
-  if (error || !data) throw new Error(error?.message || 'تعذر حفظ إعدادات الملف الطبي الإلكتروني');
+  if (error || !data) {
+    const missingCols =
+      error?.code === '42703' ||
+      error?.code === 'PGRST204' ||
+      /medical_code_(prefix|next_number)/i.test(error?.message || '');
+    throw new Error(
+      missingCols
+        ? 'يرجى تطبيق آخر تحديث لقاعدة البيانات لحفظ إعدادات بداية الأكواد الطبية.'
+        : error?.message || 'تعذر حفظ إعدادات الملف الطبي الإلكتروني',
+    );
+  }
   await recordEmrAudit({
     actor,
     actionType: 'EMR_SETTINGS_UPDATED',
@@ -2667,6 +2692,8 @@ export async function saveEmrSettings(settings: EmrSettings, actor: StaffActor):
   });
   return {
     ...settings,
+    medicalCodePrefix,
+    medicalCodeNextNumber,
     updatedAt: String((data as any).updated_at || new Date().toISOString()),
   };
 }
@@ -2709,3 +2736,69 @@ export async function loadEmrOverviewSummary(): Promise<{
     recentInvestigations: investigations.slice(0, 15),
   };
 }
+
+export interface DeleteMedicalFileResult {
+  deleted: boolean;
+  patientId: string;
+  medicalRecordId: string | null;
+  mrn: string | null;
+  fileNumber: string | null;
+  deletedPatientProfile: boolean;
+}
+
+export async function deletePatientMedicalFile(
+  patientId: string,
+  actor: StaffActor,
+  options?: { deletePatientProfile?: boolean },
+): Promise<DeleteMedicalFileResult> {
+  await ensureClinicErpSchemaReady();
+  const cleanPatientId = String(patientId || '').trim();
+  if (!cleanPatientId) {
+    throw new Error('معرّف المريض غير صالح');
+  }
+  const deletePatientProfile = options?.deletePatientProfile !== false;
+  const { data, error } = await (supabase as any).rpc('delete_emr_medical_record', {
+    _patient_id: cleanPatientId,
+    _delete_patient_profile: deletePatientProfile,
+    _actor_name: (actor?.name || 'مدير / موظف').trim().slice(0, 160),
+  });
+
+  if (error) {
+    const isMissingRpc =
+      error.code === '42883' ||
+      error.code === 'PGRST202' ||
+      /could not find the function/i.test(error.message || '');
+    if (isMissingRpc) {
+      throw new Error('ميزة حذف الملف الطبي تتطلب تطبيق آخر تحديث لقاعدة البيانات أولاً');
+    }
+    if (error.code === '42501') {
+      throw new Error('ليس لديك صلاحية حذف الملف الطبي');
+    }
+    if (error.code === 'P0002') {
+      throw new Error('الملف الطبي غير موجود أو تم حذفه مسبقاً');
+    }
+    throw new Error(error.message || 'تعذر حذف الملف الطبي');
+  }
+
+  const rawPaths = Array.isArray(data?.storage_paths) ? (data.storage_paths as unknown[]) : [];
+  const safePaths = rawPaths
+    .map((p) => String(p || '').trim())
+    .filter((p) => p.length > 0 && !p.includes('..') && !p.startsWith('/'));
+  if (safePaths.length > 0) {
+    try {
+      await supabase.storage.from('emr-attachments').remove(safePaths);
+    } catch {
+      // Storage cleanup is best-effort once the database transaction succeeds.
+    }
+  }
+
+  return {
+    deleted: Boolean(data?.deleted ?? true),
+    patientId: String(data?.patient_id || cleanPatientId),
+    medicalRecordId: data?.medical_record_id ? String(data.medical_record_id) : null,
+    mrn: data?.mrn ? String(data.mrn) : null,
+    fileNumber: data?.file_number ? String(data.file_number) : null,
+    deletedPatientProfile: Boolean(data?.deleted_patient_profile ?? deletePatientProfile),
+  };
+}
+

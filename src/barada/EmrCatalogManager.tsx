@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Edit2,
@@ -20,6 +20,11 @@ import {
   ROUTE_LABELS,
   SURGERY_PREREQUISITE_CATEGORY_LABELS,
 } from './emrCatalogSeeds';
+import {
+  DEFAULT_MEDICAL_CODE_PREFIX,
+  DEFAULT_MEDICAL_CODE_START_NUMBER,
+  formatMedicalCode,
+} from './patientsService';
 import {
   saveAnesthesiaOption,
   saveDiagnosisCatalogEntry,
@@ -176,6 +181,10 @@ export function EmrCatalogManager({
   const [settingsDraft, setSettingsDraft] = useState<EmrSettings>(settings);
   const [newCustomFieldLabel, setNewCustomFieldLabel] = useState('');
   const [newCustomFieldEye, setNewCustomFieldEye] = useState<'OD' | 'OS' | 'OU' | 'general'>('OU');
+
+  useEffect(() => {
+    setSettingsDraft(settings);
+  }, [settings]);
 
   // Anesthesia option form
   const [anesForm, setAnesForm] = useState<{
@@ -396,6 +405,66 @@ export function EmrCatalogManager({
                 className={inputClass}
                 placeholder="مثال: هذه الوثيقة سرية ومخصصة لمتابعة الحالة الطبية للمريض فقط"
               />
+            </div>
+
+            <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-black text-[#172B3A]">ترقيم وبداية الأكواد الطبية</div>
+                <div className="text-xs font-bold text-[#087F8C] fv-num" dir="ltr">
+                  {formatMedicalCode(
+                    settingsDraft.medicalCodePrefix,
+                    settingsDraft.medicalCodeNextNumber ?? DEFAULT_MEDICAL_CODE_START_NUMBER,
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#718394] mb-1 block">بادئة الكود الطبي (اختياري)</label>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    dir="ltr"
+                    value={settingsDraft.medicalCodePrefix ?? DEFAULT_MEDICAL_CODE_PREFIX}
+                    onChange={(e) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        medicalCodePrefix: e.target.value,
+                      })
+                    }
+                    className={inputClass}
+                    placeholder="PAT (اتركها فارغة للأرقام فقط)"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#718394] mb-1 block">بداية الترقيم (الكود التالي)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999999999}
+                    dir="ltr"
+                    value={settingsDraft.medicalCodeNextNumber === undefined ? '' : settingsDraft.medicalCodeNextNumber}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        medicalCodeNextNumber: raw === '' ? undefined : Number.parseInt(raw, 10),
+                      });
+                    }}
+                    className={`${inputClass} fv-num`}
+                    placeholder={String(DEFAULT_MEDICAL_CODE_START_NUMBER)}
+                  />
+                </div>
+              </div>
+              <div className="text-[11px] font-medium text-[#718394]">
+                معاينة الكود التالي:{' '}
+                <span className="font-black text-[#172B3A] fv-num" dir="ltr">
+                  {formatMedicalCode(
+                    settingsDraft.medicalCodePrefix,
+                    settingsDraft.medicalCodeNextNumber ?? DEFAULT_MEDICAL_CODE_START_NUMBER,
+                  )}
+                </span>{' '}
+                — يُطبَّق على الملفات الطبية الجديدة فقط دون تعديل الأكواد المسجلة سابقاً، ويتم تجاوز أي كود مستخدم تلقائياً.
+              </div>
             </div>
 
             <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-3">
