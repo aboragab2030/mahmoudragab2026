@@ -57,8 +57,8 @@ const resolveMethodFromPaymentRow = (row: Record<string, unknown> | undefined): 
   if (pt === 'fawry') return 'fawry';
   if (detail.includes('paymob')) return 'paymob';
   if (detail.includes('نقد')) return 'cash';
-  if (detail.includes('بنك')) return 'bank_transfer';
   if (detail.includes('بطاقة')) return 'card';
+  if (detail.includes('بنك')) return 'bank_transfer';
   return pt === 'other' ? 'other' : undefined;
 };
 
@@ -246,3 +246,137 @@ export function getBookingPaymentSummary(booking: BookingPaymentSummaryInput): B
 export function isBookingPaid(booking: BookingPaymentSummaryInput): boolean {
   return getBookingPaymentSummary(booking).isPaid;
 }
+
+const SHORT_REPORT_METHOD_LABELS: Record<string, string> = {
+  cash: 'نقداً',
+  instapay: 'InstaPay',
+  wallet: 'محفظة إلكترونية',
+  paymob: 'Paymob',
+  card: 'بطاقة بنكية',
+  bank_transfer: 'تحويل بنكي',
+  fawry: 'فوري',
+  other: 'أخرى',
+};
+
+const escReportHtml = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+export function formatBookingSourceLabel(bookingSource?: string | null): string {
+  if (bookingSource === 'staff') return 'حجز موظف';
+  if (bookingSource === 'admin') return 'حجز إدارة';
+  return 'من الموقع';
+}
+
+export interface BookingsScheduleReportRowInput extends BookingPaymentSummaryInput {
+  databaseId?: string;
+  patientName: string;
+  phone: string;
+  phone2?: string;
+  address?: string;
+  doctorName: string;
+  service: string;
+  contractingCompanyId?: number | null;
+  locationName?: string;
+  date: string;
+  time: string;
+  bookingSource?: string;
+}
+
+export function formatBookingReportPaymentStatus(
+  booking: BookingsScheduleReportRowInput,
+  paymentsForBooking: Record<string, unknown>[] = [],
+): string {
+  let effective: BookingPaymentSummaryInput = booking;
+
+  if (!booking.billingStatus && booking.paymentStatus !== 'paid' && paymentsForBooking.length > 0) {
+    const reconciled = reconcileBookingPaymentData({
+      booking: {
+        payment_method: booking.paymentMethod,
+        payment_status: booking.paymentStatus,
+      },
+      payments: paymentsForBooking,
+    });
+    if (reconciled.paymentStatus === 'paid') {
+      effective = {
+        ...booking,
+        paymentStatus: reconciled.paymentStatus,
+        lastPaymentMethod: reconciled.lastPaymentMethod || booking.lastPaymentMethod,
+      };
+    }
+  }
+
+  const summary = getBookingPaymentSummary(effective);
+  const rawMethod =
+    summary.isPaid ||
+    effective.billingStatus === 'مدفوع جزئيًا' ||
+    effective.billingStatus === 'مسترد بالكامل' ||
+    effective.billingStatus === 'مسترد جزئيًا'
+      ? effective.lastPaymentMethod || effective.paymentMethod
+      : effective.paymentMethod;
+  const shortMethod = rawMethod ? SHORT_REPORT_METHOD_LABELS[rawMethod] || rawMethod : '';
+
+  if (summary.isPaid) {
+    return shortMethod ? `تم الدفع (${shortMethod})` : 'تم الدفع';
+  }
+  if (effective.billingStatus === 'مدفوع جزئيًا') {
+    return shortMethod ? `مدفوع جزئيًا (${shortMethod})` : 'مدفوع جزئيًا';
+  }
+  if (
+    effective.billingStatus === 'مسترد بالكامل' ||
+    effective.billingStatus === 'مسترد جزئيًا'
+  ) {
+    return summary.statusLabel;
+  }
+  if (effective.status === 'cancelled' || effective.billingStatus === 'ملغي') {
+    return 'ملغي';
+  }
+  if (
+    effective.paymentMethod &&
+    effective.paymentMethod !== 'cash' &&
+    !effective.instapayStatus &&
+    summary.statusLabel === 'قيد الانتظار'
+  ) {
+    return shortMethod ? `في انتظار الدفع (${shortMethod})` : 'في انتظار الدفع';
+  }
+  if (summary.statusLabel === 'الدفع عند الحضور') {
+    return shortMethod === 'نقداً' ? 'الدفع عند الحضور (نقداً)' : 'الدفع عند الحضور';
+  }
+  return shortMethod ? `${summary.statusLabel} (${shortMethod})` : summary.statusLabel;
+}
+
+export function buildBookingsScheduleReportHtml(
+  bookings: BookingsScheduleReportRowInput[],
+  contractingList: Array<{ id: number; name: string }>,
+  rawPayments: Record<string, unknown>[] = [],
+): string {
+  const paymentsByBooking = new globalThis.Map<string, Record<string, unknown>[]>();
+  for (const p of rawPayments) {
+    if (!p?.booking_id) continue;
+    const key = String(p.booking_id);
+    const list = paymentsByBooking.get(key) || [];
+    list.push(p);
+    paymentsByBooking.set(key, list);
+  }
+
+  const rowsHtml = bookings
+    .map((b) => {
+      const companyName = b.contractingCompanyId
+        ? contractingList.find((c) => c.id === b.contractingCompanyId)?.name || 'تعاقد غير معروف'
+        : 'حساب خاص';
+      const sourceLabel = formatBookingSourceLabel(b.bookingSource);
+      const paymentsForBooking = b.databaseId ? paymentsByBooking.get(b.databaseId) || [] : [];
+      const paymentStatusLabel = formatBookingReportPaymentStatus(b, paymentsForBooking);
+      const phonesText = `${b.phone || ''}${b.phone2 ? ` / ${b.phone2}` : ''}`;
+
+      return `<tr><td>${escReportHtml(b.patientName)}</td><td>${escReportHtml(phonesText)}</td><td>${escReportHtml(b.address || '-')}</td><td>${escReportHtml(b.doctorName)}</td><td>${escReportHtml(b.service)}</td><td>${escReportHtml(companyName)}</td><td>${escReportHtml(b.locationName || '-')}</td><td>${escReportHtml(sourceLabel)}</td><td>${escReportHtml(paymentStatusLabel)}</td><td>${escReportHtml(b.date)}</td><td>${escReportHtml(b.time)}</td></tr>`;
+    })
+    .join('');
+
+  return `<table><thead><tr><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>الطبيب</th><th>اسم الإجراء</th><th>جهة التعاقد</th><th>مكان الخدمة</th><th>مصدر الحجز</th><th>حالة الدفع</th><th>التاريخ</th><th>الوقت</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+}
+

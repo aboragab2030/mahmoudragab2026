@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   Star,
@@ -65,6 +66,7 @@ import {
   loadGeneralEvaluationBundle,
   maskPatientIdentity,
   recordNonReturnReasonFromCall,
+  replyToComplaint,
   saveEvaluationSettings,
   updateComplaintWorkflow,
   updateEvaluationReview,
@@ -152,6 +154,8 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
     canViewReports;
   const canAccessAnyComplaint =
     canManageComplaints || canAssignComplaints || canResolveComplaints || canManageFollowups || canViewReports;
+  const canReplyToComplaints =
+    canManageComplaints || canAssignComplaints || canResolveComplaints || canManageFollowups;
 
   const availableTabs = useMemo(() => {
     const list: { id: EvalSubTab; label: string; icon: React.ReactNode }[] = [];
@@ -217,6 +221,7 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
     priority: ComplaintPriority;
     category: string;
     assignedStaffId: string;
+    officialReply: string;
     resolutionNote: string;
     rejectionReason: string;
     internalNotes: string;
@@ -232,6 +237,7 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
     priority: 'medium',
     category: 'أخرى',
     assignedStaffId: '',
+    officialReply: '',
     resolutionNote: '',
     rejectionReason: '',
     internalNotes: '',
@@ -244,6 +250,12 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
     nonReturnExplanation: '',
   });
   const [savingComplaint, setSavingComplaint] = useState(false);
+
+  const [replyingComplaint, setReplyingComplaint] = useState<EvaluationComplaintRecord | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyStatusDraft, setReplyStatusDraft] = useState('جاري الحل');
+  const [replyContactedDraft, setReplyContactedDraft] = useState(true);
+  const [savingReply, setSavingReply] = useState(false);
 
   // Follow-up call non-return entry
   const [callReasonForm, setCallReasonForm] = useState({
@@ -347,6 +359,7 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
       priority: c.priority || 'medium',
       category: c.category || 'أخرى',
       assignedStaffId: c.assignedStaffId || '',
+      officialReply: '',
       resolutionNote: c.resolutionNote || '',
       rejectionReason: c.rejectionReason || '',
       internalNotes: c.internalNotes || '',
@@ -360,9 +373,47 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
     });
   };
 
+  const openReplyModal = (c: EvaluationComplaintRecord) => {
+    setReplyingComplaint(c);
+    setReplyDraft('');
+    setReplyStatusDraft(c.status && c.status !== 'جديدة' ? c.status : 'جاري الحل');
+    setReplyContactedDraft(true);
+  };
+
+  const handleSendComplaintReply = async () => {
+    if (!replyingComplaint) return;
+    if (!replyDraft.trim()) {
+      toast.error('يرجى كتابة نص الرد قبل الإرسال');
+      return;
+    }
+    setSavingReply(true);
+    try {
+      await replyToComplaint(replyingComplaint.dbId, {
+        reply: replyDraft,
+        status: replyStatusDraft,
+        patientContacted: replyContactedDraft,
+      });
+      toast.success(
+        replyingComplaint.type === 'suggestion' ? 'تم إرسال الرد على الاقتراح بنجاح' : 'تم إرسال الرد على الشكوى بنجاح',
+      );
+      setReplyingComplaint(null);
+      setReplyDraft('');
+      await loadData();
+      await onComplaintsSynced?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر إرسال الرد');
+    } finally {
+      setSavingReply(false);
+    }
+  };
+
   const handleSaveComplaintUpdate = async () => {
     if (!editingComplaint) return;
-    if (cmpDraft.status === 'تم الحل' && !cmpDraft.resolutionNote.trim()) {
+    if (
+      cmpDraft.status === 'تم الحل' &&
+      !cmpDraft.resolutionNote.trim() &&
+      !cmpDraft.officialReply.trim()
+    ) {
       toast.error('يجب كتابة تفاصيل الحل قبل تغيير الحالة إلى "تم الحل"');
       return;
     }
@@ -384,7 +435,10 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
         category: cmpDraft.category,
         assigned_staff_id: cmpDraft.assignedStaffId || null,
         assigned_staff_name: assignedStaff?.name || null,
-        resolution_note: cmpDraft.resolutionNote.trim() || undefined,
+        official_reply: cmpDraft.officialReply.trim() || undefined,
+        resolution_note:
+          cmpDraft.resolutionNote.trim() ||
+          (cmpDraft.status === 'تم الحل' && cmpDraft.officialReply.trim() ? cmpDraft.officialReply.trim() : undefined),
         rejection_reason: cmpDraft.rejectionReason.trim() || undefined,
         internal_notes: cmpDraft.internalNotes.trim() || undefined,
         followup_date: cmpDraft.followupDate || null,
@@ -1045,6 +1099,12 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
                   {filteredComplaints.map((c) => {
                     const idInfo = maskPatientIdentity(c, canViewPatientDetails);
                     const priorityMeta = COMPLAINT_PRIORITY_LABELS[c.priority] || COMPLAINT_PRIORITY_LABELS.medium;
+                    const publicReplies = followups.filter(
+                      (f) => f.complaintId === c.dbId && (f.isPublicReply || f.actionType === 'reply') && f.note,
+                    );
+                    const latestReplyText = c.officialReply || publicReplies[0]?.note || '';
+                    const latestReplyAuthor = c.repliedByName || publicReplies[0]?.createdByStaffName || 'إدارة المركز';
+                    const latestReplyAt = c.repliedAt || publicReplies[0]?.createdAt;
                     return (
                       <div key={c.dbId} className="p-4 rounded-2xl border border-[#DFEAF0] bg-[#F5FAFC] hover:bg-white transition-colors">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1069,9 +1129,19 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
                               {idInfo.displayName} <span className="text-xs font-bold text-[#718394] fv-num">({idInfo.displayPhone})</span>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-bold text-[#718394] fv-num">{c.date}</span>
-                            {canAccessAnyComplaint && (
+                            {canReplyToComplaints && (
+                              <button
+                                type="button"
+                                onClick={() => openReplyModal(c)}
+                                className="px-3.5 py-2 rounded-xl border border-[#087F8C]/35 bg-[#087F8C]/10 text-[#087F8C] hover:bg-[#087F8C] hover:text-white transition-colors text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Send size={14} />
+                                {latestReplyText ? 'إضافة رد' : 'الرد'}
+                              </button>
+                            )}
+                            {canReplyToComplaints && (
                               <button
                                 type="button"
                                 onClick={() => openComplaintModal(c)}
@@ -1086,6 +1156,22 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
                         <p className="text-sm text-[#172B3A] mt-3 bg-white p-3.5 rounded-xl border border-[#DFEAF0] leading-relaxed">
                           {c.message}
                         </p>
+                        {latestReplyText && (
+                          <div className="mt-2.5 p-3.5 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-[#087F8C]">
+                              <span>
+                                رد الإدارة ({latestReplyAuthor})
+                                {publicReplies.length > 1 ? ` · إجمالي الردود: ${publicReplies.length}` : ''}
+                              </span>
+                              {latestReplyAt && (
+                                <span className="text-[11px] text-[#718394] fv-num">
+                                  {new Date(latestReplyAt).toLocaleString('ar-EG')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-sm text-[#172B3A] leading-relaxed font-medium">{latestReplyText}</p>
+                          </div>
+                        )}
                         {(c.assignedStaffName || c.resolutionNote || c.rejectionReason) && (
                           <div className="mt-2.5 flex flex-wrap gap-4 text-xs font-bold text-[#718394]">
                             {c.assignedStaffName && <span>المسؤول: <strong className="text-[#172B3A]">{c.assignedStaffName}</strong></span>}
@@ -1132,9 +1218,16 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
                       return (
                         <div key={f.id} className="p-4 rounded-2xl bg-[#F5FAFC] border border-[#DFEAF0] text-xs space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                            <span className="text-[#087F8C] fv-mono" dir="ltr">
-                              {linkedCmp?.referenceNumber || f.complaintId.slice(-8)}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[#087F8C] fv-mono" dir="ltr">
+                                {linkedCmp?.referenceNumber || f.complaintId.slice(-8)}
+                              </span>
+                              {(f.isPublicReply || f.actionType === 'reply') && (
+                                <span className="px-2 py-0.5 rounded-md bg-teal-50 text-[#087F8C] border border-teal-200 text-[10px]">
+                                  رد رسمي
+                                </span>
+                              )}
+                            </div>
                             <span className="text-[#172B3A]">
                               بواسطة: {f.createdByStaffName || 'موظف'} · الحالة: {f.statusAfter || '-'}
                             </span>
@@ -1501,6 +1594,44 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
               </div>
             )}
 
+            {selectedEval.complaintId && (() => {
+              const linkedCmp = complaints.find((c) => c.dbId === selectedEval.complaintId);
+              if (!linkedCmp) return null;
+              return (
+                <div className="p-3.5 rounded-xl bg-teal-50/60 border border-teal-200/80 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-[#172B3A]">
+                      <span>حالة {linkedCmp.type === 'suggestion' ? 'الاقتراح' : 'الشكوى'}: </span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[11px] ${COMPLAINT_STATUS_BADGE[linkedCmp.status] || 'bg-white border-[#DFEAF0]'}`}>
+                        {linkedCmp.status}
+                      </span>
+                    </div>
+                    {canReplyToComplaints && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedEval(null);
+                          openReplyModal(linkedCmp);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#087F8C] text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Send size={13} />
+                        {linkedCmp.officialReply ? 'إضافة رد' : 'الرد على الشكوى / الاقتراح'}
+                      </button>
+                    )}
+                  </div>
+                  {linkedCmp.officialReply && (
+                    <div className="pt-1 border-t border-teal-200/60">
+                      <span className="font-bold text-[#087F8C] block mb-0.5">
+                        رد الإدارة ({linkedCmp.repliedByName || 'إدارة المركز'}):
+                      </span>
+                      <p className="text-[#172B3A] leading-relaxed">{linkedCmp.officialReply}</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             <div className="space-y-3 pt-3 border-t border-[#DFEAF0]">
               <div>
                 <label className="block text-xs font-bold text-[#718394] mb-1">حالة المراجعة الداخلية</label>
@@ -1726,6 +1857,17 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
             </div>
 
             <div>
+              <label className="block text-xs font-bold text-[#087F8C] mb-1">إضافة رد رسمي على الشكوى / الاقتراح (اختياري)</label>
+              <textarea
+                rows={2}
+                value={cmpDraft.officialReply}
+                onChange={(e) => setCmpDraft((d) => ({ ...d, officialReply: e.target.value }))}
+                className={inputClass}
+                placeholder="اكتب رداً رسمياً يُحفظ ويظهر للمريض عند المتابعة..."
+              />
+            </div>
+
+            <div>
               <label className="block text-xs font-bold text-[#718394] mb-1">ملاحظات الإدارة الداخلية (لا تظهر للعموم)</label>
               <textarea
                 rows={2}
@@ -1781,6 +1923,132 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
           </div>
         </div>
       )}
+
+      {/* Official Reply Modal for Complaints & Suggestions */}
+      {replyingComplaint && (() => {
+        const replyHistory = followups
+          .filter((f) => f.complaintId === replyingComplaint.dbId && (f.isPublicReply || f.actionType === 'reply') && f.note)
+          .slice()
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const idInfo = maskPatientIdentity(replyingComplaint, canViewPatientDetails);
+        return (
+          <div className="fixed inset-0 z-[106] flex items-center justify-center p-4 bg-[#0B1F35]/65 backdrop-blur-xs">
+            <div className="bg-white rounded-3xl border border-[#DFEAF0] shadow-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 md:p-8 space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-[#DFEAF0]">
+                <div>
+                  <h3 className="text-lg font-black text-[#172B3A]">
+                    {replyingComplaint.type === 'suggestion' ? 'الرد على الاقتراح' : 'الرد على الشكوى'}
+                  </h3>
+                  <p className="text-xs font-bold text-[#087F8C] fv-mono" dir="ltr">
+                    {replyingComplaint.referenceNumber}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyingComplaint(null)}
+                  className="p-2 rounded-xl text-[#718394] hover:bg-[#F5FAFC] cursor-pointer"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F5FAFC] border border-[#DFEAF0] text-xs space-y-1.5">
+                <p className="font-black text-[#172B3A]">
+                  {idInfo.displayName} · <span className="fv-num">{idInfo.displayPhone}</span>
+                </p>
+                <p className="text-sm text-[#172B3A] leading-relaxed">{replyingComplaint.message}</p>
+              </div>
+
+              {replyHistory.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-black text-[#718394]">سجل الردود السابقة ({replyHistory.length})</h4>
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {replyHistory.map((r) => (
+                      <div key={r.id} className="p-3 rounded-xl bg-teal-50/70 border border-teal-200/80 text-xs space-y-1">
+                        <div className="flex items-center justify-between font-bold text-[#087F8C]">
+                          <span>{r.createdByStaffName || 'إدارة المركز'}</span>
+                          <span className="text-[11px] text-[#718394] fv-num">
+                            {new Date(r.createdAt).toLocaleString('ar-EG')}
+                          </span>
+                        </div>
+                        <p className="text-[#172B3A] leading-relaxed">{r.note}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#718394] mb-1">
+                    نص الرد الرسمي <span className="text-red-500">*</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={replyDraft}
+                    onChange={(e) => setReplyDraft(e.target.value)}
+                    className={inputClass}
+                    placeholder={
+                      replyingComplaint.type === 'suggestion'
+                        ? 'اكتب رد الإدارة على الاقتراح المقدم...'
+                        : 'اكتب رد الإدارة وتوضيح الإجراء المتخذ للمريض...'
+                    }
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-bold text-[#718394] mb-1">تحديث الحالة بعد الرد</label>
+                    <select
+                      value={replyStatusDraft}
+                      onChange={(e) => setReplyStatusDraft(e.target.value)}
+                      className={inputClass}
+                    >
+                      {COMPLAINT_LIFECYCLE_STATUSES.map((s) => (
+                        <option
+                          key={s}
+                          value={s}
+                          disabled={['تم الحل', 'مغلقة', 'مرفوضة مع توضيح السبب'].includes(s) && !canResolveComplaints}
+                        >
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#172B3A] cursor-pointer py-2.5">
+                    <input
+                      type="checkbox"
+                      checked={replyContactedDraft}
+                      onChange={(e) => setReplyContactedDraft(e.target.checked)}
+                      className="w-4 h-4 accent-[#087F8C]"
+                    />
+                    <span>تم إبلاغ المريض / التواصل معه</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-3 border-t border-[#DFEAF0]">
+                <button
+                  type="button"
+                  onClick={() => void handleSendComplaintReply()}
+                  disabled={savingReply}
+                  className="flex-1 fv-btn-primary py-3 rounded-xl font-black text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Send size={17} />
+                  {savingReply ? 'جاري إرسال الرد...' : 'إرسال الرد'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReplyingComplaint(null)}
+                  className="px-6 py-3 rounded-xl border border-[#DFEAF0] text-[#718394] font-bold text-sm cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -17,7 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { withMinSpin } from '@/lib/refreshSpin';
-import { exportFullBackup, restoreFullBackup } from '@/lib/backup.functions';
+import { performFullBackupExport, performFullBackupRestore } from './backupClient';
 import {
   deleteDriveFile,
   downloadDriveFileBlob,
@@ -185,7 +185,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
     setIsBusy(true);
     setFeedback(null);
     try {
-      const result = await exportFullBackup();
+      const result = await performFullBackupExport();
       if (!result.ok) {
         setFeedback({ type: 'error', message: result.error });
         return;
@@ -297,7 +297,7 @@ export const GoogleDrivePanel: React.FC<GoogleDrivePanelProps> = ({
         });
         return;
       }
-      const result = await restoreFullBackup({ data: { backup: parsed } });
+      const result = await performFullBackupRestore(parsed);
       if (!result.ok) {
         setFeedback({ type: 'error', message: result.error });
         return;

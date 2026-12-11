@@ -21,8 +21,11 @@ import {
   filterComplaintsList,
   filterEvaluations,
   loadGeneralEvaluationBundle,
+  lookupComplaintRepliesByPhone,
+  lookupComplaintReply,
   maskPatientIdentity,
   recordNonReturnReasonFromCall,
+  replyToComplaint,
   saveEvaluationSettings,
   submitPatientEvaluation,
   updateComplaintWorkflow,
@@ -410,5 +413,157 @@ describe('Patient Experience & General Evaluation System (التقييم الع�
     const staffSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/barada/StaffManagement.tsx'), 'utf8');
     expect(staffSrc).toContain('GENERAL_EVALUATION_PERMISSIONS');
     expect(staffSrc).toContain("title: 'التقييم العام'");
+  });
+
+  it('supports official replies to complaints and suggestions, logs public reply follow-ups, enforces permissions, and supports secure public lookup', async () => {
+    await supabase.auth.signOut();
+
+    const cmpSubmit = await submitPatientEvaluation({
+      idempotency_key: `cmp-reply-${crypto.randomUUID()}`,
+      feedback_type: 'complaint',
+      patient_name: 'سارة محمود',
+      patient_phone: '01055667788',
+      doctor_name: 'د. أحمد محمود',
+      overall_satisfaction: 2,
+      recommendation_choice: 'not_sure',
+      complaint_category: 'مدة الانتظار',
+      feedback_message: 'كان وقت الانتظار أطول من الموعد المحدد.',
+      contact_consent: true,
+    });
+    expect(cmpSubmit.complaintId).toBeTruthy();
+    expect(cmpSubmit.complaintReference).toBeTruthy();
+
+    const sugSubmit = await submitPatientEvaluation({
+      idempotency_key: `sug-reply-${crypto.randomUUID()}`,
+      feedback_type: 'suggestion',
+      patient_name: 'كريم عادل',
+      patient_phone: '01122334455',
+      overall_satisfaction: 4,
+      recommendation_choice: 'definitely_yes',
+      complaint_category: 'الاستقبال',
+      feedback_message: 'نقترح إضافة شاشة نداء بالصوت والأرقام في الدور الثاني.',
+      contact_consent: true,
+    });
+    expect(sugSubmit.complaintId).toBeTruthy();
+    expect(sugSubmit.complaintReference).toBeTruthy();
+
+    // Unauthenticated lookup works while reply is still pending without exposing sensitive fields
+    const pendingLookup = await lookupComplaintReply(cmpSubmit.complaintReference!, '01055667788');
+    expect(pendingLookup.found).toBe(true);
+    expect(pendingLookup.replies).toHaveLength(0);
+
+    // Wrong phone is rejected safely
+    const wrongPhoneLookup = await lookupComplaintReply(cmpSubmit.complaintReference!, '01000000000');
+    expect(wrongPhoneLookup.found).toBe(false);
+
+    // Read-only reports staff user cannot reply
+    const roEmail = `eval-ro-${Date.now()}@barada-clinic.local`;
+    const createdRo = await supabase.auth.admin.createUser({
+      email: roEmail,
+      password: 'ro-password',
+      user_metadata: { name: 'قارئ تقارير', role: 'staff' },
+    });
+    const roUserId = createdRo.data.user!.id;
+    await supabase
+      .from('profiles')
+      .update({ permissions: ['general_evaluation_view_reports'] } as any)
+      .eq('user_id', roUserId);
+    await supabase.auth.signInWithPassword({ email: roEmail, password: 'ro-password' });
+
+    await expect(
+      replyToComplaint(cmpSubmit.complaintId!, {
+        reply: 'محاولة رد غير مصرح بها',
+        status: 'جاري الحل',
+      }),
+    ).rejects.toThrow();
+
+    // Sign in as admin and send official replies to both complaint and suggestion
+    await supabase.auth.signInWithPassword({
+      email: 'admin@barada-clinic.local',
+      password: 'admin',
+    });
+
+    await updateComplaintWorkflow(cmpSubmit.complaintId!, {
+      internal_notes: 'ملاحظة داخلية سرية لا تظهر للجمهور',
+    });
+
+    await replyToComplaint(cmpSubmit.complaintId!, {
+      reply: 'نعتذر عن التأخير، تم مراجعة جدول المواعيد وتنظيم أوقات الانتظار.',
+      status: 'تم الحل',
+      patientContacted: true,
+    });
+
+    await replyToComplaint(sugSubmit.complaintId!, {
+      reply: 'شكراً لاقتراحكم القيّم، تم رفعه لإدارة التطوير للتنفيذ.',
+      status: 'قيد المراجعة',
+      patientContacted: false,
+    });
+
+    const bundle = await loadGeneralEvaluationBundle();
+    const updatedCmp = bundle.complaints.find((c) => c.dbId === cmpSubmit.complaintId);
+    expect(updatedCmp?.status).toBe('تم الحل');
+    expect(updatedCmp?.officialReply).toBe('نعتذر عن التأخير، تم مراجعة جدول المواعيد وتنظيم أوقات الانتظار.');
+    expect(updatedCmp?.repliedAt).toBeTruthy();
+    expect(updatedCmp?.repliedByName).toBeTruthy();
+    expect(updatedCmp?.resolutionNote).toBe('نعتذر عن التأخير، تم مراجعة جدول المواعيد وتنظيم أوقات الانتظار.');
+
+    const updatedSug = bundle.complaints.find((c) => c.dbId === sugSubmit.complaintId);
+    expect(updatedSug?.type).toBe('suggestion');
+    expect(updatedSug?.officialReply).toBe('شكراً لاقتراحكم القيّم، تم رفعه لإدارة التطوير للتنفيذ.');
+
+    const replyFollowups = bundle.followups.filter(
+      (f) =>
+        (f.complaintId === cmpSubmit.complaintId || f.complaintId === sugSubmit.complaintId) &&
+        f.isPublicReply &&
+        f.actionType === 'reply',
+    );
+    expect(replyFollowups).toHaveLength(2);
+
+    // Unauthenticated lookup with Arabic digits & +20 prefix succeeds and omits internal_notes
+    await supabase.auth.signOut();
+    const cmpLookup = await lookupComplaintReply(cmpSubmit.complaintReference!.toLowerCase(), '+20١٠٥٥٦٦٧٧٨٨');
+    expect(cmpLookup.found).toBe(true);
+    expect(cmpLookup.type).toBe('complaint');
+    expect(cmpLookup.status).toBe('تم الحل');
+    expect(cmpLookup.officialReply).toBe('نعتذر عن التأخير، تم مراجعة جدول المواعيد وتنظيم أوقات الانتظار.');
+    expect(cmpLookup.replies).toHaveLength(1);
+    expect((cmpLookup as unknown as Record<string, unknown>).internalNotes).toBeUndefined();
+    expect((cmpLookup as unknown as Record<string, unknown>).internal_notes).toBeUndefined();
+
+    const sugLookup = await lookupComplaintReply(sugSubmit.complaintReference!, '01122334455');
+    expect(sugLookup.found).toBe(true);
+    expect(sugLookup.type).toBe('suggestion');
+    expect(sugLookup.replies[0]?.reply).toBe('شكراً لاقتراحكم القيّم، تم رفعه لإدارة التطوير للتنفيذ.');
+
+    // Phone-only lookup without any reference number returns matching records with Arabic numerals & +20 support
+    const phoneOnlyCmp = await lookupComplaintRepliesByPhone('+20١٠٥٥٦٦٧٧٨٨');
+    expect(phoneOnlyCmp.found).toBe(true);
+    expect(phoneOnlyCmp.items).toHaveLength(1);
+    expect(phoneOnlyCmp.items[0].referenceNumber).toBe(cmpSubmit.complaintReference);
+    expect(phoneOnlyCmp.items[0].replies[0]?.reply).toBe(
+      'نعتذر عن التأخير، تم مراجعة جدول المواعيد وتنظيم أوقات الانتظار.',
+    );
+    expect((phoneOnlyCmp.items[0] as unknown as Record<string, unknown>).internalNotes).toBeUndefined();
+    expect((phoneOnlyCmp.items[0] as unknown as Record<string, unknown>).patientName).toBeUndefined();
+
+    // Short 8-digit suffix must not match 11-digit mobile number
+    const partialReject = await lookupComplaintRepliesByPhone('55667788');
+    expect(partialReject.found).toBe(false);
+    expect(partialReject.items).toHaveLength(0);
+
+    // Second submission with the same phone number returns all items in phone-only lookup
+    const createdSecond = await submitComplaint({
+      name: 'سارة محمود',
+      phone: '01055667788',
+      type: 'suggestion',
+      message: 'اقتراح إضافي لنفس رقم الهاتف.',
+    });
+    expect(createdSecond).toBe(true);
+
+    const phoneMulti = await lookupComplaintRepliesByPhone('01055667788');
+    expect(phoneMulti.found).toBe(true);
+    expect(phoneMulti.items.length).toBeGreaterThanOrEqual(2);
+    expect(phoneMulti.items.some((it) => it.referenceNumber === cmpSubmit.complaintReference)).toBe(true);
+    expect(phoneMulti.items.some((it) => it.message === 'اقتراح إضافي لنفس رقم الهاتف.')).toBe(true);
   });
 });

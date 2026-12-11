@@ -7,6 +7,7 @@ import {
   readFallbackCategories,
   readFallbackVideos,
 } from '@/barada/medicalVideos';
+import { DATA_RESTORED_EVENT } from '@/barada/backupClient';
 
 // Public clinic content every visitor sees, signed in or not. The database is the only
 // source; `null` means "still loading".
@@ -131,12 +132,19 @@ export function usePublicSiteData() {
       void refresh('medicalVideos');
       void refresh('medicalVideoCategories');
     };
+    const onDataRestored = () => {
+      (Object.keys(fetchers) as PublicTable[]).forEach((tbl) => {
+        void refresh(tbl);
+      });
+    };
     window.addEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
     window.addEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
+    window.addEventListener(DATA_RESTORED_EVENT, onDataRestored);
 
     return () => {
       window.removeEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
       window.removeEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
+      window.removeEventListener(DATA_RESTORED_EVENT, onDataRestored);
       supabase.removeChannel(channel);
     };
   }, [refresh]);

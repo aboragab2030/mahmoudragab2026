@@ -60,6 +60,10 @@ export const mapComplaintRow = (c: any) => ({
         : undefined,
   followupDate: c.followup_date || undefined,
   resolvedAt: c.resolved_at || undefined,
+  officialReply: c.official_reply || undefined,
+  repliedAt: c.replied_at || undefined,
+  repliedByStaffId: c.replied_by_staff_id || undefined,
+  repliedByName: c.replied_by_name || undefined,
   updatedAt: c.updated_at || undefined,
 });
 

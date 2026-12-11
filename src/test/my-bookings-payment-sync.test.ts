@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildBookingsScheduleReportHtml,
+  formatBookingReportPaymentStatus,
+  formatBookingSourceLabel,
   getBookingPaymentSummary,
   isBookingPaid,
   reconcileBookingPaymentData,
@@ -200,3 +203,182 @@ describe('MyBookings payment status reconciliation & summary', () => {
     expect(refundedSummary.isPaid).toBe(false);
   });
 });
+
+describe('Bookings schedule print report source & payment status', () => {
+  it('formats booking source labels accurately for website, staff, and admin', () => {
+    expect(formatBookingSourceLabel('website')).toBe('من الموقع');
+    expect(formatBookingSourceLabel(undefined)).toBe('من الموقع');
+    expect(formatBookingSourceLabel(null)).toBe('من الموقع');
+    expect(formatBookingSourceLabel('staff')).toBe('حجز موظف');
+    expect(formatBookingSourceLabel('admin')).toBe('حجز إدارة');
+  });
+
+  it('formats payment status for paid, pending, cash-on-arrival, partial, refunded, and cancelled bookings', () => {
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 1',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        paymentStatus: 'paid',
+      }),
+    ).toBe('تم الدفع (نقداً)');
+
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 2',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'confirmed',
+        paymentMethod: 'instapay',
+        paymentStatus: 'pending',
+      }),
+    ).toBe('في انتظار الدفع (InstaPay)');
+
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 3',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        paymentStatus: 'pending',
+      }),
+    ).toBe('الدفع عند الحضور (نقداً)');
+
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 4',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'confirmed',
+        billingStatus: 'مدفوع جزئيًا',
+        lastPaymentMethod: 'card',
+      }),
+    ).toBe('مدفوع جزئيًا (بطاقة بنكية)');
+
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 5',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'cancelled',
+        paymentMethod: 'cash',
+        paymentStatus: 'pending',
+      }),
+    ).toBe('ملغي');
+
+    expect(
+      formatBookingReportPaymentStatus({
+        patientName: 'مريض 6',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'cancelled',
+        billingStatus: 'مسترد بالكامل',
+      }),
+    ).toBe('مسترد بالكامل');
+  });
+
+  it('reconciles pending cash booking as paid when a paid payment row exists in payments', () => {
+    const label = formatBookingReportPaymentStatus(
+      {
+        databaseId: 'bk-paid-1',
+        patientName: 'مريض مدفوع في جدول المدفوعات',
+        phone: '0100',
+        doctorName: 'د. أحمد',
+        service: 'كشف',
+        date: '2026-12-10',
+        time: '10:00 AM',
+        status: 'confirmed',
+        paymentMethod: 'cash',
+        paymentStatus: 'pending',
+      },
+      [
+        {
+          booking_id: 'bk-paid-1',
+          status: 'paid',
+          payment_type: 'other',
+          payment_type_detail: 'بطاقة بنكية',
+        },
+      ],
+    );
+    expect(label).toBe('تم الدفع (بطاقة بنكية)');
+  });
+
+  it('builds complete bookings schedule HTML table with source, payment status, and safe HTML escaping', () => {
+    const html = buildBookingsScheduleReportHtml(
+      [
+        {
+          databaseId: 'bk-1',
+          patientName: 'أحمد <script>alert(1)</script>',
+          phone: '01012345678',
+          phone2: '01111111111',
+          address: 'القاهرة & الجيزة',
+          doctorName: 'محمد برادة',
+          service: 'كشف عيون',
+          contractingCompanyId: 10,
+          locationName: 'فرع المهندسين',
+          bookingSource: 'staff',
+          status: 'confirmed',
+          paymentMethod: 'cash',
+          paymentStatus: 'pending',
+          date: '2026-12-12',
+          time: '04:00 PM',
+        },
+        {
+          databaseId: 'bk-2',
+          patientName: 'سارة علي',
+          phone: '01222222222',
+          doctorName: 'محمد برادة',
+          service: 'استشارة',
+          bookingSource: 'website',
+          status: 'confirmed',
+          paymentMethod: 'instapay',
+          paymentStatus: 'pending',
+          date: '2026-12-12',
+          time: '05:00 PM',
+        },
+      ],
+      [{ id: 10, name: 'شركة النور' }],
+      [
+        {
+          booking_id: 'bk-1',
+          status: 'paid',
+          payment_type: 'instapay',
+        },
+      ],
+    );
+
+    expect(html).toContain('<th>مصدر الحجز</th>');
+    expect(html).toContain('<th>حالة الدفع</th>');
+    expect(html).toContain('<td>حجز موظف</td>');
+    expect(html).toContain('<td>تم الدفع (InstaPay)</td>');
+    expect(html).toContain('<td>من الموقع</td>');
+    expect(html).toContain('<td>في انتظار الدفع (InstaPay)</td>');
+    expect(html).toContain('<td>شركة النور</td>');
+    expect(html).toContain('<td>حساب خاص</td>');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('القاهرة &amp; الجيزة');
+  });
+});
+

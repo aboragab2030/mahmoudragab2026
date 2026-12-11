@@ -38,6 +38,7 @@ export const VA_MEASUREMENT_LABELS: Record<string, string> = {
 };
 
 export const REFRACTION_TYPE_LABELS: Record<string, string> = {
+  old_glasses: 'مقاس النظارة القديمة (Old Glasses)',
   objective: 'انكسار موضوعي / جهاز (Objective / Auto-Ref)',
   subjective: 'انكسار ذاتي (Subjective)',
   cycloplegic: 'بقطرة توسيع (Cycloplegic)',

@@ -18,6 +18,7 @@ import type {
   EmrEncounterProcedure,
   EmrPatientBundle,
   EmrPrescription,
+  EmrRefraction,
 } from './emrTypes';
 import type { PatientRecord } from './patientsService';
 
@@ -33,6 +34,68 @@ const formatVal = (val: unknown, fallback = '-'): string => {
   const str = String(val ?? '').trim();
   return str ? esc(str) : fallback;
 };
+
+const formatSignedRxNum = (val: number | null | undefined): string => {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '-';
+  const fixed = val.toFixed(2);
+  return val > 0 ? `+${fixed}` : fixed;
+};
+
+function formatEyeRefractionOneLine(r?: EmrRefraction): string {
+  if (!r) return '-';
+  const parts: string[] = [];
+  if (r.sph != null || r.cyl != null || r.axis != null) {
+    const sphTxt = r.sph != null ? formatSignedRxNum(r.sph) : '-';
+    const cylTxt = r.cyl != null ? formatSignedRxNum(r.cyl) : '-';
+    const axisTxt = r.axis != null ? `${r.axis}°` : '-';
+    parts.push(`${sphTxt} / ${cylTxt} × ${axisTxt}`);
+  }
+  if (r.sphericalEquivalent != null) parts.push(`SE: ${formatSignedRxNum(r.sphericalEquivalent)}`);
+  if (r.addPower != null) parts.push(`Add: ${formatSignedRxNum(r.addPower)}`);
+  if (r.distanceVa) parts.push(`VA: ${esc(r.distanceVa)}`);
+  if (r.nearVa) parts.push(`Near: ${esc(r.nearVa)}`);
+  if (r.pd != null) parts.push(`PD: ${esc(r.pd)}`);
+  if (r.prism) parts.push(`Prism: ${esc(r.prism)}`);
+  if (parts.length === 0) return '-';
+  return `<span dir="ltr" style="display:inline-block;unicode-bidi:isolate;white-space:nowrap;">${parts.join(' | ')}</span>`;
+}
+
+const REFRACTION_PRINT_ORDER: string[] = [
+  'old_glasses',
+  'objective',
+  'subjective',
+  'cycloplegic',
+  'final_glasses',
+];
+
+function pairRefractionsOneLineRows(
+  refs: EmrRefraction[],
+): Array<{ refractionType: string; od?: EmrRefraction; os?: EmrRefraction }> {
+  const grouped = new Map<string, { od: EmrRefraction[]; os: EmrRefraction[] }>();
+  for (const r of refs) {
+    const bucket = grouped.get(r.refractionType) || { od: [], os: [] };
+    if (r.eye === 'OD') bucket.od.push(r);
+    else bucket.os.push(r);
+    grouped.set(r.refractionType, bucket);
+  }
+  const orderedTypes = [
+    ...REFRACTION_PRINT_ORDER.filter((t) => grouped.has(t)),
+    ...Array.from(grouped.keys()).filter((t) => !REFRACTION_PRINT_ORDER.includes(t)),
+  ];
+  const rows: Array<{ refractionType: string; od?: EmrRefraction; os?: EmrRefraction }> = [];
+  for (const type of orderedTypes) {
+    const bucket = grouped.get(type)!;
+    const count = Math.max(bucket.od.length, bucket.os.length);
+    for (let i = 0; i < count; i++) {
+      rows.push({
+        refractionType: type,
+        od: bucket.od[i],
+        os: bucket.os[i],
+      });
+    }
+  }
+  return rows;
+}
 
 function draftWarningBannerHtml(label: string): string {
   return `<div style="border:1.5px solid #f59e0b;background:#fffbeb;color:#92400e;padding:8px 12px;border-radius:8px;margin-bottom:10px;font-weight:bold;">
@@ -167,13 +230,14 @@ function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle
   }
 
   if (refs.length > 0) {
+    const pairedRefs = pairRefractionsOneLineRows(refs);
     html += `
       <h4>قياس الانكسار والنظارة (Refraction)</h4>
-      <table><thead><tr><th>العين</th><th>النوع</th><th>SPH</th><th>CYL</th><th>Axis</th><th>SE</th><th>Add</th></tr></thead><tbody>
-      ${refs
+      <table><thead><tr><th>النوع</th><th>العين اليمنى (OD) — SPH / CYL × Axis | SE | Add | VA</th><th>العين اليسرى (OS) — SPH / CYL × Axis | SE | Add | VA</th></tr></thead><tbody>
+      ${pairedRefs
         .map(
-          (r) =>
-            `<tr><td>${esc(r.eye)}</td><td>${esc(REFRACTION_TYPE_LABELS[r.refractionType] || r.refractionType)}</td><td>${formatVal(r.sph)}</td><td>${formatVal(r.cyl)}</td><td>${formatVal(r.axis)}</td><td>${formatVal(r.sphericalEquivalent)}</td><td>${formatVal(r.addPower)}</td></tr>`,
+          (pair) =>
+            `<tr><td>${esc(REFRACTION_TYPE_LABELS[pair.refractionType] || pair.refractionType)}</td><td>${formatEyeRefractionOneLine(pair.od)}</td><td>${formatEyeRefractionOneLine(pair.os)}</td></tr>`,
         )
         .join('')}
       </tbody></table>
@@ -451,6 +515,10 @@ export function buildMedicalSummaryHtml(
   const latestIopOs = bundle.iopMeasurements.find((i) => i.eye === 'OS');
   const latestVaOd = bundle.visualAcuity.find((v) => v.eye === 'OD');
   const latestVaOs = bundle.visualAcuity.find((v) => v.eye === 'OS');
+  const oldGlassesOd = bundle.refraction.find((r) => r.refractionType === 'old_glasses' && r.eye === 'OD');
+  const oldGlassesOs = bundle.refraction.find((r) => r.refractionType === 'old_glasses' && r.eye === 'OS');
+  const latestRefOd = bundle.refraction.find((r) => r.refractionType !== 'old_glasses' && r.eye === 'OD');
+  const latestRefOs = bundle.refraction.find((r) => r.refractionType !== 'old_glasses' && r.eye === 'OS');
 
   return {
     title: `ملخص الحالة الطبية - ${patient.fullName}`,
@@ -466,6 +534,16 @@ export function buildMedicalSummaryHtml(
         <thead><tr><th>المؤشر</th><th>العين اليمنى (OD)</th><th>العين اليسرى (OS)</th></tr></thead>
         <tbody>
           <tr><td>حدة الإبصار</td><td>${latestVaOd ? `${esc(latestVaOd.customValue || latestVaOd.value)} (${esc(VA_MEASUREMENT_LABELS[latestVaOd.measurementType] || '')})` : '-'}</td><td>${latestVaOs ? `${esc(latestVaOs.customValue || latestVaOs.value)} (${esc(VA_MEASUREMENT_LABELS[latestVaOs.measurementType] || '')})` : '-'}</td></tr>
+          ${
+            oldGlassesOd || oldGlassesOs
+              ? `<tr><td>مقاس النظارة القديمة</td><td>${formatEyeRefractionOneLine(oldGlassesOd)}</td><td>${formatEyeRefractionOneLine(oldGlassesOs)}</td></tr>`
+              : ''
+          }
+          ${
+            latestRefOd || latestRefOs
+              ? `<tr><td>آخر قياس انكسار</td><td>${formatEyeRefractionOneLine(latestRefOd)}</td><td>${formatEyeRefractionOneLine(latestRefOs)}</td></tr>`
+              : ''
+          }
           <tr><td>ضغط العين (IOP)</td><td>${latestIopOd ? `${esc(latestIopOd.valueMmhg)} mmHg` : '-'}</td><td>${latestIopOs ? `${esc(latestIopOs.valueMmhg)} mmHg` : '-'}</td></tr>
         </tbody>
       </table>

@@ -1083,6 +1083,88 @@ export async function saveVisualAcuity(
   return mapped;
 }
 
+export async function updateVisualAcuity(
+  vaId: string,
+  input: {
+    eye: EyeSideCode;
+    measurementType: VaMeasurementType;
+    value: string;
+    customValue?: string;
+    notes?: string;
+  },
+  actor: StaffActor,
+): Promise<EmrVisualAcuity> {
+  const { data: existing } = await supabase
+    .from('emr_visual_acuity' as any)
+    .select('*')
+    .eq('id', vaId)
+    .maybeSingle();
+  if (!existing) throw new Error('قياس حدة الإبصار غير موجود');
+
+  const { data, error } = await supabase
+    .from('emr_visual_acuity' as any)
+    .update({
+      eye: input.eye,
+      measurement_type: input.measurementType,
+      value: input.value.trim(),
+      custom_value: input.customValue?.trim() || null,
+      notes: input.notes?.trim() || null,
+    } as any)
+    .eq('id', vaId)
+    .select()
+    .single();
+  if (error || !data) throw new Error(error?.message || 'تعذر تعديل قياس حدة الإبصار');
+  const mapped = mapVaRow(data as unknown as Record<string, unknown>);
+  await recordEmrAudit({
+    patientId: mapped.patientId,
+    medicalRecordId: mapped.medicalRecordId,
+    encounterId: mapped.encounterId,
+    actor,
+    actionType: 'VISUAL_ACUITY_UPDATED',
+    entityType: 'emr_visual_acuity',
+    entityId: mapped.id,
+    previousValues: {
+      eye: (existing as any).eye,
+      measurementType: (existing as any).measurement_type,
+      value: (existing as any).value,
+      customValue: (existing as any).custom_value,
+    },
+    newValues: {
+      eye: mapped.eye,
+      measurementType: mapped.measurementType,
+      value: mapped.value,
+      customValue: mapped.customValue,
+    },
+  });
+  return mapped;
+}
+
+export async function deleteVisualAcuity(
+  va: EmrVisualAcuity,
+  actor: StaffActor,
+): Promise<void> {
+  const { error } = await supabase
+    .from('emr_visual_acuity' as any)
+    .delete()
+    .eq('id', va.id);
+  if (error) throw new Error(error.message || 'تعذر حذف قياس حدة الإبصار');
+  await recordEmrAudit({
+    patientId: va.patientId,
+    medicalRecordId: va.medicalRecordId,
+    encounterId: va.encounterId,
+    actor,
+    actionType: 'VISUAL_ACUITY_DELETED',
+    entityType: 'emr_visual_acuity',
+    entityId: va.id,
+    previousValues: {
+      eye: va.eye,
+      measurementType: va.measurementType,
+      value: va.value,
+      customValue: va.customValue,
+    },
+  });
+}
+
 export async function saveRefraction(
   input: {
     medicalRecordId: string;
@@ -1146,6 +1228,111 @@ export async function saveRefraction(
   return mapped;
 }
 
+export async function updateRefraction(
+  refractionId: string,
+  input: {
+    eye: EyeSideCode;
+    refractionType: RefractionType;
+    sph?: number | null;
+    cyl?: number | null;
+    axis?: number | null;
+    addPower?: number | null;
+    prism?: string;
+    distanceVa?: string;
+    nearVa?: string;
+    pd?: number | null;
+    notes?: string;
+  },
+  actor: StaffActor,
+): Promise<EmrRefraction> {
+  const axisCheck = validateAxisDegrees(input.axis);
+  if (!axisCheck.valid) throw new Error(axisCheck.error);
+  const se = calculateSphericalEquivalent(input.sph, input.cyl);
+
+  const { data: existing } = await supabase
+    .from('emr_refraction' as any)
+    .select('*')
+    .eq('id', refractionId)
+    .maybeSingle();
+  if (!existing) throw new Error('قياس الانكسار غير موجود');
+
+  const { data, error } = await supabase
+    .from('emr_refraction' as any)
+    .update({
+      eye: input.eye,
+      refraction_type: input.refractionType,
+      sph: input.sph ?? null,
+      cyl: input.cyl ?? null,
+      axis: input.axis ?? null,
+      spherical_equivalent: se,
+      add_power: input.addPower ?? null,
+      prism: input.prism?.trim() || null,
+      distance_va: input.distanceVa?.trim() || null,
+      near_va: input.nearVa?.trim() || null,
+      pd: input.pd ?? null,
+      notes: input.notes?.trim() || null,
+    } as any)
+    .eq('id', refractionId)
+    .select()
+    .single();
+  if (error || !data) throw new Error(error?.message || 'تعذر تعديل قياس الانكسار');
+  const mapped = mapRefractionRow(data as unknown as Record<string, unknown>);
+  await recordEmrAudit({
+    patientId: mapped.patientId,
+    medicalRecordId: mapped.medicalRecordId,
+    encounterId: mapped.encounterId,
+    actor,
+    actionType: 'REFRACTION_UPDATED',
+    entityType: 'emr_refraction',
+    entityId: mapped.id,
+    previousValues: {
+      eye: (existing as any).eye,
+      refractionType: (existing as any).refraction_type,
+      sph: (existing as any).sph,
+      cyl: (existing as any).cyl,
+      axis: (existing as any).axis,
+      se: (existing as any).spherical_equivalent,
+    },
+    newValues: {
+      eye: mapped.eye,
+      refractionType: mapped.refractionType,
+      sph: mapped.sph,
+      cyl: mapped.cyl,
+      axis: mapped.axis,
+      se,
+    },
+  });
+  return mapped;
+}
+
+export async function deleteRefraction(
+  refraction: EmrRefraction,
+  actor: StaffActor,
+): Promise<void> {
+  const { error } = await supabase
+    .from('emr_refraction' as any)
+    .delete()
+    .eq('id', refraction.id);
+  if (error) throw new Error(error.message || 'تعذر حذف قياس الانكسار');
+  await recordEmrAudit({
+    patientId: refraction.patientId,
+    medicalRecordId: refraction.medicalRecordId,
+    encounterId: refraction.encounterId,
+    actor,
+    actionType: 'REFRACTION_DELETED',
+    entityType: 'emr_refraction',
+    entityId: refraction.id,
+    previousValues: {
+      eye: refraction.eye,
+      refractionType: refraction.refractionType,
+      sph: refraction.sph,
+      cyl: refraction.cyl,
+      axis: refraction.axis,
+      se: refraction.sphericalEquivalent,
+    },
+  });
+}
+
 export async function saveIopMeasurement(
   input: {
     medicalRecordId: string;
@@ -1194,6 +1381,76 @@ export async function saveIopMeasurement(
     newValues: { eye: mapped.eye, valueMmhg: mapped.valueMmhg, method: mapped.method },
   });
   return mapped;
+}
+
+export async function updateIopMeasurement(
+  iopId: string,
+  input: {
+    eye: EyeSideCode;
+    valueMmhg: number;
+    method: IopMethod;
+    methodOther?: string;
+    notes?: string;
+  },
+  actor: StaffActor,
+): Promise<EmrIopMeasurement> {
+  const check = validateIopMmhg(input.valueMmhg);
+  if (!check.valid) throw new Error(check.error);
+
+  const { data: existing } = await supabase
+    .from('emr_iop_measurements' as any)
+    .select('*')
+    .eq('id', iopId)
+    .maybeSingle();
+  if (!existing) throw new Error('قياس ضغط العين غير موجود');
+
+  const { data, error } = await supabase
+    .from('emr_iop_measurements' as any)
+    .update({
+      eye: input.eye,
+      value_mmhg: Math.round(input.valueMmhg * 10) / 10,
+      method: input.method,
+      method_other: input.method === 'other' ? input.methodOther?.trim() || null : null,
+      notes: input.notes?.trim() || null,
+    } as any)
+    .eq('id', iopId)
+    .select()
+    .single();
+  if (error || !data) throw new Error(error?.message || 'تعذر تعديل قياس ضغط العين');
+  const mapped = mapIopRow(data as unknown as Record<string, unknown>);
+  await recordEmrAudit({
+    patientId: mapped.patientId,
+    medicalRecordId: mapped.medicalRecordId,
+    encounterId: mapped.encounterId,
+    actor,
+    actionType: 'IOP_UPDATED',
+    entityType: 'emr_iop_measurement',
+    entityId: mapped.id,
+    previousValues: { eye: (existing as any).eye, valueMmhg: (existing as any).value_mmhg, method: (existing as any).method },
+    newValues: { eye: mapped.eye, valueMmhg: mapped.valueMmhg, method: mapped.method },
+  });
+  return mapped;
+}
+
+export async function deleteIopMeasurement(
+  iop: EmrIopMeasurement,
+  actor: StaffActor,
+): Promise<void> {
+  const { error } = await supabase
+    .from('emr_iop_measurements' as any)
+    .delete()
+    .eq('id', iop.id);
+  if (error) throw new Error(error.message || 'تعذر حذف قياس ضغط العين');
+  await recordEmrAudit({
+    patientId: iop.patientId,
+    medicalRecordId: iop.medicalRecordId,
+    encounterId: iop.encounterId,
+    actor,
+    actionType: 'IOP_DELETED',
+    entityType: 'emr_iop_measurement',
+    entityId: iop.id,
+    previousValues: { eye: iop.eye, valueMmhg: iop.valueMmhg, method: iop.method },
+  });
 }
 
 export async function saveOphthalmicExamination(

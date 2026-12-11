@@ -6,6 +6,7 @@ import {
   Clock,
   HeartHandshake,
   MessageSquare,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
@@ -17,12 +18,15 @@ import { toast } from 'sonner';
 import { cairoTodayStr } from './dateUtils';
 import {
   COMPLAINT_CATEGORIES,
+  COMPLAINT_STATUS_BADGE,
   NON_RETURN_REASONS,
   RECOMMENDATION_OPTIONS,
   WAITING_TIME_RANGE_OPTIONS,
   fetchEvaluationBookingContext,
   fetchPublicEvaluationConfig,
+  lookupComplaintRepliesByPhone,
   submitPatientEvaluation,
+  type ComplaintPhoneReplyLookupResult,
   type EvaluationFeedbackType,
   type PublicEvaluationConfig,
   type RecommendationChoice,
@@ -168,6 +172,13 @@ export const PublicEvaluationView: React.FC<PublicEvaluationViewProps> = ({
     evaluationCode?: string;
     complaintReference?: string | null;
   } | null>(null);
+
+  // Public complaint/suggestion reply lookup (phone only)
+  const [showReplyLookup, setShowReplyLookup] = useState(false);
+  const [lookupPhone, setLookupPhone] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupSearched, setLookupSearched] = useState(false);
+  const [lookupResult, setLookupResult] = useState<ComplaintPhoneReplyLookupResult | null>(null);
 
   useEffect(() => {
     void fetchPublicEvaluationConfig().then(setConfig);
@@ -325,6 +336,28 @@ export const PublicEvaluationView: React.FC<PublicEvaluationViewProps> = ({
     }
   };
 
+  const handleLookupReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = lookupPhone
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/\D/g, '');
+    if (digits.length < 8) {
+      toast.error('يرجى إدخال رقم هاتف صحيح للاستعلام عن الرد');
+      return;
+    }
+    setLookupLoading(true);
+    try {
+      const res = await lookupComplaintRepliesByPhone(lookupPhone);
+      setLookupResult(res);
+      setLookupSearched(true);
+    } catch {
+      toast.error('تعذر الاستعلام عن الرد حالياً، يرجى المحاولة مرة أخرى');
+    } finally {
+      setLookupLoading(false);
+    }
+  };
+
   const fieldCls =
     'w-full bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl p-3.5 text-[#172B3A] focus:bg-white focus:ring-2 focus:ring-[#25B8C7]/25 focus:border-[#087F8C] outline-hidden transition-all font-bold text-sm';
 
@@ -391,6 +424,26 @@ export const PublicEvaluationView: React.FC<PublicEvaluationViewProps> = ({
               >
                 العودة للرئيسية
               </button>
+              {submittedResult.complaintReference && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const savedPhone = patientPhone;
+                    resetForNewSubmission();
+                    setLookupPhone(savedPhone);
+                    setShowReplyLookup(true);
+                    if (savedPhone.trim()) {
+                      void lookupComplaintRepliesByPhone(savedPhone).then((res) => {
+                        setLookupResult(res);
+                        setLookupSearched(true);
+                      });
+                    }
+                  }}
+                  className="px-6 py-3 rounded-xl border border-[#087F8C]/35 bg-[#087F8C]/8 text-[#087F8C] font-bold text-sm hover:bg-[#087F8C]/15 transition-colors cursor-pointer"
+                >
+                  متابعة الرد برقم الهاتف
+                </button>
+              )}
               <button
                 type="button"
                 onClick={resetForNewSubmission}
@@ -418,11 +471,131 @@ export const PublicEvaluationView: React.FC<PublicEvaluationViewProps> = ({
             <p className="text-[#718394] text-sm font-medium mt-2 max-w-xl mx-auto leading-relaxed">
               {isAr ? config.welcomeMessageAr : config.welcomeMessageEn}
             </p>
-            <div className="mt-4 inline-flex items-center gap-2 text-xs font-bold text-[#087F8C] bg-[#087F8C]/8 px-4 py-2 rounded-xl border border-[#087F8C]/20">
-              <ShieldCheck size={16} />
-              <span>بياناتك سرية تماماً ولا تُعرض هويتك أو تعليقاتك للجمهور</span>
+            <div className="mt-4 flex flex-col items-center gap-2.5">
+              <div className="inline-flex items-center gap-2 text-xs font-bold text-[#087F8C] bg-[#087F8C]/8 px-4 py-2 rounded-xl border border-[#087F8C]/20">
+                <ShieldCheck size={16} />
+                <span>بياناتك سرية تماماً ولا تُعرض هويتك أو تعليقاتك للجمهور</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReplyLookup((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1769AA] hover:text-[#087F8C] px-3.5 py-1.5 rounded-xl border border-[#DFEAF0] bg-[#F5FAFC] hover:bg-white transition-colors cursor-pointer"
+              >
+                <Search size={14} />
+                <span>{showReplyLookup ? 'إخفاء متابعة الرد' : 'متابعة رد الإدارة على شكوى أو اقتراح برقم الهاتف'}</span>
+              </button>
             </div>
           </div>
+
+          {showReplyLookup && (
+            <div className="mb-8 p-5 rounded-2xl bg-[#F5FAFC] border border-[#DFEAF0] space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-[#172B3A] flex items-center gap-2">
+                  <Search size={16} className="text-[#087F8C]" />
+                  <span>الاستعلام عن رد الإدارة على شكوى أو اقتراح برقم الهاتف</span>
+                </h2>
+              </div>
+              <form onSubmit={handleLookupReply} className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-bold text-[#718394] mb-1">رقم الهاتف المسجل</label>
+                  <input
+                    type="tel"
+                    value={lookupPhone}
+                    onChange={(e) => setLookupPhone(e.target.value)}
+                    className={`${fieldCls} text-left fv-num`}
+                    dir="ltr"
+                    placeholder="01xxxxxxxxx"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={lookupLoading}
+                  className="fv-btn-primary py-3.5 px-6 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Search size={15} />
+                  {lookupLoading ? 'جاري البحث...' : 'استعلام عن الرد'}
+                </button>
+              </form>
+
+              {lookupSearched && lookupResult && !lookupResult.found && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800">
+                  لم يتم العثور على شكاوى أو مقترحات مسجلة برقم الهاتف المدخل.
+                </div>
+              )}
+
+              {lookupSearched && lookupResult?.found && lookupResult.items.length > 0 && (
+                <div className="space-y-3">
+                  {lookupResult.items.map((item, idx) => (
+                    <div key={item.referenceNumber || idx} className="p-4 rounded-xl bg-white border border-[#DFEAF0] space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 font-bold">
+                          {item.referenceNumber && (
+                            <span className="text-[#087F8C] fv-mono" dir="ltr">{item.referenceNumber}</span>
+                          )}
+                          <span>·</span>
+                          <span>{item.type === 'suggestion' ? 'اقتراح' : 'شكوى'}</span>
+                          {item.category && (
+                            <>
+                              <span>·</span>
+                              <span>{item.category}</span>
+                            </>
+                          )}
+                          {item.date && (
+                            <>
+                              <span>·</span>
+                              <span className="text-[#718394] fv-num">{item.date}</span>
+                            </>
+                          )}
+                        </div>
+                        {item.status && (
+                          <span className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${COMPLAINT_STATUS_BADGE[item.status] || 'bg-[#F5FAFC] border-[#DFEAF0]'}`}>
+                            {item.status}
+                          </span>
+                        )}
+                      </div>
+                      {item.message && (
+                        <p className="text-[#718394] bg-[#F5FAFC] p-3 rounded-lg border border-[#DFEAF0] leading-relaxed">
+                          {item.message}
+                        </p>
+                      )}
+                      {item.replies.length > 0 ? (
+                        <div className="space-y-2">
+                          <p className="font-black text-[#087F8C]">ردود إدارة المركز:</p>
+                          {item.replies.map((r) => (
+                            <div key={r.id} className="p-3 rounded-xl bg-teal-50/70 border border-teal-200/80 space-y-1">
+                              <div className="flex items-center justify-between font-bold text-[#087F8C]">
+                                <span>{r.repliedByName || 'إدارة المركز'}</span>
+                                <span className="text-[11px] text-[#718394] fv-num">
+                                  {new Date(r.createdAt).toLocaleString('ar-EG')}
+                                </span>
+                              </div>
+                              <p className="text-sm text-[#172B3A] leading-relaxed font-medium">{r.reply}</p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : item.officialReply ? (
+                        <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200/80 space-y-1">
+                          <div className="flex items-center justify-between font-bold text-[#087F8C]">
+                            <span>{item.repliedByName || 'إدارة المركز'}</span>
+                            {item.repliedAt && (
+                              <span className="text-[11px] text-[#718394] fv-num">
+                                {new Date(item.repliedAt).toLocaleString('ar-EG')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-[#172B3A] leading-relaxed font-medium">{item.officialReply}</p>
+                        </div>
+                      ) : (
+                        <p className="text-[#718394] font-bold">
+                          تم استلام رسالتك وجارٍ مراجعتها من إدارة المركز، وسيظهر الرد هنا فور اعتماده.
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {bookingPrefilled && (
             <div className="mb-6 p-4 rounded-2xl bg-[#087F8C]/8 border border-[#087F8C]/20 flex items-center gap-3 text-xs font-bold text-[#172B3A]">

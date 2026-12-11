@@ -18,6 +18,9 @@ import {
   createInvestigationRequestsBatch,
   createOrFindEncounterForContext,
   deleteDraftPrescription,
+  deleteIopMeasurement,
+  deleteRefraction,
+  deleteVisualAcuity,
   finalizeClinicalNote,
   finalizeDraftPrescription,
   getEmrAttachmentSignedUrl,
@@ -40,10 +43,14 @@ import {
   updateDraftPrescription,
   updateEncounterProcedure,
   updateInvestigationResult,
+  updateIopMeasurement,
+  updateRefraction,
+  updateVisualAcuity,
   uploadEmrAttachment,
   validateAxisDegrees,
   validateIopMmhg,
 } from '@/barada/emrService';
+import { REFRACTION_TYPE_LABELS } from '@/barada/emrCatalogSeeds';
 import {
   buildCompleteEmrReportHtml,
   buildEncounterReportHtml,
@@ -850,3 +857,166 @@ describe('4. Ophthalmology EMR Enhancements — Release Lifecycle, Multi-Select 
     expect(savedPreset.procedureName).toBe('فاكو وزراعة عدسة');
   });
 });
+
+describe('5. Old Glasses Refraction, Edit/Delete Measurements & One-Line Two-Eye Printing', () => {
+  it('records old glasses Rx, supports edit/delete on refraction/VA/IOP, and prints OD & OS on one single row', async () => {
+    expect(REFRACTION_TYPE_LABELS.old_glasses).toContain('مقاس النظارة القديمة');
+
+    const uniquePhone = `0107${Math.floor(1000000 + Math.random() * 8999999)}`;
+    const patient = await savePatientRecord(
+      { fullName: 'أحمد سعيد الاختباري', phone: uniquePhone, age: 42 },
+      doctorActor,
+    );
+    const record = await getOrCreateEmrRecord(patient.id, doctorActor);
+    const { encounter } = await createOrFindEncounterForContext(
+      {
+        medicalRecordId: record.id,
+        patientId: patient.id,
+        doctorName: 'د. أحمد برادة',
+        encounterType: 'consultation',
+        visitDate: '2026-12-10',
+      },
+      doctorActor,
+    );
+
+    // Save old glasses OD and OS
+    const oldOd = await saveRefraction(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OD',
+        refractionType: 'old_glasses',
+        sph: -1.5,
+        cyl: -0.5,
+        axis: 90,
+        addPower: 1.25,
+        distanceVa: '6/9',
+      },
+      doctorActor,
+    );
+    const oldOs = await saveRefraction(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OS',
+        refractionType: 'old_glasses',
+        sph: -2.0,
+        cyl: -0.75,
+        axis: 180,
+        addPower: 1.25,
+        distanceVa: '6/6',
+      },
+      doctorActor,
+    );
+    expect(oldOd.refractionType).toBe('old_glasses');
+    expect(oldOd.sphericalEquivalent).toBe(-1.75);
+
+    // Save subjective Rx then edit and also save an extra row to delete
+    const subjOd = await saveRefraction(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OD',
+        refractionType: 'subjective',
+        sph: -1.0,
+        cyl: -0.5,
+        axis: 85,
+      },
+      doctorActor,
+    );
+    const editedSubjOd = await updateRefraction(
+      subjOd.id,
+      {
+        eye: 'OD',
+        refractionType: 'final_glasses',
+        sph: -1.25,
+        cyl: -0.5,
+        axis: 90,
+        distanceVa: '6/6',
+      },
+      doctorActor,
+    );
+    expect(editedSubjOd.refractionType).toBe('final_glasses');
+    expect(editedSubjOd.sphericalEquivalent).toBe(-1.5);
+
+    const extraToDelete = await saveRefraction(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OS',
+        refractionType: 'objective',
+        sph: -3.0,
+        cyl: -1.0,
+        axis: 10,
+      },
+      doctorActor,
+    );
+    await deleteRefraction(extraToDelete, doctorActor);
+
+    // VA & IOP edit + delete
+    const vaItem = await saveVisualAcuity(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OD',
+        measurementType: 'with_glasses',
+        value: '6/12',
+      },
+      doctorActor,
+    );
+    const editedVa = await updateVisualAcuity(
+      vaItem.id,
+      { eye: 'OD', measurementType: 'with_glasses', value: '6/9' },
+      doctorActor,
+    );
+    expect(editedVa.value).toBe('6/9');
+    await deleteVisualAcuity(editedVa, doctorActor);
+
+    const iopItem = await saveIopMeasurement(
+      {
+        medicalRecordId: record.id,
+        encounterId: encounter.id,
+        patientId: patient.id,
+        eye: 'OS',
+        valueMmhg: 16,
+        method: 'goldmann',
+      },
+      doctorActor,
+    );
+    const editedIop = await updateIopMeasurement(
+      iopItem.id,
+      { eye: 'OS', valueMmhg: 18, method: 'nct' },
+      doctorActor,
+    );
+    expect(editedIop.valueMmhg).toBe(18);
+    expect(editedIop.method).toBe('nct');
+    await deleteIopMeasurement(editedIop, doctorActor);
+
+    const bundle = await loadPatientEmrBundle(patient.id, doctorActor);
+    expect(bundle.refraction.some((r) => r.id === extraToDelete.id)).toBe(false);
+    expect(bundle.refraction.some((r) => r.id === oldOd.id && r.refractionType === 'old_glasses')).toBe(true);
+    expect(bundle.refraction.some((r) => r.id === oldOs.id && r.refractionType === 'old_glasses')).toBe(true);
+    expect(bundle.refraction.some((r) => r.id === editedSubjOd.id && r.refractionType === 'final_glasses')).toBe(true);
+    expect(bundle.auditLogs.some((a) => a.actionType === 'REFRACTION_UPDATED')).toBe(true);
+    expect(bundle.auditLogs.some((a) => a.actionType === 'REFRACTION_DELETED')).toBe(true);
+
+    // Verify OD & OS for old_glasses print together on a SINGLE <tr> row
+    const encHtml = buildEncounterReportHtml(patient, encounter, bundle).html;
+    const oldGlassesRowMatch = encHtml.match(/<tr><td>مقاس النظارة القديمة[^]*?<\/tr>/);
+    expect(oldGlassesRowMatch).not.toBeNull();
+    const rowHtml = oldGlassesRowMatch![0];
+    expect(rowHtml).toContain('-1.50 / -0.50 × 90°');
+    expect(rowHtml).toContain('-2.00 / -0.75 × 180°');
+
+    const summaryHtml = buildMedicalSummaryHtml(patient, bundle).html;
+    expect(summaryHtml).toContain('مقاس النظارة القديمة');
+    expect(summaryHtml).toContain('-1.50 / -0.50 × 90°');
+    expect(summaryHtml).toContain('-2.00 / -0.75 × 180°');
+  });
+});
+

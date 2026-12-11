@@ -203,6 +203,10 @@ export interface EvaluationComplaintRecord {
   patientResolutionSatisfaction?: number;
   followupDate?: string;
   resolvedAt?: string;
+  officialReply?: string;
+  repliedAt?: string;
+  repliedByStaffId?: string;
+  repliedByName?: string;
   updatedAt?: string;
 }
 
@@ -217,6 +221,7 @@ export interface EvaluationFollowupRecord {
   followupDate?: string;
   actionTaken?: string;
   note?: string;
+  isPublicReply?: boolean;
   patientContacted: boolean;
   patientSatisfaction?: number;
   createdByStaffId?: string;
@@ -363,6 +368,7 @@ export const mapFollowupRow = (r: Record<string, unknown>): EvaluationFollowupRe
   followupDate: r.followup_date ? String(r.followup_date) : undefined,
   actionTaken: r.action_taken ? String(r.action_taken) : undefined,
   note: r.note ? String(r.note) : undefined,
+  isPublicReply: Boolean(r.is_public_reply) || String(r.action_type || '') === 'reply',
   patientContacted: Boolean(r.patient_contacted),
   patientSatisfaction: numOrUndef(r.patient_satisfaction),
   createdByStaffId: r.created_by_staff_id ? String(r.created_by_staff_id) : undefined,
@@ -565,6 +571,7 @@ export async function updateComplaintWorkflow(
     category?: string;
     assigned_staff_id?: string | null;
     assigned_staff_name?: string | null;
+    official_reply?: string;
     resolution_note?: string;
     rejection_reason?: string;
     internal_notes?: string;
@@ -585,6 +592,117 @@ export async function updateComplaintWorkflow(
   if (error) {
     throw new Error(error.message || 'تعذر تحديث الشكوى');
   }
+}
+
+export async function replyToComplaint(
+  complaintDbId: string,
+  input: {
+    reply: string;
+    status?: ComplaintLifecycleStatus | string;
+    patientContacted?: boolean;
+  },
+): Promise<void> {
+  const cleanReply = input.reply.trim();
+  if (!cleanReply) {
+    throw new Error('يرجى كتابة نص الرد قبل الإرسال');
+  }
+  await updateComplaintWorkflow(complaintDbId, {
+    official_reply: cleanReply,
+    ...(input.status ? { status: input.status } : {}),
+    ...(input.status === 'تم الحل' ? { resolution_note: cleanReply } : {}),
+    ...(typeof input.patientContacted === 'boolean' ? { patient_contacted: input.patientContacted } : {}),
+  });
+}
+
+export interface ComplaintPublicReplyItem {
+  referenceNumber?: string;
+  type?: 'complaint' | 'suggestion';
+  category?: string;
+  status?: string;
+  date?: string;
+  message?: string;
+  officialReply?: string;
+  repliedAt?: string;
+  repliedByName?: string;
+  replies: Array<{
+    id: string;
+    reply: string;
+    repliedByName: string;
+    statusAfter?: string;
+    createdAt: string;
+  }>;
+}
+
+export interface ComplaintPublicReplyLookupResult extends ComplaintPublicReplyItem {
+  found: boolean;
+}
+
+export interface ComplaintPhoneReplyLookupResult {
+  found: boolean;
+  items: ComplaintPublicReplyItem[];
+}
+
+function mapPublicReplyItem(r: Record<string, unknown>): ComplaintPublicReplyItem {
+  const rawReplies = Array.isArray(r.replies) ? (r.replies as Record<string, unknown>[]) : [];
+  return {
+    referenceNumber: r.reference_number ? String(r.reference_number) : undefined,
+    type: r.type === 'complaint' ? 'complaint' : 'suggestion',
+    category: r.category ? String(r.category) : undefined,
+    status: r.status ? String(r.status) : undefined,
+    date: r.date ? String(r.date) : undefined,
+    message: r.message ? String(r.message) : undefined,
+    officialReply: r.official_reply ? String(r.official_reply) : undefined,
+    repliedAt: r.replied_at ? String(r.replied_at) : undefined,
+    repliedByName: r.replied_by_name ? String(r.replied_by_name) : undefined,
+    replies: rawReplies.map((it) => ({
+      id: String(it.id || ''),
+      reply: String(it.reply || ''),
+      repliedByName: String(it.replied_by_name || 'إدارة المركز'),
+      statusAfter: it.status_after ? String(it.status_after) : undefined,
+      createdAt: String(it.created_at || ''),
+    })),
+  };
+}
+
+export async function lookupComplaintRepliesByPhone(
+  phone: string,
+): Promise<ComplaintPhoneReplyLookupResult> {
+  const cleanPhone = phone.trim();
+  if (!cleanPhone) return { found: false, items: [] };
+  const { data, error } = await supabase.rpc('lookup_complaint_replies_by_phone' as any, {
+    _phone: cleanPhone,
+  } as any);
+  if (error || !data) {
+    return { found: false, items: [] };
+  }
+  const r = data as Record<string, unknown>;
+  const rawItems = Array.isArray(r.items) ? (r.items as Record<string, unknown>[]) : [];
+  if (!r.found || rawItems.length === 0) {
+    return { found: false, items: [] };
+  }
+  return {
+    found: true,
+    items: rawItems.map(mapPublicReplyItem),
+  };
+}
+
+export async function lookupComplaintReply(
+  referenceNumber: string,
+  phone: string,
+): Promise<ComplaintPublicReplyLookupResult> {
+  const { data, error } = await supabase.rpc('lookup_complaint_reply' as any, {
+    _reference_number: referenceNumber.trim(),
+    _phone: phone.trim(),
+  } as any);
+  if (error || !data) {
+    return { found: false, replies: [] };
+  }
+  const r = data as Record<string, unknown>;
+  if (!r.found) return { found: false, replies: [] };
+  return {
+    found: true,
+    ...mapPublicReplyItem(r),
+  };
 }
 
 export async function updateEvaluationReview(

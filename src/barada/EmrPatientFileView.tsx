@@ -70,6 +70,9 @@ import {
   createInvestigationRequestsBatch,
   createOrFindEncounterForContext,
   deleteDraftPrescription,
+  deleteIopMeasurement,
+  deleteRefraction,
+  deleteVisualAcuity,
   finalizeClinicalNote,
   finalizeDraftPrescription,
   getEmrAttachmentSignedUrl,
@@ -91,6 +94,9 @@ import {
   updateEmrFollowupStatus,
   updateEncounterProcedure,
   updateInvestigationResult,
+  updateIopMeasurement,
+  updateRefraction,
+  updateVisualAcuity,
   uploadEmrAttachment,
 } from './emrService';
 import type {
@@ -366,6 +372,7 @@ export function EmrPatientFileView({
   });
 
   // VA form
+  const [editingVaId, setEditingVaId] = useState<string | null>(null);
   const [vaForm, setVaForm] = useState<{
     eye: EyeSideCode;
     measurementType: VaMeasurementType;
@@ -375,6 +382,7 @@ export function EmrPatientFileView({
   }>({ eye: 'OD', measurementType: 'ucva', value: '6/6', customValue: '', notes: '' });
 
   // Refraction form
+  const [editingRefractionId, setEditingRefractionId] = useState<string | null>(null);
   const [refForm, setRefForm] = useState<{
     eye: EyeSideCode;
     refractionType: RefractionType;
@@ -402,6 +410,7 @@ export function EmrPatientFileView({
   });
 
   // IOP form
+  const [editingIopId, setEditingIopId] = useState<string | null>(null);
   const [iopForm, setIopForm] = useState<{
     eye: EyeSideCode;
     valueMmhg: string;
@@ -776,6 +785,12 @@ export function EmrPatientFileView({
       });
     }
   }, [bundle, currentEncounter, emrSettings.customExamSchema]);
+
+  useEffect(() => {
+    setEditingVaId(null);
+    setEditingRefractionId(null);
+    setEditingIopId(null);
+  }, [selectedEncounterId]);
 
   const allergyWarnings = useMemo(() => {
     const h = bundle?.history || null;
@@ -1548,34 +1563,65 @@ export function EmrPatientFileView({
                       placeholder="قيمة مخصصة (مثال: CF @ 2m)"
                       className={inputClass}
                     />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await saveVisualAcuity(
-                            {
-                              medicalRecordId: bundle.record.id,
-                              encounterId: currentEncounter.id,
-                              patientId: patient.id,
-                              eye: vaForm.eye,
-                              measurementType: vaForm.measurementType,
-                              value: vaForm.value,
-                              customValue: vaForm.customValue,
-                              notes: vaForm.notes,
-                            },
-                            actor,
-                          );
-                          toast.success('تم تسجيل قياس حدة الإبصار');
-                          setVaForm({ ...vaForm, customValue: '', notes: '' });
-                          await loadBundle(false);
-                        } catch (err: any) {
-                          toast.error(err?.message || 'تعذر الحفظ');
-                        }
-                      }}
-                      className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black"
-                    >
-                      + إضافة قياس VA
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            if (editingVaId) {
+                              await updateVisualAcuity(
+                                editingVaId,
+                                {
+                                  eye: vaForm.eye,
+                                  measurementType: vaForm.measurementType,
+                                  value: vaForm.value,
+                                  customValue: vaForm.customValue,
+                                  notes: vaForm.notes,
+                                },
+                                actor,
+                              );
+                              toast.success('تم تعديل قياس حدة الإبصار');
+                              setEditingVaId(null);
+                            } else {
+                              await saveVisualAcuity(
+                                {
+                                  medicalRecordId: bundle.record.id,
+                                  encounterId: currentEncounter.id,
+                                  patientId: patient.id,
+                                  eye: vaForm.eye,
+                                  measurementType: vaForm.measurementType,
+                                  value: vaForm.value,
+                                  customValue: vaForm.customValue,
+                                  notes: vaForm.notes,
+                                },
+                                actor,
+                              );
+                              toast.success('تم تسجيل قياس حدة الإبصار');
+                            }
+                            setVaForm({ ...vaForm, customValue: '', notes: '' });
+                            await loadBundle(false);
+                          } catch (err: any) {
+                            toast.error(err?.message || 'تعذر الحفظ');
+                          }
+                        }}
+                        className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black flex-1"
+                      >
+                        {editingVaId ? 'حفظ تعديل VA' : '+ إضافة قياس VA'}
+                      </button>
+                      {editingVaId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingVaId(null);
+                            setVaForm({ eye: 'OD', measurementType: 'ucva', value: '6/6', customValue: '', notes: '' });
+                          }}
+                          className="px-3 py-2 rounded-xl text-xs font-bold border border-[#DFEAF0] bg-white text-[#718394] hover:text-[#172B3A]"
+                          title="إلغاء التعديل"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1592,9 +1638,52 @@ export function EmrPatientFileView({
                         ) : (
                           <div className="space-y-1.5">
                             {list.map((v) => (
-                              <div key={v.id} className="flex justify-between items-center bg-white px-3 py-1.5 rounded-lg border border-[#DFEAF0] text-xs">
+                              <div key={v.id} className="flex justify-between items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-[#DFEAF0] text-xs">
                                 <span className="font-bold text-[#172B3A]">{VA_MEASUREMENT_LABELS[v.measurementType]}</span>
-                                <span className="font-black text-[#087F8C] fv-mono">{v.customValue || v.value}</span>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-[#087F8C] fv-mono">{v.customValue || v.value}</span>
+                                  {canManageVa && (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingVaId(v.id);
+                                          setVaForm({
+                                            eye: v.eye,
+                                            measurementType: v.measurementType,
+                                            value: v.value || '6/6',
+                                            customValue: v.customValue || '',
+                                            notes: v.notes || '',
+                                          });
+                                        }}
+                                        className="p-1 text-[#087F8C] hover:bg-[#F5FAFC] rounded"
+                                        title="تعديل قياس حدة الإبصار"
+                                      >
+                                        <Edit2 size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await deleteVisualAcuity(v, actor);
+                                            if (editingVaId === v.id) {
+                                              setEditingVaId(null);
+                                              setVaForm({ eye: 'OD', measurementType: 'ucva', value: '6/6', customValue: '', notes: '' });
+                                            }
+                                            toast.success('تم حذف قياس حدة الإبصار');
+                                            await loadBundle(false);
+                                          } catch (err: any) {
+                                            toast.error(err?.message || 'تعذر الحذف');
+                                          }
+                                        }}
+                                        className="p-1 text-red-500 hover:bg-red-50 rounded"
+                                        title="حذف قياس حدة الإبصار"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1695,40 +1784,89 @@ export function EmrPatientFileView({
                         dir="ltr"
                         className={`${inputClass} fv-num`}
                       />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await saveRefraction(
-                              {
-                                medicalRecordId: bundle.record.id,
-                                encounterId: currentEncounter.id,
-                                patientId: patient.id,
-                                eye: refForm.eye,
-                                refractionType: refForm.refractionType,
-                                sph: refForm.sph !== '' ? Number(refForm.sph) : null,
-                                cyl: refForm.cyl !== '' ? Number(refForm.cyl) : null,
-                                axis: refForm.axis !== '' ? Number(refForm.axis) : null,
-                                addPower: refForm.addPower !== '' ? Number(refForm.addPower) : null,
-                                prism: refForm.prism,
-                                distanceVa: refForm.distanceVa,
-                                nearVa: refForm.nearVa,
-                                pd: refForm.pd !== '' ? Number(refForm.pd) : null,
-                                notes: refForm.notes,
-                              },
-                              actor,
-                            );
-                            toast.success('تم تسجيل قياس الانكسار');
-                            setRefForm({ ...refForm, sph: '', cyl: '', axis: '', addPower: '', prism: '', distanceVa: '', notes: '' });
-                            await loadBundle(false);
-                          } catch (err: any) {
-                            toast.error(err?.message || 'تعذر الحفظ');
-                          }
-                        }}
-                        className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black"
-                      >
-                        + حفظ الانكسار
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              if (editingRefractionId) {
+                                await updateRefraction(
+                                  editingRefractionId,
+                                  {
+                                    eye: refForm.eye,
+                                    refractionType: refForm.refractionType,
+                                    sph: refForm.sph !== '' ? Number(refForm.sph) : null,
+                                    cyl: refForm.cyl !== '' ? Number(refForm.cyl) : null,
+                                    axis: refForm.axis !== '' ? Number(refForm.axis) : null,
+                                    addPower: refForm.addPower !== '' ? Number(refForm.addPower) : null,
+                                    prism: refForm.prism,
+                                    distanceVa: refForm.distanceVa,
+                                    nearVa: refForm.nearVa,
+                                    pd: refForm.pd !== '' ? Number(refForm.pd) : null,
+                                    notes: refForm.notes,
+                                  },
+                                  actor,
+                                );
+                                toast.success('تم تعديل مقاس الانكسار والنظارة');
+                                setEditingRefractionId(null);
+                              } else {
+                                await saveRefraction(
+                                  {
+                                    medicalRecordId: bundle.record.id,
+                                    encounterId: currentEncounter.id,
+                                    patientId: patient.id,
+                                    eye: refForm.eye,
+                                    refractionType: refForm.refractionType,
+                                    sph: refForm.sph !== '' ? Number(refForm.sph) : null,
+                                    cyl: refForm.cyl !== '' ? Number(refForm.cyl) : null,
+                                    axis: refForm.axis !== '' ? Number(refForm.axis) : null,
+                                    addPower: refForm.addPower !== '' ? Number(refForm.addPower) : null,
+                                    prism: refForm.prism,
+                                    distanceVa: refForm.distanceVa,
+                                    nearVa: refForm.nearVa,
+                                    pd: refForm.pd !== '' ? Number(refForm.pd) : null,
+                                    notes: refForm.notes,
+                                  },
+                                  actor,
+                                );
+                                toast.success('تم تسجيل قياس الانكسار');
+                              }
+                              setRefForm({ ...refForm, sph: '', cyl: '', axis: '', addPower: '', prism: '', distanceVa: '', nearVa: '', pd: '', notes: '' });
+                              await loadBundle(false);
+                            } catch (err: any) {
+                              toast.error(err?.message || 'تعذر الحفظ');
+                            }
+                          }}
+                          className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black flex-1"
+                        >
+                          {editingRefractionId ? 'حفظ تعديل المقاس' : '+ حفظ الانكسار'}
+                        </button>
+                        {editingRefractionId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRefractionId(null);
+                              setRefForm({
+                                eye: 'OD',
+                                refractionType: 'subjective',
+                                sph: '',
+                                cyl: '',
+                                axis: '',
+                                addPower: '',
+                                prism: '',
+                                distanceVa: '',
+                                nearVa: '',
+                                pd: '',
+                                notes: '',
+                              });
+                            }}
+                            className="px-3 py-2 rounded-xl text-xs font-bold border border-[#DFEAF0] bg-white text-[#718394] hover:text-[#172B3A]"
+                            title="إلغاء التعديل"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1745,6 +1883,7 @@ export function EmrPatientFileView({
                         <th className="p-2.5">SE</th>
                         <th className="p-2.5">Add</th>
                         <th className="p-2.5">VA</th>
+                        {canManageRefraction && <th className="p-2.5">إجراءات</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#DFEAF0]">
@@ -1760,6 +1899,67 @@ export function EmrPatientFileView({
                             <td className="p-2.5 fv-mono font-black text-[#1769AA]" dir="ltr">{r.sphericalEquivalent ?? '-'}</td>
                             <td className="p-2.5 fv-mono" dir="ltr">{r.addPower ?? '-'}</td>
                             <td className="p-2.5 fv-mono">{r.distanceVa || '-'}</td>
+                            {canManageRefraction && (
+                              <td className="p-2.5">
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingRefractionId(r.id);
+                                      setRefForm({
+                                        eye: r.eye,
+                                        refractionType: r.refractionType,
+                                        sph: r.sph != null ? String(r.sph) : '',
+                                        cyl: r.cyl != null ? String(r.cyl) : '',
+                                        axis: r.axis != null ? String(r.axis) : '',
+                                        addPower: r.addPower != null ? String(r.addPower) : '',
+                                        prism: r.prism || '',
+                                        distanceVa: r.distanceVa || '',
+                                        nearVa: r.nearVa || '',
+                                        pd: r.pd != null ? String(r.pd) : '',
+                                        notes: r.notes || '',
+                                      });
+                                    }}
+                                    className="p-1.5 text-[#087F8C] hover:bg-[#F5FAFC] rounded-lg"
+                                    title="تعديل المقاس"
+                                  >
+                                    <Edit2 size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await deleteRefraction(r, actor);
+                                        if (editingRefractionId === r.id) {
+                                          setEditingRefractionId(null);
+                                          setRefForm({
+                                            eye: 'OD',
+                                            refractionType: 'subjective',
+                                            sph: '',
+                                            cyl: '',
+                                            axis: '',
+                                            addPower: '',
+                                            prism: '',
+                                            distanceVa: '',
+                                            nearVa: '',
+                                            pd: '',
+                                            notes: '',
+                                          });
+                                        }
+                                        toast.success('تم حذف المقاس');
+                                        await loadBundle(false);
+                                      } catch (err: any) {
+                                        toast.error(err?.message || 'تعذر الحذف');
+                                      }
+                                    }}
+                                    className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                                    title="حذف المقاس"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </td>
+                            )}
                           </tr>
                         ))}
                     </tbody>
@@ -1810,34 +2010,71 @@ export function EmrPatientFileView({
                       placeholder="ملاحظات (اختياري)"
                       className={inputClass}
                     />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await saveIopMeasurement(
-                            {
-                              medicalRecordId: bundle.record.id,
-                              encounterId: currentEncounter.id,
-                              patientId: patient.id,
-                              eye: iopForm.eye,
-                              valueMmhg: Number(iopForm.valueMmhg),
-                              method: iopForm.method,
-                              methodOther: iopForm.methodOther,
-                              notes: iopForm.notes,
-                            },
-                            actor,
-                          );
-                          toast.success('تم تسجيل قياس ضغط العين');
-                          setIopForm({ ...iopForm, valueMmhg: '', notes: '' });
-                          await loadBundle(false);
-                        } catch (err: any) {
-                          toast.error(err?.message || 'تعذر حفظ قياس ضغط العين');
-                        }
-                      }}
-                      className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black"
-                    >
-                      + تسجيل IOP
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            if (editingIopId) {
+                              await updateIopMeasurement(
+                                editingIopId,
+                                {
+                                  eye: iopForm.eye,
+                                  valueMmhg: Number(iopForm.valueMmhg),
+                                  method: iopForm.method,
+                                  methodOther: iopForm.methodOther,
+                                  notes: iopForm.notes,
+                                },
+                                actor,
+                              );
+                              toast.success('تم تعديل قياس ضغط العين');
+                              setEditingIopId(null);
+                            } else {
+                              await saveIopMeasurement(
+                                {
+                                  medicalRecordId: bundle.record.id,
+                                  encounterId: currentEncounter.id,
+                                  patientId: patient.id,
+                                  eye: iopForm.eye,
+                                  valueMmhg: Number(iopForm.valueMmhg),
+                                  method: iopForm.method,
+                                  methodOther: iopForm.methodOther,
+                                  notes: iopForm.notes,
+                                },
+                                actor,
+                              );
+                              toast.success('تم تسجيل قياس ضغط العين');
+                            }
+                            setIopForm({ ...iopForm, valueMmhg: '', notes: '' });
+                            await loadBundle(false);
+                          } catch (err: any) {
+                            toast.error(err?.message || 'تعذر حفظ قياس ضغط العين');
+                          }
+                        }}
+                        className="fv-btn-primary px-4 py-2 rounded-xl text-xs font-black flex-1"
+                      >
+                        {editingIopId ? 'حفظ تعديل IOP' : '+ تسجيل IOP'}
+                      </button>
+                      {editingIopId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingIopId(null);
+                            setIopForm({
+                              eye: 'OD',
+                              valueMmhg: '',
+                              method: emrSettings.defaultIopMethod || 'goldmann',
+                              methodOther: '',
+                              notes: '',
+                            });
+                          }}
+                          className="px-3 py-2 rounded-xl text-xs font-bold border border-[#DFEAF0] bg-white text-[#718394] hover:text-[#172B3A]"
+                          title="إلغاء التعديل"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1854,12 +2091,61 @@ export function EmrPatientFileView({
                         ) : (
                           <div className="space-y-1.5">
                             {list.map((i) => (
-                              <div key={i.id} className="flex justify-between items-center bg-white px-3 py-2 rounded-lg border border-[#DFEAF0] text-xs">
+                              <div key={i.id} className="flex justify-between items-center gap-2 bg-white px-3 py-2 rounded-lg border border-[#DFEAF0] text-xs">
                                 <div>
                                   <span className="font-black text-[#172B3A] fv-mono">{i.valueMmhg} mmHg</span>
                                   <span className="text-[#718394] mr-2">({IOP_METHOD_LABELS[i.method]})</span>
                                 </div>
-                                <span className="text-[11px] text-[#718394] fv-num">{String(i.measuredAt).slice(11, 16)}</span>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] text-[#718394] fv-num">{String(i.measuredAt).slice(11, 16)}</span>
+                                  {canManageIop && (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingIopId(i.id);
+                                          setIopForm({
+                                            eye: i.eye,
+                                            valueMmhg: String(i.valueMmhg),
+                                            method: i.method,
+                                            methodOther: i.methodOther || '',
+                                            notes: i.notes || '',
+                                          });
+                                        }}
+                                        className="p-1 text-[#087F8C] hover:bg-[#F5FAFC] rounded"
+                                        title="تعديل قياس ضغط العين"
+                                      >
+                                        <Edit2 size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await deleteIopMeasurement(i, actor);
+                                            if (editingIopId === i.id) {
+                                              setEditingIopId(null);
+                                              setIopForm({
+                                                eye: 'OD',
+                                                valueMmhg: '',
+                                                method: emrSettings.defaultIopMethod || 'goldmann',
+                                                methodOther: '',
+                                                notes: '',
+                                              });
+                                            }
+                                            toast.success('تم حذف قياس ضغط العين');
+                                            await loadBundle(false);
+                                          } catch (err: any) {
+                                            toast.error(err?.message || 'تعذر الحذف');
+                                          }
+                                        }}
+                                        className="p-1 text-red-500 hover:bg-red-50 rounded"
+                                        title="حذف قياس ضغط العين"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             ))}
                           </div>

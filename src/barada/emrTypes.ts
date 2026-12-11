@@ -158,7 +158,7 @@ export interface EmrVisualAcuity {
   recordedAt: string;
 }
 
-export type RefractionType = 'objective' | 'subjective' | 'cycloplegic' | 'final_glasses';
+export type RefractionType = 'old_glasses' | 'objective' | 'subjective' | 'cycloplegic' | 'final_glasses';
 
 export interface EmrRefraction {
   id: string;

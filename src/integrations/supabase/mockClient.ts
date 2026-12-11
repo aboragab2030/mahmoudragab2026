@@ -945,7 +945,121 @@ function pushMockBookingCancelledNotice(bookingRow: Row) {
   });
 }
 
-const tables: Record<string, Row[]> = createInitialTables();
+const MOCK_TABLES_STORAGE_KEY = "barada_mock_db_v1";
+
+function cloneMockValue<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== "object") return value;
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return Array.isArray(value) ? ([...value] as unknown as T) : ({ ...value } as T);
+  }
+}
+
+function hydrateMockTables(): Record<string, Row[]> {
+  const base = createInitialTables();
+  if (typeof window === "undefined") return base;
+  try {
+    const raw = window.localStorage.getItem(MOCK_TABLES_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return base;
+    for (const [tableName, rows] of Object.entries(parsed)) {
+      if (tableName === "payment_gateway_secrets") continue;
+      if (Array.isArray(rows)) {
+        base[tableName] = cloneMockValue(rows as Row[]);
+      }
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  return base;
+}
+
+function persistMockTables() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MOCK_TABLES_STORAGE_KEY, JSON.stringify(tables));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function normalizePhoneDigitsMock(val: unknown): string {
+  return String(val ?? "")
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/\D/g, "");
+}
+
+function findMatchingRestoreRowIndex(tableName: string, existingRows: Row[], incoming: Row): number {
+  if (incoming.id !== undefined && incoming.id !== null) {
+    const byId = existingRows.findIndex((r) => r.id === incoming.id);
+    if (byId >= 0) return byId;
+  }
+  switch (tableName) {
+    case "patients": {
+      const fileNum = String(incoming.file_number || "").trim();
+      const phoneDigits = normalizePhoneDigitsMock(incoming.phone);
+      return existingRows.findIndex(
+        (r) =>
+          (fileNum && String(r.file_number || "").trim() === fileNum) ||
+          (phoneDigits.length >= 6 && normalizePhoneDigitsMock(r.phone) === phoneDigits),
+      );
+    }
+    case "profiles": {
+      const uid = String(incoming.user_id || "").trim();
+      return uid ? existingRows.findIndex((r) => String(r.user_id || "").trim() === uid) : -1;
+    }
+    case "user_roles": {
+      const uid = String(incoming.user_id || "").trim();
+      const role = String(incoming.role || "").trim();
+      return uid && role
+        ? existingRows.findIndex((r) => String(r.user_id || "").trim() === uid && String(r.role || "").trim() === role)
+        : -1;
+    }
+    case "emr_medical_records": {
+      const pid = String(incoming.patient_id || "").trim();
+      return pid ? existingRows.findIndex((r) => String(r.patient_id || "").trim() === pid) : -1;
+    }
+    case "patient_billing_records": {
+      const bid = String(incoming.booking_id || "").trim();
+      return bid ? existingRows.findIndex((r) => String(r.booking_id || "").trim() === bid) : -1;
+    }
+    case "patient_billing_transactions": {
+      const idem = String(incoming.idempotency_key || "").trim();
+      return idem ? existingRows.findIndex((r) => String(r.idempotency_key || "").trim() === idem) : -1;
+    }
+    case "accounting_categories": {
+      const kind = String(incoming.kind || "").trim();
+      const code = String(incoming.code || "").trim();
+      return kind && code
+        ? existingRows.findIndex((r) => String(r.kind || "").trim() === kind && String(r.code || "").trim() === code)
+        : -1;
+    }
+    case "accounting_revenues":
+    case "accounting_expenses":
+    case "accounting_transfers": {
+      const docNum = String(incoming.doc_number || "").trim();
+      return docNum ? existingRows.findIndex((r) => String(r.doc_number || "").trim() === docNum) : -1;
+    }
+    case "accounting_vouchers": {
+      const voucherNum = String(incoming.voucher_number || "").trim();
+      return voucherNum ? existingRows.findIndex((r) => String(r.voucher_number || "").trim() === voucherNum) : -1;
+    }
+    case "emr_diagnoses_catalog":
+    case "emr_investigations_catalog":
+    case "emr_medications_catalog":
+    case "emr_procedures_catalog":
+    case "emr_anesthesia_options": {
+      const code = String(incoming.code || "").trim();
+      return code ? existingRows.findIndex((r) => String(r.code || "").trim() === code) : -1;
+    }
+    default:
+      return -1;
+  }
+}
+
+const tables: Record<string, Row[]> = hydrateMockTables();
 
 function getTable(name: string): Row[] {
   if (name === "app_settings_public") return tables.app_settings;
@@ -1152,6 +1266,7 @@ function makeQueryBuilder(tableName: string) {
       if (tableName === "payments") {
         for (const item of items) syncPaidPaymentToMockBillingAndAccounting(item);
       }
+      persistMockTables();
       if (singleMode) return { data: items[0] ?? null, error: null };
       return { data: items, error: null };
     }
@@ -1171,6 +1286,7 @@ function makeQueryBuilder(tableName: string) {
         else rows.push(item);
       }
       if (tableName === "profiles") syncProfilesToMockAuth(items);
+      persistMockTables();
       if (singleMode) return { data: items[0] ?? null, error: null };
       return { data: items, error: null };
     }
@@ -1274,6 +1390,7 @@ function makeQueryBuilder(tableName: string) {
       if (tableName === "payments") {
         for (const row of updated) syncPaidPaymentToMockBillingAndAccounting(row);
       }
+      if (updated.length > 0) persistMockTables();
       if (singleMode) return { data: updated[0] ?? null, error: null };
       return { data: updated, error: null };
     }
@@ -1319,6 +1436,7 @@ function makeQueryBuilder(tableName: string) {
         }
       }
       tables[tableName] = kept;
+      if (removed.length > 0) persistMockTables();
       if (singleMode) return { data: removed[0] ?? null, error: null };
       return { data: removed, error: null };
     }
@@ -1523,6 +1641,7 @@ function syncProfilesToMockAuth(profileRows: Row[]) {
 }
 
 function syncUserToTables(u: MockAuthUser) {
+  let modified = false;
   if (!tables.profiles.some((p) => p.user_id === u.id)) {
     tables.profiles.push({
       id: u.id,
@@ -1534,6 +1653,7 @@ function syncUserToTables(u: MockAuthUser) {
       is_active: u.is_active !== false,
       created_at: new Date().toISOString(),
     });
+    modified = true;
   }
   if (!tables.user_roles.some((r) => r.user_id === u.id)) {
     tables.user_roles.push({
@@ -1542,7 +1662,9 @@ function syncUserToTables(u: MockAuthUser) {
       role: u.role,
       created_at: new Date().toISOString(),
     });
+    modified = true;
   }
+  if (modified) persistMockTables();
 }
 
 function hydrateMockAuth() {
@@ -1625,15 +1747,25 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     rpc: async (fn: string, params: Record<string, unknown> = {}) => {
       hydrateMockAuth();
       switch (fn) {
-        case "get_payment_methods":
+        case "get_payment_methods": {
+          const latestSettings = [...tables.app_settings].sort((a, b) =>
+            String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
+          )[0];
+          const savedMethods = Array.isArray(latestSettings?.payment_methods)
+            ? latestSettings.payment_methods
+            : null;
           return {
-            data: [
-              { id: "cash", type: "cash", label: "الدفع نقداً في المركز", detail: "" },
-              { id: "1", type: "instapay", label: "حساب المؤسسة", detail: "barada@instapay" },
-              { id: "2", type: "wallet", label: "فودافون كاش", detail: "01000000000" },
-            ],
+            data:
+              savedMethods && savedMethods.length > 0
+                ? cloneMockValue(savedMethods)
+                : [
+                    { id: "cash", type: "cash", label: "الدفع نقداً في المركز", detail: "" },
+                    { id: "1", type: "instapay", label: "حساب المؤسسة", detail: "barada@instapay" },
+                    { id: "2", type: "wallet", label: "فودافون كاش", detail: "01000000000" },
+                  ],
             error: null,
           };
+        }
         case "paymob_is_enabled":
           return { data: false, error: null };
         case "get_doctor_hour_load": {
@@ -1699,6 +1831,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           if (!wasCancelled) {
             pushMockBookingCancelledNotice(target);
           }
+          persistMockTables();
           return { data: true, error: null };
         }
         case "instapay_amount_due": {
@@ -1738,6 +1871,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               reviewed_at: null,
               created_at: new Date().toISOString(),
             });
+            persistMockTables();
           }
           return { data: [{ booking_ref: ref, amount_due: amountDue }], error: null };
         }
@@ -1867,6 +2001,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             reason: reason || null,
             created_at: new Date().toISOString(),
           });
+          persistMockTables();
           return { data: nextStatus, error: null };
         }
         case "delete_instapay_submission": {
@@ -1884,6 +2019,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           tables.instapay_audit_events = tables.instapay_audit_events.filter(
             (e) => e.submission_id !== params._submission_id,
           );
+          persistMockTables();
           return { data: removed?.evidence_path || null, error: null };
         }
         case "delete_payment_record": {
@@ -1936,6 +2072,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               }
             }
           }
+          persistMockTables();
           return { data: true, error: null };
         }
         case "has_role":
@@ -1982,6 +2119,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           for (const b of tables.bookings) {
             recalculateMockBillingRecord(String(b.id));
           }
+          persistMockTables();
           return { data: count, error: null };
         }
         case "apply_patient_billing_discount": {
@@ -2013,6 +2151,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             reason: bill.discount_reason,
             created_at: new Date().toISOString(),
           });
+          persistMockTables();
           return { data: updated, error: null };
         }
         case "confirm_patient_booking_payment": {
@@ -2230,6 +2369,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             created_at: new Date().toISOString(),
           });
 
+          persistMockTables();
           return { data: txnRow, error: null };
         }
         case "refund_or_reverse_patient_payment": {
@@ -2339,6 +2479,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             };
             tables.patient_billing_transactions.push(revTxn);
             recalculateMockBillingRecord(bookingId);
+            persistMockTables();
             return { data: revTxn, error: null };
           }
 
@@ -2431,6 +2572,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           };
           tables.patient_billing_transactions.push(refundTxn);
           recalculateMockBillingRecord(bookingId);
+          persistMockTables();
           return { data: refundTxn, error: null };
         }
         case "get_user_by_login_username": {
@@ -2796,6 +2938,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           }
 
           tables.patient_experience_evaluations.push(evalRow);
+          persistMockTables();
 
           return {
             data: {
@@ -2834,7 +2977,12 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
 
           const newStatus = payload.status ? String(payload.status) : String(oldCmp.status || "جديدة");
           const newAssignedId = "assigned_staff_id" in payload ? (payload.assigned_staff_id ? String(payload.assigned_staff_id) : null) : oldCmp.assigned_staff_id;
-          const newResNote = payload.resolution_note ? String(payload.resolution_note).trim() : (oldCmp.resolution_note || null);
+          const officialReply = payload.official_reply ? String(payload.official_reply).trim() : "";
+          const explicitResNote = payload.resolution_note ? String(payload.resolution_note).trim() : "";
+          const newResNote =
+            explicitResNote ||
+            (newStatus === "تم الحل" && !oldCmp.resolution_note && officialReply ? officialReply : null) ||
+            (oldCmp.resolution_note || null);
           const newRejReason = payload.rejection_reason ? String(payload.rejection_reason).trim() : (oldCmp.rejection_reason || null);
 
           if ("assigned_staff_id" in payload && newAssignedId !== oldCmp.assigned_staff_id) {
@@ -2865,6 +3013,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           }
 
           const nowIso = new Date().toISOString();
+          const actorName = prof ? String(prof.name) : "موظف";
           const patientContacted =
             typeof payload.patient_contacted === "boolean" ? payload.patient_contacted : Boolean(oldCmp.patient_contacted);
           const updatedCmp: Row = {
@@ -2890,6 +3039,10 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               payload.patient_resolution_satisfaction !== undefined && payload.patient_resolution_satisfaction !== null
                 ? Number(payload.patient_resolution_satisfaction)
                 : oldCmp.patient_resolution_satisfaction || null,
+            official_reply: officialReply || oldCmp.official_reply || null,
+            replied_at: officialReply ? nowIso : oldCmp.replied_at || null,
+            replied_by_staff_id: officialReply ? uid : oldCmp.replied_by_staff_id || null,
+            replied_by_name: officialReply ? (prof ? String(prof.name) : "إدارة المركز") : oldCmp.replied_by_name || null,
             resolved_at:
               ["تم الحل", "مغلقة"].includes(newStatus) && !["تم الحل", "مغلقة"].includes(String(oldCmp.status || ""))
                 ? oldCmp.resolved_at || nowIso
@@ -2898,8 +3051,8 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           };
           tables.complaints[idx] = updatedCmp;
 
-          const actorName = prof ? String(prof.name) : "موظف";
           if (
+            officialReply ||
             payload.action_taken ||
             payload.followup_note ||
             newStatus !== oldCmp.status ||
@@ -2909,23 +3062,33 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               id: crypto.randomUUID(),
               complaint_id: cid,
               evaluation_id: oldCmp.evaluation_id || null,
-              action_type: ["تم الحل", "مغلقة", "مرفوضة مع توضيح السبب"].includes(newStatus)
-                ? "resolution"
-                : "assigned_staff_id" in payload && newAssignedId !== oldCmp.assigned_staff_id
-                  ? "assignment"
-                  : "followup",
+              action_type: officialReply
+                ? "reply"
+                : ["تم الحل", "مغلقة", "مرفوضة مع توضيح السبب"].includes(newStatus)
+                  ? "resolution"
+                  : "assigned_staff_id" in payload && newAssignedId !== oldCmp.assigned_staff_id
+                    ? "assignment"
+                    : "followup",
               status_after: newStatus,
               assigned_staff_id: updatedCmp.assigned_staff_id,
               assigned_staff_name: updatedCmp.assigned_staff_name,
               followup_date: updatedCmp.followup_date,
-              action_taken: payload.action_taken ? String(payload.action_taken) : null,
+              action_taken:
+                (payload.action_taken ? String(payload.action_taken) : null) ||
+                (officialReply
+                  ? oldCmp.type === "suggestion"
+                    ? "رد رسمي على الاقتراح"
+                    : "رد رسمي على الشكوى"
+                  : null),
               note:
+                officialReply ||
                 (payload.followup_note ? String(payload.followup_note) : null) ||
-                newResNote ||
+                explicitResNote ||
                 newRejReason ||
                 null,
               patient_contacted: patientContacted,
               patient_satisfaction: updatedCmp.patient_resolution_satisfaction,
+              is_public_reply: Boolean(officialReply),
               created_by_staff_id: uid,
               created_by_staff_name: actorName,
               created_at: nowIso,
@@ -2949,7 +3112,107 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             });
           }
 
+          persistMockTables();
           return { data: { ok: true, complaint_id: cid }, error: null };
+        }
+        case "lookup_complaint_replies_by_phone":
+        case "lookup_complaint_reply": {
+          const normDigits = (val: unknown) =>
+            String(val || "")
+              .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+              .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+              .replace(/\D/g, "");
+          const isPhoneListMode = fn === "lookup_complaint_replies_by_phone";
+          const ref = isPhoneListMode ? "" : String(params._reference_number || "").trim().toUpperCase();
+          const phoneDigits = normDigits(params._phone);
+          if (phoneDigits.length < 8) {
+            return {
+              data: isPhoneListMode ? { found: false, items: [] } : { found: false },
+              error: null,
+            };
+          }
+
+          const matchesPhone = (storedPhone: unknown) => {
+            const cmpDigits = normDigits(storedPhone);
+            if (cmpDigits.length < 8) return false;
+            if (cmpDigits === phoneDigits) return true;
+            return (
+              cmpDigits.length >= 10 &&
+              phoneDigits.length >= 10 &&
+              cmpDigits.slice(-10) === phoneDigits.slice(-10)
+            );
+          };
+
+          const matched = tables.complaints
+            .filter((c) => {
+              if (!matchesPhone(c.phone)) return false;
+              if (ref && String(c.reference_number || "").trim().toUpperCase() !== ref) return false;
+              return true;
+            })
+            .sort((a, b) => {
+              const ka = String(a.replied_at || a.updated_at || a.created_at || "");
+              const kb = String(b.replied_at || b.updated_at || b.created_at || "");
+              const cmpSort = kb.localeCompare(ka);
+              if (cmpSort !== 0) return cmpSort;
+              return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+            })
+            .slice(0, 20);
+
+          if (matched.length === 0) {
+            return {
+              data: isPhoneListMode ? { found: false, items: [] } : { found: false },
+              error: null,
+            };
+          }
+
+          const buildItem = (cmp: Row) => {
+            const replies = tables.patient_experience_followups
+              .filter(
+                (f) =>
+                  f.complaint_id === cmp.id &&
+                  (Boolean(f.is_public_reply) || f.action_type === "reply") &&
+                  String(f.note || "").trim() !== "",
+              )
+              .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")))
+              .map((f) => ({
+                id: String(f.id),
+                reply: String(f.note || ""),
+                replied_by_name: String(f.created_by_staff_name || "إدارة المركز"),
+                status_after: f.status_after ? String(f.status_after) : undefined,
+                created_at: String(f.created_at || ""),
+              }));
+
+            return {
+              reference_number: String(cmp.reference_number || ""),
+              type: cmp.type === "suggestion" ? "suggestion" : "complaint",
+              category: cmp.category ? String(cmp.category) : undefined,
+              status: String(cmp.status || "جديدة"),
+              date: cmp.date ? String(cmp.date) : undefined,
+              message: String(cmp.message || ""),
+              official_reply: cmp.official_reply ? String(cmp.official_reply) : undefined,
+              replied_at: cmp.replied_at ? String(cmp.replied_at) : undefined,
+              replied_by_name: cmp.replied_by_name ? String(cmp.replied_by_name) : undefined,
+              replies,
+            };
+          };
+
+          if (isPhoneListMode) {
+            return {
+              data: {
+                found: true,
+                items: matched.map(buildItem),
+              },
+              error: null,
+            };
+          }
+
+          return {
+            data: {
+              found: true,
+              ...buildItem(matched[0]),
+            },
+            error: null,
+          };
         }
         case "has_general_evaluation_permission":
           return {
@@ -3050,6 +3313,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             new_values: { mrn: rec.mrn },
             created_at: nowIso,
           });
+          persistMockTables();
           return { data: rec, error: null };
         }
         case "finalize_emr_clinical_note": {
@@ -3091,6 +3355,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             new_values: { finalized_at: nowIso },
             created_at: nowIso,
           });
+          persistMockTables();
           return { data: updated, error: null };
         }
         case "release_emr_encounter": {
@@ -3134,6 +3399,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             new_values: { released_at: nowIso },
             created_at: nowIso,
           });
+          persistMockTables();
           return { data: updated, error: null };
         }
         case "amend_emr_clinical_note": {
@@ -3198,15 +3464,87 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             new_values: newSnap,
             created_at: nowIso,
           });
+          persistMockTables();
           return { data: updated, error: null };
         }
-        case "backup_export":
+        case "backup_export": {
+          const exportedTables: Record<string, Row[]> = {};
+          for (const [tableName, rows] of Object.entries(tables)) {
+            if (tableName === "payment_gateway_secrets") continue;
+            exportedTables[tableName] = cloneMockValue(Array.isArray(rows) ? rows : []);
+          }
           return {
-            data: { format: "barrada-backup-v1", exported_at: new Date().toISOString(), tables },
+            data: {
+              format: "barrada-backup-v1",
+              exported_at: new Date().toISOString(),
+              tables: exportedTables,
+            },
             error: null,
           };
-        case "backup_restore":
-          return { data: { restored: {} }, error: null };
+        }
+        case "backup_restore": {
+          const payload = (params._payload || params) as Record<string, unknown>;
+          const rawTables = payload?.tables as Record<string, unknown> | undefined;
+          if (
+            !payload ||
+            payload.format !== "barrada-backup-v1" ||
+            !rawTables ||
+            typeof rawTables !== "object" ||
+            Array.isArray(rawTables)
+          ) {
+            return { data: null, error: { code: "22023", message: "ملف النسخة الاحتياطية غير صالح" } };
+          }
+
+          const summary: Record<string, number> = {};
+          for (const [tableName, rawRows] of Object.entries(rawTables)) {
+            if (tableName === "payment_gateway_secrets" || !Array.isArray(rawRows) || rawRows.length === 0) {
+              continue;
+            }
+            if (!Array.isArray(tables[tableName])) {
+              tables[tableName] = [];
+            }
+            if (tableName === "app_settings") {
+              const validSettingsRows = rawRows
+                .filter((r): r is Row => Boolean(r && typeof r === "object" && !Array.isArray(r)))
+                .map((r) => cloneMockValue(r));
+              if (validSettingsRows.length > 0) {
+                tables.app_settings = validSettingsRows;
+                summary.app_settings = validSettingsRows.length;
+              }
+              continue;
+            }
+
+            const targetRows = tables[tableName];
+            let count = 0;
+            for (const rawRow of rawRows) {
+              if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) continue;
+              const incoming = cloneMockValue(rawRow as Row);
+              const matchIdx = findMatchingRestoreRowIndex(tableName, targetRows, incoming);
+              if (matchIdx >= 0) {
+                targetRows[matchIdx] = { ...targetRows[matchIdx], ...incoming };
+              } else {
+                targetRows.push(incoming);
+              }
+              count++;
+            }
+            if (count > 0) summary[tableName] = count;
+          }
+
+          syncProfilesToMockAuth(tables.profiles || []);
+          if (mockSessionUserId) {
+            const activeUser = mockAuthUsers.find((u) => u.id === mockSessionUserId);
+            if (activeUser) syncUserToTables(activeUser);
+          }
+
+          persistMockTables();
+          return {
+            data: {
+              restored: summary,
+              backup_date: (payload.exported_at as string | undefined) ?? null,
+            },
+            error: null,
+          };
+        }
         default:
           return { data: null, error: null };
       }

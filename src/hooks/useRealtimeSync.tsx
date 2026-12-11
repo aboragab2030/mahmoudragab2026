@@ -6,6 +6,7 @@ import {
   readFallbackCategories,
   readFallbackVideos,
 } from '@/barada/medicalVideos';
+import { DATA_RESTORED_EVENT } from '@/barada/backupClient';
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 
 // Types for realtime data
@@ -408,10 +409,16 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         });
     };
 
+    const onDataRestored = () => {
+      void fetchInitialData();
+    };
+    window.addEventListener(DATA_RESTORED_EVENT, onDataRestored);
+
     setupRealtimeSubscription();
 
     return () => {
       cancelled = true;
+      window.removeEventListener(DATA_RESTORED_EVENT, onDataRestored);
       if (channel) {
         supabase.removeChannel(channel);
       }
