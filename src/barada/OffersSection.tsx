@@ -18,6 +18,7 @@ export const OffersSection: React.FC<OffersSectionProps> = ({
   language,
   isLoading = false,
 }) => {
+  const [failedImages, setFailedImages] = React.useState<Record<string, boolean>>({});
   const todayStr = cairoTodayStr();
   const visibleOffers = filterHomepageOffers(offers, doctors, todayStr);
 
@@ -60,6 +61,8 @@ export const OffersSection: React.FC<OffersSectionProps> = ({
               const matchedDoctor = findDoctorForOffer(offer);
               if (!matchedDoctor) return null;
               const doctorDisplayName = matchedDoctor.name || offer.doctorName || '';
+              const imageKey = `${offer.id}:${offer.imageUrl}`;
+              const showOfferImage = Boolean(offer.imageUrl) && !failedImages[imageKey];
 
               return (
                 <div
@@ -69,12 +72,13 @@ export const OffersSection: React.FC<OffersSectionProps> = ({
                   <div className="h-1.5 w-full bg-gradient-to-r from-[#087F8C] via-[#25B8C7] to-[#1769AA]"></div>
 
                   <div className="relative h-52 w-full bg-[#F5FAFC] border-b border-[#DFEAF0]/80 overflow-hidden">
-                    {offer.imageUrl ? (
+                    {showOfferImage ? (
                       <img
                         src={offer.imageUrl}
                         alt={offer.title}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                         loading="lazy"
+                        onError={() => setFailedImages((prev) => ({ ...prev, [imageKey]: true }))}
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#EBF8FA] to-[#F5FAFC] text-[#087F8C]">

@@ -4571,7 +4571,12 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
                 resolve(null);
               }
             });
-            if (readerResult) return readerResult;
+            if (readerResult) {
+              if (!body.type && contentType && /^data:(?:application\/octet-stream)?;/i.test(readerResult)) {
+                return readerResult.replace(/^data:(?:application\/octet-stream)?;/i, `data:${contentType};`);
+              }
+              return readerResult;
+            }
           }
           if (typeof body.arrayBuffer === "function") {
             const bytes = new Uint8Array(await body.arrayBuffer());
@@ -4614,9 +4619,15 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             persistMockStorage();
             return { data: { path }, error: null };
           },
-          getPublicUrl: (path: string) => ({
-            data: { publicUrl: bucketId === "emr-attachments" ? "" : path },
-          }),
+          getPublicUrl: (path: string) => {
+            if (bucketId === "emr-attachments") {
+              return { data: { publicUrl: "" } };
+            }
+            const entry = mockStorageFiles.get(storageKey(bucketId, path));
+            return {
+              data: { publicUrl: entry?.dataUrl || path },
+            };
+          },
           createSignedUrl: async (path: string, expiresIn = 300) => {
             if (bucketId === "emr-attachments") {
               const uid = getActiveMockSession()?.user?.id || "";

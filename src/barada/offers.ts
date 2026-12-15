@@ -204,17 +204,53 @@ export function notifyOffersChanged(): void {
   window.dispatchEvent(new Event(OFFERS_CHANGED_EVENT));
 }
 
-export function safeImageUrl(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return trimmed;
+const SAFE_OFFER_STORAGE_PATH_RE = /^(?:offer-images\/)?offers\/[A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp)$/i;
+const SAFE_RELATIVE_PUBLIC_STORAGE_URL_RE = /^\/storage\/v1\/object\/public\/[^\s"'<>?#]+(?:\?[^\s"'<>#]*)?$/;
+
+function isDirectSafeOfferImageUrl(value: string): string {
+  if (SAFE_RASTER_DATA_URL_RE.test(value)) return value;
   try {
-    const url = new URL(trimmed);
+    const url = new URL(value);
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
   } catch {
     return '';
   }
+}
+
+export function safeImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const direct = isDirectSafeOfferImageUrl(trimmed);
+  if (direct) return direct;
+
+  if (SAFE_OFFER_STORAGE_PATH_RE.test(trimmed)) {
+    const objectPath = trimmed.replace(/^offer-images\//i, '');
+    const { data } = supabase.storage.from(OFFER_IMAGES_BUCKET).getPublicUrl(objectPath);
+    const resolved = typeof data?.publicUrl === 'string' ? data.publicUrl.trim() : '';
+    if (resolved && resolved !== objectPath) {
+      const safeResolved = isDirectSafeOfferImageUrl(resolved);
+      if (safeResolved) return safeResolved;
+      if (SAFE_RELATIVE_PUBLIC_STORAGE_URL_RE.test(resolved)) return resolved;
+    }
+    return '';
+  }
+
+  if (SAFE_RELATIVE_PUBLIC_STORAGE_URL_RE.test(trimmed)) {
+    const bucketPath = extractOfferStoragePath(trimmed);
+    if (bucketPath) {
+      const { data } = supabase.storage.from(OFFER_IMAGES_BUCKET).getPublicUrl(bucketPath);
+      const resolved = typeof data?.publicUrl === 'string' ? data.publicUrl.trim() : '';
+      if (resolved) {
+        const safeResolved = isDirectSafeOfferImageUrl(resolved);
+        if (safeResolved) return safeResolved;
+      }
+    }
+    return trimmed;
+  }
+
+  return '';
 }
 
 export function extractOfferStoragePath(imageUrl: string): string | null {

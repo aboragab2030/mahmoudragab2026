@@ -8,8 +8,10 @@ import {
   isMissingOfferBucketError,
   isMissingOffersTableError,
   mapOfferRow,
+  OFFER_IMAGES_BUCKET,
   readFallbackOffers,
   safeImageUrl,
+  uploadOfferImage,
   validateOfferImageFile,
   validateOfferInput,
   writeFallbackOffers,
@@ -18,6 +20,7 @@ import {
   type OfferPermissionId,
   type OfferRecord,
 } from '@/barada/offers';
+import { supabase } from '@/integrations/supabase/client';
 import {
   canAccessSection,
   firstAccessibleSection,
@@ -115,7 +118,46 @@ describe('offers helpers & validation', () => {
     expect(safeImageUrl('data:image/webp;base64,UklGR==')).toBe('data:image/webp;base64,UklGR==');
     expect(safeImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBe('');
     expect(safeImageUrl('javascript:alert(1)')).toBe('');
+    expect(safeImageUrl('offers/nonexistent-image.jpg')).toBe('');
     expect(safeImageUrl('')).toBe('');
+  });
+
+  it('uploads offer image to mock storage and returns a displayable data URL preserved by mapOfferRow', async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const file = new File([bytes], 'promo.png', { type: 'image/png' });
+
+    const uploaded = await uploadOfferImage(file);
+    expect(uploaded.error).toBeUndefined();
+    expect(uploaded.url).toMatch(/^data:image\/png;base64,/);
+
+    const mapped = mapOfferRow({
+      id: 'offer-uploaded-1',
+      title: 'عرض فحص شبكية',
+      doctor_id: doc1Uuid,
+      offer_price: 450,
+      image_url: uploaded.url,
+      start_date: '2026-05-01',
+      end_date: '2026-05-31',
+      is_active: true,
+      show_on_homepage: true,
+    });
+    expect(mapped.imageUrl).toBe(uploaded.url);
+
+    // Legacy rows that stored a relative storage object path ("offers/...") recover via mock storage too
+    const legacyPath = 'offers/legacy-offer.png';
+    await supabase.storage.from(OFFER_IMAGES_BUCKET).upload(legacyPath, file, { contentType: 'image/png' });
+    const legacyMapped = mapOfferRow({
+      id: 'offer-legacy-1',
+      title: 'عرض قديم',
+      doctor_id: doc1Uuid,
+      offer_price: 350,
+      image_url: legacyPath,
+      start_date: '2026-05-01',
+      end_date: '2026-05-31',
+      is_active: true,
+      show_on_homepage: true,
+    });
+    expect(legacyMapped.imageUrl).toMatch(/^data:image\/png;base64,/);
   });
 
   it('detects missing offers table and missing storage bucket errors accurately', () => {
