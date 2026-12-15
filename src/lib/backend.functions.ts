@@ -641,7 +641,7 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
       const { data: rows, error } = await db
         .from("bookings")
         .select(
-          "id, patient_name, phone, phone2, patient_email, address, age, governorate, center, notes, booking_type, doctor_id, doctor_name, service, date, time, status, created_at, reminder_sent, reminder_type, contracting_company_id, contracting_docs, payment_method, payment_status",
+          "id, patient_id, patient_name, phone, phone2, patient_email, address, age, governorate, center, notes, booking_type, doctor_id, doctor_name, service, date, time, status, created_at, reminder_sent, reminder_type, contracting_company_id, contracting_docs, payment_method, payment_status",
         )
         .or(`phone.eq.${cleanPhone},phone2.eq.${cleanPhone}`)
         .order("created_at", { ascending: false });
@@ -657,6 +657,13 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
       }
 
       const bookingIds = list.map((b) => String(b.id));
+      const missingAgePatientIds = [
+        ...new Set(
+          list
+            .filter((b) => (b.age === null || b.age === undefined) && b.patient_id)
+            .map((b) => String(b.patient_id)),
+        ),
+      ];
       const companyIds = [
         ...new Set(
           list
@@ -671,6 +678,7 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         { data: billingRows },
         { data: paymentRows },
         { data: companyRows },
+        { data: patientAgeRows },
       ] = await Promise.all([
         db
           .from("instapay_submissions" as any)
@@ -695,6 +703,9 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
           .order("created_at", { ascending: false }),
         companyIds.length > 0
           ? db.from("contracting_companies").select("id, name").in("id", companyIds)
+          : Promise.resolve({ data: [] as any[] }),
+        missingAgePatientIds.length > 0
+          ? db.from("patients" as any).select("id, age, date_of_birth").in("id", missingAgePatientIds)
           : Promise.resolve({ data: [] as any[] }),
       ]);
 
@@ -732,6 +743,37 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
         }
       }
 
+      const patientAgeById = new Map<string, number>();
+      const resolveAgeFromPatient = (dobRaw: unknown, ageRaw: unknown): number | undefined => {
+        if (typeof dobRaw === "string") {
+          const match = dobRaw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+          if (match) {
+            const year = Number(match[1]);
+            const month = Number(match[2]);
+            const day = Number(match[3]);
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+              const now = new Date();
+              let years = now.getFullYear() - year;
+              const nowMonth = now.getMonth() + 1;
+              if (nowMonth < month || (nowMonth === month && now.getDate() < day)) {
+                years -= 1;
+              }
+              if (years >= 0 && years <= 130) return years;
+            }
+          }
+        }
+        if (ageRaw !== null && ageRaw !== undefined && ageRaw !== "" && Number.isFinite(Number(ageRaw))) {
+          const rounded = Math.round(Number(ageRaw));
+          if (rounded >= 0 && rounded <= 130) return rounded;
+        }
+        return undefined;
+      };
+      for (const row of (patientAgeRows ?? []) as Record<string, any>[]) {
+        if (!row?.id) continue;
+        const resolved = resolveAgeFromPatient(row.date_of_birth, row.age);
+        if (resolved !== undefined) patientAgeById.set(String(row.id), resolved);
+      }
+
       const bookings = list.map((b) => {
         const bookingId = String(b.id);
         const instapay = instapayByBooking.get(bookingId);
@@ -757,7 +799,7 @@ export const lookupPatientBookings = createServerFn({ method: "POST" })
           phone2: b.phone2 || undefined,
           patientEmail: b.patient_email || undefined,
           address: b.address || "",
-          age: b.age ?? undefined,
+          age: b.age ?? (b.patient_id ? patientAgeById.get(String(b.patient_id)) : undefined) ?? undefined,
           governorate: b.governorate || undefined,
           center: b.center || undefined,
           notes: b.notes || undefined,

@@ -106,3 +106,68 @@ export function filterFieldOptions(options: readonly string[], query: string): s
   return options.filter((opt) => normalizeFieldTokenKey(opt).includes(normalizedQuery));
 }
 
+export const EMR_HISTORY_EYE_OPTIONS = [
+  { value: '', label: 'غير محدد', shortLabel: 'الكل' },
+  { value: 'العين اليمنى (OD)', label: 'العين اليمنى (OD)', shortLabel: 'يمنى OD' },
+  { value: 'العين اليسرى (OS)', label: 'العين اليسرى (OS)', shortLabel: 'يسرى OS' },
+  { value: 'العينين (OU)', label: 'كلتا العينين (OU)', shortLabel: 'العينين OU' },
+] as const;
+
+const KNOWN_EYE_TAG_SET = new Map<string, string>([
+  ['العين اليمنى (od)', 'العين اليمنى (OD)'],
+  ['العين اليسرى (os)', 'العين اليسرى (OS)'],
+  ['العينين (ou)', 'العينين (OU)'],
+  ['كلتا العينين (ou)', 'العينين (OU)'],
+  ['od', 'العين اليمنى (OD)'],
+  ['os', 'العين اليسرى (OS)'],
+  ['ou', 'العينين (OU)'],
+]);
+
+export function stripEyeTagFromFieldValue(rawItem: string): { baseText: string; eyeTag: string } {
+  const cleaned = String(rawItem || '').trim().replace(/\s+/g, ' ');
+  const sepIdx = cleaned.lastIndexOf(' — ');
+  if (sepIdx > 0) {
+    const base = cleaned.slice(0, sepIdx).trim();
+    const suffix = cleaned.slice(sepIdx + 3).trim();
+    const mapped = KNOWN_EYE_TAG_SET.get(normalizeFieldTokenKey(suffix));
+    if (mapped) {
+      return { baseText: base, eyeTag: mapped };
+    }
+  }
+  return { baseText: cleaned, eyeTag: '' };
+}
+
+export function applyEyeTagToFieldValue(rawItem: string, eyeTag: string): string {
+  const { baseText } = stripEyeTagFromFieldValue(rawItem);
+  if (!baseText) return '';
+  if (!eyeTag || normalizeFieldTokenKey(baseText) === normalizeFieldTokenKey('لا يوجد')) {
+    return baseText;
+  }
+  return `${baseText} — ${eyeTag}`;
+}
+
+export function toggleFieldValueWithEye(
+  raw: string | undefined | null,
+  option: string,
+  eyeTag: string,
+): string {
+  const formattedTarget = applyEyeTagToFieldValue(option, eyeTag);
+  return toggleFieldValue(raw, formattedTarget);
+}
+
+export function setEyeTagOnFieldItem(
+  raw: string | undefined | null,
+  targetItem: string,
+  nextEyeTag: string,
+): string {
+  const current = parseFieldValues(raw);
+  const targetKey = normalizeFieldTokenKey(targetItem);
+  const updated = current.map((item) => {
+    if (normalizeFieldTokenKey(item) !== targetKey) return item;
+    const { eyeTag } = stripEyeTagFromFieldValue(item);
+    const resolvedTag = normalizeFieldTokenKey(eyeTag) === normalizeFieldTokenKey(nextEyeTag) ? '' : nextEyeTag;
+    return applyEyeTagToFieldValue(item, resolvedTag);
+  });
+  return formatFieldValues(updated);
+}
+

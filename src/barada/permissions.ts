@@ -3,7 +3,7 @@
 // server only lets the manager change passwords, roles and payment keys.
 
 export type DashboardSection =
-  | 'overview' | 'doctors' | 'bookings' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
+  | 'overview' | 'doctors' | 'bookings' | 'patient-queue' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
   | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
   | 'complaints' | 'general-evaluation' | 'settings' | 'backup' | 'reports' | 'users' | 'paymob-settings';
 
@@ -160,12 +160,27 @@ export const EMR_PERMISSIONS: { id: string; label: string; group: string }[] = [
   { id: 'emr_manage_settings', label: 'إدارة إعدادات الملف الطبي الإلكتروني', group: 'الملف الطبي الإلكتروني' },
 ];
 
+export const QUEUE_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'queue_view', label: 'عرض قائمة انتظار المرضى', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_mark_arrived', label: 'تسجيل وصول المريض', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_mark_completed', label: 'تأكيد إنهاء الزيارة', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_mark_no_show', label: 'تسجيل لم يحضر', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_cancel_visit', label: 'إلغاء الزيارة في الانتظار', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_view_journey', label: 'عرض سجل رحلة المريض الزمني', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_correct_status', label: 'تصحيح حالة الانتظار بملاحظة موثقة', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_manage_ordering', label: 'إدارة ترتيب الانتظار ومناداة التالي والمراحل', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_view_reports', label: 'عرض تقارير وإحصائيات الانتظار', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_export_reports', label: 'تصدير وطباعة تقارير الانتظار', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_manage_settings', label: 'إدارة إعدادات انتظار المرضى', group: 'إدارة انتظار المرضى' },
+];
+
 export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string }[] = [
   { id: 'view_overview', label: 'نظرة عامة' },
   { id: 'manage_doctors', label: 'إدارة الأطباء' },
   { id: 'manage_bookings', label: 'إدارة الحجوزات' },
   ...PATIENT_PERMISSIONS,
   ...STAFF_BOOKING_PERMISSIONS,
+  ...QUEUE_PERMISSIONS,
   { id: 'manage_operations', label: 'إدارة سجل العمليات' },
   ...EMR_PERMISSIONS,
   { id: 'manage_reminders', label: 'إدارة التذكيرات' },
@@ -196,6 +211,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
     ...STAFF_BOOKING_PERMISSIONS.map(p => p.id),
     ...PATIENT_PERMISSIONS.map(p => p.id),
   ],
+  'patient-queue': QUEUE_PERMISSIONS.map(p => p.id),
   operations: ['manage_operations'],
   emr: EMR_PERMISSIONS.map(p => p.id),
   reminders: ['manage_reminders'],
@@ -231,7 +247,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
 
 // Side menu order, used to pick the first section a staff member may open.
 export const SECTION_ORDER: DashboardSection[] = [
-  'overview', 'doctors', 'bookings', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
+  'overview', 'doctors', 'bookings', 'patient-queue', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
   'payments', 'accounting', 'contact-logs', 'partners', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
   'settings', 'backup', 'paymob-settings',
 ];
@@ -350,5 +366,24 @@ export function canLookupOperationPatientDemographics(user: PermissionUser): boo
     hasEmrPermission(user, 'emr_view')
   );
 }
+
+/**
+ * Strict permission check for Patient Queue Management (إدارة انتظار المرضى).
+ * Never auto-granted by booking, patient profile, or EMR permissions.
+ */
+export function hasQueuePermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return perms.includes(perm);
+}
+
+export function hasAnyQueuePermission(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return QUEUE_PERMISSIONS.some(p => perms.includes(p.id));
+}
+
 
 

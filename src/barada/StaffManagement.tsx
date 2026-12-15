@@ -17,6 +17,7 @@ import {
   PARTNER_PERMISSIONS,
   PATIENT_BILLING_PAYMENT_PERMISSIONS,
   PATIENT_PERMISSIONS,
+  QUEUE_PERMISSIONS,
   STAFF_BOOKING_PERMISSIONS,
 } from './permissions';
 
@@ -624,6 +625,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                   {[
                     { title: 'تسجيل وإدارة المرضى', list: PATIENT_PERMISSIONS },
                     { title: 'حجوزات الموظفين', list: STAFF_BOOKING_PERMISSIONS },
+                    { title: 'إدارة انتظار المرضى', list: QUEUE_PERMISSIONS },
                     { title: 'قسم الحسابات', list: ACCOUNTING_PERMISSIONS },
                     { title: 'حسابات المرضى وتأكيد المدفوعات', list: PATIENT_BILLING_PAYMENT_PERMISSIONS },
                     { title: 'الملف الطبي الإلكتروني', list: EMR_PERMISSIONS },
@@ -883,6 +885,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                             {[
                               { title: 'تسجيل وإدارة المرضى', list: PATIENT_PERMISSIONS },
                               { title: 'حجوزات الموظفين', list: STAFF_BOOKING_PERMISSIONS },
+                              { title: 'إدارة انتظار المرضى', list: QUEUE_PERMISSIONS },
                               { title: 'قسم الحسابات', list: ACCOUNTING_PERMISSIONS },
                               { title: 'حسابات المرضى وتأكيد المدفوعات', list: PATIENT_BILLING_PAYMENT_PERMISSIONS },
                               { title: 'الملف الطبي الإلكتروني', list: EMR_PERMISSIONS },

@@ -462,6 +462,21 @@ const createInitialTables = (): Record<string, Row[]> => ({
   emr_followups: [],
   emr_clinical_note_amendments: [],
   emr_audit_logs: [],
+  patient_queue_settings: [
+    {
+      id: 1,
+      auto_sync_today_bookings: true,
+      delay_threshold_minutes: 30,
+      enable_operational_stages: true,
+      default_queue_sort: "arrival_then_appointment",
+      require_cancel_reason: false,
+      updated_by_staff_id: null,
+      updated_by_staff_name: null,
+      updated_at: new Date().toISOString(),
+    },
+  ],
+  patient_queue_entries: [],
+  patient_queue_journey_events: [],
 });
 
 const GENERAL_EVALUATION_PERMS_LIST = [
@@ -480,7 +495,7 @@ const GENERAL_EVALUATION_PERMS_LIST = [
 
 function checkMockPermission(
   uid: string,
-  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "settings",
+  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "queue" | "settings",
   perm: string,
 ): boolean {
   if (!uid) return false;
@@ -499,6 +514,12 @@ function checkMockPermission(
   if (domain === "emr") {
     if (perm === "*any*") {
       return perms.some((p) => p.startsWith("emr_"));
+    }
+    return perms.includes(perm);
+  }
+  if (domain === "queue") {
+    if (perm === "*any*") {
+      return perms.some((p) => p.startsWith("queue_"));
     }
     return perms.includes(perm);
   }
@@ -771,6 +792,97 @@ function syncBookingToMockPatientBilling(b: Row): Row {
     });
   }
   return recalculateMockBillingRecord(bookingId)!;
+}
+
+function syncBookingUpdateToMockQueue(prevRow: Row, nextRow: Row) {
+  const bookingId = String(nextRow.id || "");
+  if (!bookingId) return;
+
+  const relevantChanged =
+    String(nextRow.date || "") !== String(prevRow.date || "") ||
+    String(nextRow.time || "") !== String(prevRow.time || "") ||
+    String(nextRow.doctor_id || "") !== String(prevRow.doctor_id || "") ||
+    String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "") ||
+    String(nextRow.service || "") !== String(prevRow.service || "") ||
+    String(nextRow.patient_id || "") !== String(prevRow.patient_id || "") ||
+    String(nextRow.patient_name || "") !== String(prevRow.patient_name || "") ||
+    String(nextRow.phone || "") !== String(prevRow.phone || "") ||
+    String(nextRow.address || "") !== String(prevRow.address || "") ||
+    String(nextRow.age ?? "") !== String(prevRow.age ?? "") ||
+    String(nextRow.status || "") !== String(prevRow.status || "");
+
+  if (!relevantChanged) return;
+
+  const entryIdx = tables.patient_queue_entries.findIndex(
+    (e) => String(e.booking_id || "") === bookingId,
+  );
+  if (entryIdx < 0) return;
+
+  const entry = tables.patient_queue_entries[entryIdx];
+  const nowIso = new Date().toISOString();
+  const newDate = String(nextRow.date || "").trim();
+  const oldDate = String(prevRow.date || "").trim();
+  const dateChanged = newDate !== oldDate;
+  const timeChanged = String(nextRow.time || "") !== String(prevRow.time || "");
+  const doctorChanged = String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "");
+  const serviceChanged = String(nextRow.service || "") !== String(prevRow.service || "");
+  const actorName = String(nextRow.updated_by_staff_name || "").trim() || "حجوزاتي";
+
+  const updatedEntry: Row = {
+    ...entry,
+    appointment_date: newDate || entry.appointment_date,
+    appointment_time: nextRow.time ?? null,
+    doctor_id: nextRow.doctor_id ?? null,
+    doctor_name: String(nextRow.doctor_name || entry.doctor_name || ""),
+    service_name: nextRow.service ?? null,
+    patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+    patient_name: String(nextRow.patient_name || entry.patient_name || ""),
+    patient_phone: String(nextRow.phone || entry.patient_phone || ""),
+    patient_address: nextRow.address ?? entry.patient_address ?? null,
+    patient_age: nextRow.age ?? entry.patient_age ?? null,
+    booking_status_snapshot: String(nextRow.status || entry.booking_status_snapshot || "confirmed"),
+    last_updated_by_staff_id: nextRow.updated_by_staff_id ?? entry.last_updated_by_staff_id ?? null,
+    last_updated_by_name: actorName,
+    last_updated_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  if (dateChanged && newDate && String(entry.primary_status || "تم الحجز") === "تم الحجز") {
+    let maxNum = 0;
+    for (const q of tables.patient_queue_entries) {
+      if (q.id !== entry.id && String(q.queue_date || "") === newDate) {
+        const n = Number(q.queue_number || 0);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    updatedEntry.queue_date = newDate;
+    updatedEntry.queue_number = maxNum + 1;
+    updatedEntry.call_order = maxNum + 1;
+  }
+
+  tables.patient_queue_entries[entryIdx] = updatedEntry;
+
+  if (dateChanged || timeChanged || doctorChanged || serviceChanged) {
+    tables.patient_queue_journey_events.push({
+      id: crypto.randomUUID(),
+      queue_entry_id: entry.id,
+      booking_id: bookingId,
+      patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+      event_type: "note",
+      from_primary_status: entry.primary_status,
+      to_primary_status: entry.primary_status,
+      from_stage: entry.current_stage,
+      to_stage: entry.current_stage,
+      actor_staff_id: nextRow.updated_by_staff_id ?? null,
+      actor_staff_name: actorName,
+      notes: `تم تحديث بيانات الموعد من الحجوزات: ${oldDate} ${String(prevRow.time || "")} ← ${newDate} ${String(nextRow.time || "")}`,
+      reason: null,
+      is_correction: false,
+      duration_from_previous_seconds: null,
+      occurred_at: nowIso,
+      created_at: nowIso,
+    });
+  }
 }
 
 function resolvePaymentMethodFromPaymentRow(p: Row): string {
@@ -1056,6 +1168,13 @@ function findMatchingRestoreRowIndex(tableName: string, existingRows: Row[], inc
       const code = String(incoming.code || "").trim();
       return code ? existingRows.findIndex((r) => String(r.code || "").trim() === code) : -1;
     }
+    case "patient_queue_settings": {
+      return existingRows.findIndex((r) => Number(r.id) === 1 || r.id === incoming.id);
+    }
+    case "patient_queue_entries": {
+      const bid = String(incoming.booking_id || "").trim();
+      return bid ? existingRows.findIndex((r) => String(r.booking_id || "").trim() === bid) : -1;
+    }
     default:
       return -1;
   }
@@ -1250,6 +1369,46 @@ function makeQueryBuilder(tableName: string) {
         }
       }
 
+      if (tableName === "patient_queue_settings") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (uid && !checkMockPermission(uid, "queue", "queue_manage_settings")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل إعدادات انتظار المرضى" } };
+        }
+      }
+
+      if (tableName === "patient_queue_entries") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        for (const item of items) {
+          if (uid) {
+            if (!checkMockPermission(uid, "queue", "*any*")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية الوصول لقائمة انتظار المرضى" } };
+            }
+            if (item.primary_status === "وصل المريض" && !checkMockPermission(uid, "queue", "queue_mark_arrived")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل وصول المريض" } };
+            }
+            if (item.primary_status === "تم إنهاء الزيارة" && !checkMockPermission(uid, "queue", "queue_mark_completed")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنهاء الزيارة" } };
+            }
+            if (item.primary_status === "لم يحضر" && !checkMockPermission(uid, "queue", "queue_mark_no_show")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل لم يحضر" } };
+            }
+            if (item.primary_status === "تم إلغاء الزيارة" && !checkMockPermission(uid, "queue", "queue_cancel_visit")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إلغاء الزيارة" } };
+            }
+          }
+          if (item.booking_id && rows.some((r) => String(r.booking_id || "") === String(item.booking_id))) {
+            return { data: null, error: { code: "23505", message: "تم تسجيل هذا الموعد مسبقاً في قائمة الانتظار" } };
+          }
+        }
+      }
+
+      if (tableName === "patient_queue_journey_events") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (uid && !checkMockPermission(uid, "queue", "*any*")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل رحلة المريض" } };
+        }
+      }
+
       rows.push(...items);
       if (tableName === "profiles") syncProfilesToMockAuth(items);
       if (tableName === "patients") {
@@ -1307,8 +1466,10 @@ function makeQueryBuilder(tableName: string) {
     if (op === "update") {
       const updated: Row[] = [];
       const newlyCancelledBookings: Row[] = [];
+      const updatedBookingPairs: Array<{ prev: Row; next: Row }> = [];
       for (let i = 0; i < rows.length; i++) {
         if (filters.every((fn) => fn(rows[i]))) {
+          const prevSnapshot = { ...rows[i] };
           const prevStatus = rows[i].status;
           const nextRow: Row = { ...rows[i], ...(payload as Row), updated_at: new Date().toISOString() };
           if (tableName === "clinic_locations") {
@@ -1394,8 +1555,67 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "P0001", message: "Issued prescriptions cannot be silently modified or deleted; create a new prescription instead." } };
             }
           }
+          if (tableName === "patient_queue_journey_events") {
+            return { data: null, error: { code: "P0001", message: "سجل رحلة المريض غير قابل للتعديل أو الحذف للحفاظ على سلامة التوثيق" } };
+          }
+          if (tableName === "patient_queue_settings") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (uid && !checkMockPermission(uid, "queue", "queue_manage_settings")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل إعدادات انتظار المرضى" } };
+            }
+          }
+          if (tableName === "patient_queue_entries") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            const oldStatus = String(rows[i].primary_status || "تم الحجز");
+            const newStatus = String(nextRow.primary_status || oldStatus);
+            if (uid) {
+              if (!checkMockPermission(uid, "queue", "*any*")) {
+                return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل قائمة انتظار المرضى" } };
+              }
+              if (newStatus !== oldStatus) {
+                if (["تم إنهاء الزيارة", "لم يحضر", "تم إلغاء الزيارة"].includes(oldStatus)) {
+                  if (!checkMockPermission(uid, "queue", "queue_correct_status")) {
+                    return { data: null, error: { code: "42501", message: "تعديل الحالة النهائية يتطلب صلاحية تصحيح حالة الانتظار" } };
+                  }
+                } else if (newStatus === "وصل المريض") {
+                  if (!checkMockPermission(uid, "queue", "queue_mark_arrived")) {
+                    return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل وصول المريض" } };
+                  }
+                } else if (newStatus === "تم إنهاء الزيارة") {
+                  if (!checkMockPermission(uid, "queue", "queue_mark_completed")) {
+                    return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنهاء الزيارة" } };
+                  }
+                } else if (newStatus === "لم يحضر") {
+                  if (!checkMockPermission(uid, "queue", "queue_mark_no_show")) {
+                    return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل لم يحضر" } };
+                  }
+                } else if (newStatus === "تم إلغاء الزيارة") {
+                  if (!checkMockPermission(uid, "queue", "queue_cancel_visit")) {
+                    return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إلغاء الزيارة" } };
+                  }
+                } else if (newStatus === "تم الحجز" && !checkMockPermission(uid, "queue", "queue_correct_status")) {
+                  return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تصحيح حالة الانتظار" } };
+                }
+              } else if (
+                nextRow.current_stage !== rows[i].current_stage ||
+                nextRow.call_order !== rows[i].call_order ||
+                nextRow.is_called !== rows[i].is_called
+              ) {
+                const canOrder =
+                  checkMockPermission(uid, "queue", "queue_manage_ordering") ||
+                  checkMockPermission(uid, "queue", "queue_correct_status") ||
+                  checkMockPermission(uid, "queue", "queue_mark_arrived");
+                if (!canOrder) {
+                  return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مرحلة أو ترتيب الانتظار" } };
+                }
+              }
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
+          if (tableName === "bookings") {
+            updatedBookingPairs.push({ prev: prevSnapshot, next: nextRow });
+          }
           if (tableName === "bookings" && nextRow.status === "cancelled" && prevStatus !== "cancelled") {
             newlyCancelledBookings.push(nextRow);
           }
@@ -1403,7 +1623,10 @@ function makeQueryBuilder(tableName: string) {
       }
       if (tableName === "profiles") syncProfilesToMockAuth(updated);
       if (tableName === "bookings") {
-        for (const row of updated) syncBookingToMockPatientBilling(row);
+        for (const pair of updatedBookingPairs) {
+          syncBookingToMockPatientBilling(pair.next);
+          syncBookingUpdateToMockQueue(pair.prev, pair.next);
+        }
         for (const row of newlyCancelledBookings) pushMockBookingCancelledNotice(row);
       }
       if (tableName === "payments") {
@@ -1448,6 +1671,9 @@ function makeQueryBuilder(tableName: string) {
             if (parentRx?.status === "issued") {
               return { data: null, error: { code: "P0001", message: "Issued prescriptions cannot be silently modified or deleted; create a new prescription instead." } };
             }
+          }
+          if (tableName === "patient_queue_journey_events" || tableName === "patient_queue_entries") {
+            return { data: null, error: { code: "42501", message: "حذف سجلات انتظار المرضى أو الرحلة غير مسموح حفاظاً على سلامة التوثيق" } };
           }
           removed.push(r);
         } else {
@@ -1843,13 +2069,72 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             (b) => b.id === params._booking_id && b.cancellation_token === params._token,
           );
           if (!target) return { data: false, error: null };
+          const prevSnapshot = { ...target };
           const wasCancelled = target.status === "cancelled";
           target.status = "cancelled";
           target.updated_at = new Date().toISOString();
           syncBookingToMockPatientBilling(target);
+          syncBookingUpdateToMockQueue(prevSnapshot, target);
           if (!wasCancelled) {
             pushMockBookingCancelledNotice(target);
           }
+          persistMockTables();
+          return { data: true, error: null };
+        }
+        case "reschedule_patient_booking": {
+          const targetIdx = tables.bookings.findIndex(
+            (b) =>
+              b.id === params._booking_id &&
+              b.cancellation_token === params._token &&
+              b.status === "confirmed",
+          );
+          if (targetIdx < 0) return { data: false, error: null };
+          const prevRow = { ...tables.bookings[targetIdx] };
+          const p = (params._payload && typeof params._payload === "object"
+            ? params._payload
+            : {}) as Record<string, unknown>;
+          const nextRow: Row = {
+            ...prevRow,
+            patient_name: p.patient_name ?? prevRow.patient_name,
+            phone: p.phone ?? prevRow.phone,
+            phone2: "phone2" in p ? (p.phone2 ?? null) : prevRow.phone2,
+            patient_email: "patient_email" in p ? (p.patient_email ?? null) : prevRow.patient_email,
+            address: "address" in p ? (p.address ?? null) : prevRow.address,
+            age: "age" in p ? (p.age ?? null) : prevRow.age,
+            governorate: "governorate" in p ? (p.governorate ?? null) : prevRow.governorate,
+            center: "center" in p ? (p.center ?? null) : prevRow.center,
+            notes: "notes" in p ? (p.notes ?? null) : prevRow.notes,
+            booking_type: p.booking_type ?? prevRow.booking_type,
+            doctor_id: "doctor_id" in p ? (p.doctor_id ?? null) : prevRow.doctor_id,
+            doctor_name: p.doctor_name ?? prevRow.doctor_name,
+            service: p.service ?? prevRow.service,
+            date: p.date ?? prevRow.date,
+            time: p.time ?? prevRow.time,
+            contracting_company_id:
+              "contracting_company_id" in p
+                ? (p.contracting_company_id ?? null)
+                : prevRow.contracting_company_id,
+            contracting_docs:
+              "contracting_docs" in p ? (p.contracting_docs ?? null) : prevRow.contracting_docs,
+            payment_method: "payment_method" in p ? (p.payment_method ?? null) : prevRow.payment_method,
+            location_id: "location_id" in p ? (p.location_id ?? null) : prevRow.location_id,
+            location_name: "location_name" in p ? (p.location_name ?? null) : prevRow.location_name,
+            location_address:
+              "location_address" in p ? (p.location_address ?? null) : prevRow.location_address,
+            location_governorate:
+              "location_governorate" in p
+                ? (p.location_governorate ?? null)
+                : prevRow.location_governorate,
+            location_city: "location_city" in p ? (p.location_city ?? null) : prevRow.location_city,
+            updated_at: new Date().toISOString(),
+          };
+          const validationErr = populateAndValidateMockBookingSchedule(nextRow, prevRow.id);
+          if (validationErr) {
+            return { data: false, error: validationErr };
+          }
+          tables.bookings[targetIdx] = nextRow;
+          syncBookingToMockPatientBilling(nextRow);
+          syncBookingUpdateToMockQueue(prevRow, nextRow);
           persistMockTables();
           return { data: true, error: null };
         }
@@ -2172,6 +2457,160 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           });
           persistMockTables();
           return { data: updated, error: null };
+        }
+        case "update_emr_prescription": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = Boolean(uid && tables.user_roles.some((r) => r.user_id === uid && r.role === "admin"));
+          if (uid && !isAdmin && !checkMockPermission(uid, "emr", "emr_manage_prescriptions")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل الروشتات الطبية" } };
+          }
+          const rxId = String(params._prescription_id || "").trim();
+          const rxIdx = tables.emr_prescriptions.findIndex((r) => String(r.id) === rxId);
+          if (rxIdx < 0) {
+            return { data: null, error: { code: "P0002", message: "الروشتة غير موجودة" } };
+          }
+          const itemsInput = Array.isArray(params._items) ? (params._items as Record<string, unknown>[]) : [];
+          if (itemsInput.length === 0) {
+            return { data: null, error: { code: "22023", message: "يجب أن تحتوي الروشتة على صنف دوائي واحد على الأقل" } };
+          }
+          const existing = tables.emr_prescriptions[rxIdx];
+          const prevItemsCount = tables.emr_prescription_items.filter((it) => String(it.prescription_id) === rxId).length;
+          const nextStatus = String(params._status || existing.status || "issued");
+          if (!["draft", "issued", "cancelled"].includes(nextStatus)) {
+            return { data: null, error: { code: "22023", message: "حالة الروشتة غير صالحة" } };
+          }
+          const nextReviewed =
+            params._doctor_reviewed !== undefined && params._doctor_reviewed !== null
+              ? Boolean(params._doctor_reviewed)
+              : Boolean(existing.doctor_reviewed);
+          const nextNumber =
+            nextStatus === "issued" && String(existing.prescription_number || "").startsWith("DRF-")
+              ? String(existing.prescription_number).replace(/^DRF-/, "RX-")
+              : String(existing.prescription_number || "");
+          const nowIso = new Date().toISOString();
+          const actorName = String(params._actor_name || "طبيب / موظف").trim().slice(0, 160) || "طبيب / موظف";
+          const nextIssuedAt =
+            existing.status !== "issued" && nextStatus === "issued"
+              ? nowIso
+              : String(existing.issued_at || nowIso);
+
+          const updatedRx: Row = {
+            ...existing,
+            doctor_name: String(params._doctor_name || existing.doctor_name || actorName),
+            doctor_reviewed: nextReviewed,
+            status: nextStatus,
+            prescription_number: nextNumber,
+            allergy_warnings_acknowledged: Array.isArray(params._allergy_warnings_acknowledged)
+              ? params._allergy_warnings_acknowledged
+              : existing.allergy_warnings_acknowledged || [],
+            notes: params._notes !== undefined ? (params._notes ? String(params._notes).trim() || null : null) : existing.notes,
+            issued_at: nextIssuedAt,
+          };
+          tables.emr_prescriptions[rxIdx] = updatedRx;
+
+          tables.emr_prescription_items = tables.emr_prescription_items.filter(
+            (it) => String(it.prescription_id) !== rxId,
+          );
+          const insertedItems: Row[] = itemsInput.map((it) => ({
+            id: crypto.randomUUID(),
+            prescription_id: rxId,
+            medication_catalog_id: it.medication_catalog_id ? String(it.medication_catalog_id) : null,
+            medication_name: String(it.medication_name || "").trim(),
+            generic_name: it.generic_name ? String(it.generic_name).trim() || null : null,
+            concentration: it.concentration ? String(it.concentration).trim() || null : null,
+            dosage_form: it.dosage_form ? String(it.dosage_form).trim() || null : null,
+            eye_route: String(it.eye_route || "OU"),
+            dosage: String(it.dosage || "").trim(),
+            frequency: String(it.frequency || "").trim(),
+            duration: String(it.duration || "").trim(),
+            quantity: it.quantity ? String(it.quantity).trim() || null : null,
+            start_date: it.start_date ? String(it.start_date) : null,
+            end_date: it.end_date ? String(it.end_date) : null,
+            tapering_schedule: it.tapering_schedule ? String(it.tapering_schedule).trim() || null : null,
+            instructions: it.instructions ? String(it.instructions).trim() || null : null,
+            physician_notes: it.physician_notes ? String(it.physician_notes).trim() || null : null,
+            allergy_alert: Boolean(it.allergy_alert),
+            allergy_match_text: it.allergy_match_text ? String(it.allergy_match_text) : null,
+          }));
+          tables.emr_prescription_items.push(...insertedItems);
+
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: existing.patient_id,
+            medical_record_id: existing.medical_record_id,
+            encounter_id: existing.encounter_id,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "PRESCRIPTION_UPDATED",
+            entity_type: "emr_prescription",
+            entity_id: rxId,
+            reason: null,
+            previous_values: {
+              prescriptionNumber: existing.prescription_number,
+              status: existing.status,
+              itemsCount: prevItemsCount,
+              notes: existing.notes ?? null,
+            },
+            new_values: {
+              prescriptionNumber: updatedRx.prescription_number,
+              status: updatedRx.status,
+              itemsCount: insertedItems.length,
+              notes: updatedRx.notes ?? null,
+            },
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: { prescription: updatedRx, items: insertedItems }, error: null };
+        }
+        case "delete_emr_prescription": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = Boolean(uid && tables.user_roles.some((r) => r.user_id === uid && r.role === "admin"));
+          if (uid && !isAdmin && !checkMockPermission(uid, "emr", "emr_manage_prescriptions")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف الروشتات الطبية" } };
+          }
+          const rxId = String(params._prescription_id || "").trim();
+          const rxIdx = tables.emr_prescriptions.findIndex((r) => String(r.id) === rxId);
+          if (rxIdx < 0) {
+            return { data: null, error: { code: "P0002", message: "الروشتة غير موجودة أو تم حذفها مسبقاً" } };
+          }
+          const existing = tables.emr_prescriptions[rxIdx];
+          const itemsCount = tables.emr_prescription_items.filter((it) => String(it.prescription_id) === rxId).length;
+          const actorName = String(params._actor_name || "طبيب / موظف").trim().slice(0, 160) || "طبيب / موظف";
+          const nowIso = new Date().toISOString();
+
+          tables.emr_prescription_items = tables.emr_prescription_items.filter(
+            (it) => String(it.prescription_id) !== rxId,
+          );
+          tables.emr_prescriptions = tables.emr_prescriptions.filter((r) => String(r.id) !== rxId);
+          tables.emr_audit_logs.push({
+            id: crypto.randomUUID(),
+            patient_id: existing.patient_id,
+            medical_record_id: existing.medical_record_id,
+            encounter_id: existing.encounter_id,
+            actor_user_id: uid || null,
+            actor_name: actorName,
+            action_type: "PRESCRIPTION_DELETED",
+            entity_type: "emr_prescription",
+            entity_id: rxId,
+            reason: null,
+            previous_values: {
+              prescriptionNumber: existing.prescription_number,
+              status: existing.status,
+              itemsCount,
+            },
+            new_values: null,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return {
+            data: {
+              deleted: true,
+              id: rxId,
+              prescription_number: existing.prescription_number,
+              status: existing.status,
+            },
+            error: null,
+          };
         }
         case "confirm_patient_booking_payment": {
           const session = getActiveMockSession();
@@ -3134,6 +3573,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           persistMockTables();
           return { data: { ok: true, complaint_id: cid }, error: null };
         }
+        case "lookup_queue_patient_by_code":
         case "lookup_patient_demographics_by_code":
         case "search_patients_demographics_for_operations":
         case "get_patients_demographics_by_ids": {
@@ -3149,11 +3589,13 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               (prof.permissions as string[]).includes("manage_operations"),
           );
           const canLookup =
-            isAdmin ||
-            hasOpsPerm ||
-            checkMockPermission(uid, "patient", "patients_view") ||
-            checkMockPermission(uid, "patient", "patients_search") ||
-            checkMockPermission(uid, "emr", "emr_view");
+            fn === "lookup_queue_patient_by_code"
+              ? isAdmin || checkMockPermission(uid, "queue", "*any*")
+              : isAdmin ||
+                hasOpsPerm ||
+                checkMockPermission(uid, "patient", "patients_view") ||
+                checkMockPermission(uid, "patient", "patients_search") ||
+                checkMockPermission(uid, "emr", "emr_view");
 
           if (!uid || !canLookup) {
             return { data: null, error: { code: "42501", message: "ليس لديك صلاحية الاستعلام عن بيانات المرضى" } };
@@ -3182,7 +3624,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             };
           };
 
-          if (fn === "lookup_patient_demographics_by_code") {
+          if (fn === "lookup_patient_demographics_by_code" || fn === "lookup_queue_patient_by_code") {
             const normalized = toAscii(params._code).trim().replace(/\s+/g, "").slice(0, 64).toUpperCase();
             if (!normalized) return { data: [], error: null };
             const found = tables.patients.find((p) => {
@@ -4040,7 +4482,41 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     removeChannel: async () => "ok",
     removeAllChannels: async () => [],
     storage: (() => {
+      const MOCK_STORAGE_KEY = "barada_mock_storage_v1";
       const mockStorageFiles = new Map<string, { dataUrl: string | null; blob?: Blob }>();
+      try {
+        if (typeof localStorage !== "undefined") {
+          const raw = localStorage.getItem(MOCK_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, string>;
+            if (parsed && typeof parsed === "object") {
+              for (const [k, v] of Object.entries(parsed)) {
+                if (typeof v === "string" && v) {
+                  mockStorageFiles.set(k, { dataUrl: v });
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+      const persistMockStorage = () => {
+        try {
+          if (typeof localStorage === "undefined") return;
+          const out: Record<string, string> = {};
+          let totalChars = 0;
+          for (const [k, v] of mockStorageFiles.entries()) {
+            if (!v.dataUrl) continue;
+            if (totalChars + v.dataUrl.length > 3_500_000) continue;
+            out[k] = v.dataUrl;
+            totalChars += v.dataUrl.length;
+          }
+          localStorage.setItem(MOCK_STORAGE_KEY, JSON.stringify(out));
+        } catch {
+          // Ignore quota errors
+        }
+      };
       const storageKey = (bucketId: string | undefined, rawPath: string) => {
         const cleanBucket = bucketId || "default";
         const cleanPath = String(rawPath || "")
@@ -4048,6 +4524,33 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           .replace(/^\/+/, "")
           .replace(new RegExp(`^${cleanBucket}/`), "");
         return `${cleanBucket}/${cleanPath}`;
+      };
+      const dataUrlToBlob = (dataUrl: string): Blob | null => {
+        try {
+          const commaIdx = dataUrl.indexOf(",");
+          if (commaIdx <= 0) return null;
+          const header = dataUrl.slice(0, commaIdx);
+          const payload = dataUrl.slice(commaIdx + 1);
+          const mimeMatch = header.match(/^data:([^;,]+)/i);
+          const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+          if (/;base64$/i.test(header)) {
+            if (typeof atob === "function") {
+              const binary = atob(payload);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i += 1) {
+                bytes[i] = binary.charCodeAt(i);
+              }
+              return new Blob([bytes], { type: mime });
+            }
+            if (typeof Buffer !== "undefined") {
+              return new Blob([Buffer.from(payload, "base64")], { type: mime });
+            }
+            return null;
+          }
+          return new Blob([decodeURIComponent(payload)], { type: mime });
+        } catch {
+          return null;
+        }
       };
       const fileBodyToDataUrl = async (body: unknown, contentType?: string): Promise<string | null> => {
         if (typeof body === "string") {
@@ -4098,10 +4601,17 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               }
             }
             const dataUrl = await fileBodyToDataUrl(fileBody, options?.contentType);
+            const blob =
+              fileBody instanceof Blob
+                ? fileBody
+                : typeof fileBody === "string"
+                  ? new Blob([fileBody], { type: options?.contentType || "text/plain" })
+                  : undefined;
             mockStorageFiles.set(storageKey(bucketId, path), {
               dataUrl,
-              blob: fileBody instanceof Blob ? fileBody : undefined,
+              blob,
             });
+            persistMockStorage();
             return { data: { path }, error: null };
           },
           getPublicUrl: (path: string) => ({
@@ -4127,7 +4637,15 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           download: async (path: string) => {
             if (bucketId === "emr-attachments") {
               const uid = getActiveMockSession()?.user?.id || "";
-              if (uid && !checkMockPermission(uid, "emr", "emr_view") && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+              if (
+                uid &&
+                !checkMockPermission(uid, "emr", "emr_view") &&
+                !checkMockPermission(uid, "emr", "emr_view_patient_history") &&
+                !checkMockPermission(uid, "emr", "emr_manage_attachments") &&
+                !checkMockPermission(uid, "emr", "emr_manage_investigations") &&
+                !checkMockPermission(uid, "emr", "emr_manage_lab_results") &&
+                !checkMockPermission(uid, "emr", "emr_edit")
+              ) {
                 return { data: null, error: { message: "Permission denied" } };
               }
             }
@@ -4135,12 +4653,20 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             if (entry?.blob) {
               return { data: entry.blob, error: null };
             }
+            if (entry?.dataUrl) {
+              const converted = dataUrlToBlob(entry.dataUrl);
+              if (converted) {
+                entry.blob = converted;
+                return { data: converted, error: null };
+              }
+            }
             return { data: null, error: { message: "Object not found" } };
           },
           remove: async (paths: string[]) => {
             for (const p of paths || []) {
               mockStorageFiles.delete(storageKey(bucketId, p));
             }
+            persistMockStorage();
             return { data: [], error: null };
           },
         }),

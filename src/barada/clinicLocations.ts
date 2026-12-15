@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
-import { weekdayOf } from "./dateUtils";
+import { cairoCurrentHourStartMinutes, cairoTodayStr, weekdayOf } from "./dateUtils";
 import { recordClinicAudit, type StaffActor } from "./patientsService";
 import { canAccessSection, type PermissionUser } from "./permissions";
 
@@ -261,6 +261,27 @@ export function generateSlotsForShifts(shifts: LocationShift[], stepMinutes = 15
   return Array.from(minuteSet)
     .sort((a, b) => a - b)
     .map((m) => minutesToArabicSlot(m));
+}
+
+export function filterSameDaySlotsFromCurrentHour(
+  slots: string[],
+  dateStr: string,
+  options?: {
+    todayStr?: string;
+    currentHourStartMinutes?: number;
+    preserveSlot?: string;
+  },
+): string[] {
+  const today = options?.todayStr || cairoTodayStr();
+  if (!dateStr || dateStr !== today) return slots;
+  const minMinutes =
+    options?.currentHourStartMinutes ?? cairoCurrentHourStartMinutes();
+  const preserved = (options?.preserveSlot || "").trim();
+  return slots.filter((slot) => {
+    if (preserved && slot.trim() === preserved) return true;
+    const slotMin = parseFlexibleTimeToMinutes(slot);
+    return slotMin >= minMinutes;
+  });
 }
 
 export function formatLocationFullAddress(

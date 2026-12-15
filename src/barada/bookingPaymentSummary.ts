@@ -278,6 +278,7 @@ export interface BookingsScheduleReportRowInput extends BookingPaymentSummaryInp
   phone: string;
   phone2?: string;
   address?: string;
+  age?: number | null;
   doctorName: string;
   service: string;
   contractingCompanyId?: number | null;
@@ -372,11 +373,12 @@ export function buildBookingsScheduleReportHtml(
       const paymentsForBooking = b.databaseId ? paymentsByBooking.get(b.databaseId) || [] : [];
       const paymentStatusLabel = formatBookingReportPaymentStatus(b, paymentsForBooking);
       const phonesText = `${b.phone || ''}${b.phone2 ? ` / ${b.phone2}` : ''}`;
+      const ageText = b.age !== undefined && b.age !== null ? `${b.age} سنة` : '-';
 
-      return `<tr><td>${escReportHtml(b.patientName)}</td><td>${escReportHtml(phonesText)}</td><td>${escReportHtml(b.address || '-')}</td><td>${escReportHtml(b.doctorName)}</td><td>${escReportHtml(b.service)}</td><td>${escReportHtml(companyName)}</td><td>${escReportHtml(b.locationName || '-')}</td><td>${escReportHtml(sourceLabel)}</td><td>${escReportHtml(paymentStatusLabel)}</td><td>${escReportHtml(b.date)}</td><td>${escReportHtml(b.time)}</td></tr>`;
+      return `<tr><td>${escReportHtml(b.patientName)}</td><td>${escReportHtml(phonesText)}</td><td>${escReportHtml(b.address || '-')}</td><td>${escReportHtml(ageText)}</td><td>${escReportHtml(b.doctorName)}</td><td>${escReportHtml(b.service)}</td><td>${escReportHtml(companyName)}</td><td>${escReportHtml(b.locationName || '-')}</td><td>${escReportHtml(sourceLabel)}</td><td>${escReportHtml(paymentStatusLabel)}</td><td>${escReportHtml(b.date)}</td><td>${escReportHtml(b.time)}</td></tr>`;
     })
     .join('');
 
-  return `<table><thead><tr><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>الطبيب</th><th>اسم الإجراء</th><th>جهة التعاقد</th><th>مكان الخدمة</th><th>مصدر الحجز</th><th>حالة الدفع</th><th>التاريخ</th><th>الوقت</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+  return `<table><thead><tr><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>السن</th><th>الطبيب</th><th>اسم الإجراء</th><th>جهة التعاقد</th><th>مكان الخدمة</th><th>مصدر الحجز</th><th>حالة الدفع</th><th>التاريخ</th><th>الوقت</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
 }
 

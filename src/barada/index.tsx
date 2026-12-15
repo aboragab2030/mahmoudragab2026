@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { invokeBackend } from '@/lib/backend';
 import { withMinSpin } from '@/lib/refreshSpin';
 import DOMPurify from 'dompurify';
+import { toast } from 'sonner';
 import { useBaradaAuth, BaradaUser } from '@/hooks/useBaradaAuth';
 import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 import { usePublicSiteData } from '@/hooks/usePublicSiteData';
@@ -50,10 +51,12 @@ import { buildBookingsScheduleReportHtml, getBookingPaymentSummary, isBookingPai
 import {
   type AlertableSidebarSection,
   SIDEBAR_ALERT_CLASSES,
+  SIDEBAR_BADGE_CLASSES,
   type SidebarSeenTimestamps,
   buildBaselineSeenTimestamps,
   computeLatestActivityTimestamps,
   computeSidebarSectionAlerts,
+  computeSidebarSectionUnreadCounts,
   markSidebarSectionSeen,
   readStoredSidebarSeen,
   writeStoredSidebarSeen,
@@ -66,6 +69,7 @@ import { PatientManagementModal } from './PatientManagementModal';
 import { StaffBookingModal, type StaffBookingSubmitPayload } from './StaffBookingModal';
 import { ensureClinicErpSchemaReady, listPatients, recordClinicAudit, type PatientRecord } from './patientsService';
 import {
+  calculatePatientAge,
   getPatientsDemographicsByIds,
   lookupPatientDemographicsByCode,
   normalizePatientCodeInput,
@@ -85,9 +89,11 @@ import { mapCategoryRow, mapMedicalVideoRow } from './medicalVideos';
 import { PublicEvaluationView } from './PublicEvaluationView';
 import { GeneralEvaluationHub } from './GeneralEvaluationHub';
 import { EmrHub, type EmrDeepLinkContext } from './EmrHub';
+import { PatientQueueHub } from './PatientQueueHub';
 import { ClinicGoogleMapModal } from '@/components/ClinicGoogleMapModal';
 import { LocationsSettingsPanel } from './LocationsSettingsPanel';
 import {
+  filterSameDaySlotsFromCurrentHour,
   formatFooterLocationSchedule,
   formatLocationFullAddress,
   formatLocationWeeklySummary,
@@ -681,7 +687,8 @@ const BookingModal = ({
     bookings,
     settings,
     selectedOffer,
-    locations = []
+    locations = [],
+    allowSameDay = false
 }: { 
     isOpen: boolean; 
     onClose: () => void; 
@@ -694,6 +701,7 @@ const BookingModal = ({
     settings: AppSettings;
     selectedOffer?: OfferRecord | null;
     locations?: ClinicLocation[];
+    allowSameDay?: boolean;
 }) => {
     // Form State
     const [name, setName] = useState('');
@@ -729,6 +737,7 @@ const BookingModal = ({
 
     // Track if initial values have been set to prevent reset during typing
     const hasInitialized = useRef(false);
+    const skipNextTimeResetRef = useRef(false);
     
     // Real-time doctor data state
     const [realtimeDoctors, setRealtimeDoctors] = useState<Doctor[]>(doctors);
@@ -813,7 +822,13 @@ const BookingModal = ({
     const todayStr = cairoTodayStr();
     const tomorrowStr = addDaysStr(todayStr, 1);
     const editingId = initialData ? initialData.id : undefined;
-    const filteredAvailableDates = upcomingDates(currentSelectedDoctor?.availableDates || [], todayStr)
+    const canEditSameDay = Boolean(initialData && allowSameDay);
+    const rawUpcomingDates = upcomingDates(currentSelectedDoctor?.availableDates || [], todayStr, canEditSameDay);
+    const baseDatesWithInitialSameDay =
+        canEditSameDay && initialData?.date === todayStr && !rawUpcomingDates.includes(todayStr)
+            ? [todayStr, ...rawUpcomingDates]
+            : rawUpcomingDates;
+    const filteredAvailableDates = baseDatesWithInitialSameDay
         .filter(d => d === initialData?.date || !currentSelectedLocation || isLocationOpenOnDate(currentSelectedLocation, d))
         .filter(d => d === initialData?.date || !currentSelectedDoctor || !isDayFull(bookings, currentSelectedDoctor.id, d, currentSelectedDoctor.maxPatients, editingId));
 
@@ -867,6 +882,13 @@ const BookingModal = ({
             }
         }
 
+        if (canEditSameDay && date === todayStr) {
+            candidateSlots = filterSameDaySlotsFromCurrentHour(candidateSlots, date, {
+                todayStr,
+                preserveSlot: date === initialData?.date ? initialData?.time : undefined,
+            });
+        }
+
         return candidateSlots.filter(slot => {
             if (dayFullOnServer || isDayFull(bookings, currentSelectedDoctor.id, date, currentSelectedDoctor.maxPatients, initialData ? initialData.id : undefined)) return false;
             const isTakenOnServer = !initialData && serverTakenSlots.includes(slot.trim());
@@ -899,6 +921,10 @@ const BookingModal = ({
     // Reset time when doctor, location, or date changes (after initial load)
     useEffect(() => {
         if (!isOpen || !hasInitialized.current) return;
+        if (skipNextTimeResetRef.current) {
+            skipNextTimeResetRef.current = false;
+            return;
+        }
         setTime('');
     }, [selectedDoctorId, selectedLocationId, date]);
 
@@ -906,6 +932,7 @@ const BookingModal = ({
         // Reset the flag when modal closes
         if (!isOpen) {
             hasInitialized.current = false;
+            skipNextTimeResetRef.current = false;
             return;
         }
         
@@ -916,6 +943,7 @@ const BookingModal = ({
         setStep(1); // Reset step on open
         setSelectedPaymentMethod('cash');
         if (initialData) {
+            skipNextTimeResetRef.current = true;
             setName(initialData.patientName);
             setPhone(initialData.phone);
             setPhone2(initialData.phone2 || '');
@@ -1014,7 +1042,7 @@ const BookingModal = ({
         }
         
         // === التحقق من أن الطبيب لديه أيام عمل محددة ===
-        if (!currentSelectedDoctor || !currentSelectedDoctor.availableDates || currentSelectedDoctor.availableDates.length === 0) {
+        if (!currentSelectedDoctor || ((!currentSelectedDoctor.availableDates || currentSelectedDoctor.availableDates.length === 0) && !(canEditSameDay && date === initialData?.date))) {
             alert('عذراً، لا يمكن الحجز مع هذا الطبيب حالياً لأنه لا توجد له أيام عمل محددة في النظام. يرجى اختيار طبيب آخر أو التواصل مع الإدارة.');
             return;
         }
@@ -1086,7 +1114,7 @@ const BookingModal = ({
         }
         
         // === منع الحجز في نفس اليوم ===
-        if (date === todayStr) {
+        if (date === todayStr && !canEditSameDay) {
             alert('عذراً، لا يمكن الحجز في نفس يوم اليوم. يرجى اختيار تاريخ بدءاً من الغد.');
             return;
         }
@@ -1096,7 +1124,7 @@ const BookingModal = ({
             alert('عذراً، اكتمل الحد الأقصى لعدد المرضى لهذا الطبيب في هذا اليوم. يرجى اختيار يوم آخر.');
             return;
         }
-        if (!currentSelectedDoctor.availableDates.includes(date)) {
+        if (!currentSelectedDoctor.availableDates.includes(date) && !(canEditSameDay && date === initialData?.date)) {
             alert('عذراً، الطبيب غير متاح في هذا اليوم. يرجى اختيار يوم من أيام عمل الطبيب المتاحة فقط.');
             return;
         }
@@ -1470,7 +1498,7 @@ const BookingModal = ({
                             {filteredAvailableDates.map(d => <option key={d} value={d}>{arabicWeekday(d)} - {d}</option>)}
                         </select>
                     ) : (
-                        <input type="date" value={date} min={tomorrowStr} disabled={!!currentSelectedDoctor} onChange={e => setDate(e.target.value)} className={modalFieldClass} />
+                        <input type="date" value={date} min={canEditSameDay ? todayStr : tomorrowStr} disabled={!!currentSelectedDoctor} onChange={e => setDate(e.target.value)} className={modalFieldClass} />
                     )}
                 </div>
             </div>
@@ -2395,6 +2423,27 @@ const AdminPanel = ({
     () => computeSidebarSectionAlerts(latestSidebarActivity, sidebarSeen, activeTab),
     [latestSidebarActivity, sidebarSeen, activeTab],
   );
+  const sidebarUnreadCounts = useMemo(
+    () =>
+      computeSidebarSectionUnreadCounts(
+        {
+          bookings: realtimeData.bookings,
+          payments: realtimeData.payments,
+          patientEvaluations: realtimeData.patientEvaluations,
+          complaints: realtimeData.complaints,
+        },
+        sidebarSeen,
+        activeTab,
+      ),
+    [
+      realtimeData.bookings,
+      realtimeData.payments,
+      realtimeData.patientEvaluations,
+      realtimeData.complaints,
+      sidebarSeen,
+      activeTab,
+    ],
+  );
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
   const [contactLogs, setContactLogs] = useState<any[]>([]);
@@ -2573,19 +2622,17 @@ const AdminPanel = ({
   }, [settings]);
 
 const handlePrint = (title: string, contentHtml: string) => {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
-  
   // Sanitize all HTML content to prevent XSS attacks
   const sanitizedContent = DOMPurify.sanitize(contentHtml, {
-    ALLOWED_TAGS: ['div', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'span', 'p', 'h1', 'h2', 'h3', 'h4', 'strong', 'em', 'ul', 'li', 'br'],
-    ALLOWED_ATTR: ['class', 'style'],
+    ALLOWED_TAGS: ['div', 'table', 'tr', 'td', 'th', 'thead', 'tbody', 'span', 'small', 'p', 'h1', 'h2', 'h3', 'h4', 'strong', 'em', 'ul', 'li', 'br'],
+    ALLOWED_ATTR: ['class', 'style', 'dir'],
+    FORBID_TAGS: ['img', 'script', 'iframe', 'object', 'embed'],
     ALLOW_DATA_ATTR: false
   });
   const sanitizedTitle = DOMPurify.sanitize(title);
   const sanitizedAppName = DOMPurify.sanitize(settings.appName);
-  
-  printWindow.document.write(`
+
+  const buildPrintDocument = (autoClosePopup: boolean) => `
     <html lang="ar" dir="rtl">
       <head>
         <title>${sanitizedTitle}</title>
@@ -2682,18 +2729,51 @@ const handlePrint = (title: string, contentHtml: string) => {
         <div class="footer">
           تاريخ الطباعة: ${new Date().toLocaleString('ar-EG')} | ${sanitizedAppName}
         </div>
-        <script>
+        ${
+          autoClosePopup
+            ? `<script>
           window.onload = function() {
-            // حذف أي صور قد تكون تسللت داخل contentHtml برمجياً قبل الطباعة
             document.querySelectorAll('img').forEach(function(img) { img.remove(); });
             window.print();
             window.close();
           };
-        </script>
+        </script>`
+            : ''
+        }
       </body>
     </html>
-  `);
-  printWindow.document.close();
+  `;
+
+  const printWindow = window.open('', '_blank');
+  if (printWindow) {
+    printWindow.document.write(buildPrintDocument(true));
+    printWindow.document.close();
+    return;
+  }
+
+  // Fallback for iframe / popup-blocked environments
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+  iframe.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(iframe);
+  const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+  if (!iframeDoc) {
+    iframe.remove();
+    toast.error('تعذر فتح نافذة الطباعة في هذا المتصفح');
+    return;
+  }
+  iframeDoc.open();
+  iframeDoc.write(buildPrintDocument(false));
+  iframeDoc.close();
+  const triggerIframePrint = () => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } finally {
+      window.setTimeout(() => iframe.remove(), 2000);
+    }
+  };
+  window.setTimeout(triggerIframePrint, 180);
 };
 
   // Mirrors doctor changes to the shared database so booking limits are enforced for everyone.
@@ -2834,11 +2914,27 @@ const handlePrint = (title: string, contentHtml: string) => {
   )
     .sort()
     .join(',');
+  const linkedBookingPatientIdsKey = Array.from(
+    new Set(
+      allBookings
+        .filter((b) => b.patientId && (b.age === undefined || b.age === null))
+        .map((b) => b.patientId as string),
+    ),
+  )
+    .sort()
+    .join(',');
 
   useEffect(() => {
-    if (activeTab !== 'operations' || !canLookupOpPatient || !linkedOpPatientIdsKey) return;
+    const activeIdsKey =
+      activeTab === 'operations'
+        ? linkedOpPatientIdsKey
+        : activeTab === 'bookings'
+          ? linkedBookingPatientIdsKey
+          : '';
+    if (!canLookupOpPatient || !activeIdsKey) return;
     let cancelled = false;
-    const ids = linkedOpPatientIdsKey.split(',');
+    const ids = activeIdsKey.split(',').filter((id) => !linkedPatientsById[id]);
+    if (ids.length === 0) return;
     void getPatientsDemographicsByIds(ids).then((map) => {
       if (!cancelled && Object.keys(map).length > 0) {
         setLinkedPatientsById((prev) => ({ ...prev, ...map }));
@@ -2847,7 +2943,7 @@ const handlePrint = (title: string, contentHtml: string) => {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canLookupOpPatient, linkedOpPatientIdsKey]);
+  }, [activeTab, canLookupOpPatient, linkedOpPatientIdsKey, linkedBookingPatientIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     return () => {
@@ -3283,6 +3379,15 @@ const handlePrint = (title: string, contentHtml: string) => {
           : 'bg-transparent text-[#718394] hover:bg-[#F5FAFC] hover:text-[#087F8C]';
     return `w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all duration-200 ${toneClass}`;
   };
+  const renderSidebarUnreadBadge = (section: AlertableSidebarSection) => {
+    const count = sidebarUnreadCounts[section];
+    if (!count || activeTab === section) return null;
+    return (
+      <span className={`ms-auto px-2 py-0.5 rounded-full text-[11px] font-black leading-none fv-num ${SIDEBAR_BADGE_CLASSES[section]}`}>
+        {count}
+      </span>
+    );
+  };
   const inputClass = "w-full bg-white border border-[#DFEAF0] rounded-xl p-3 text-[#172B3A] focus:ring-2 focus:ring-[#25B8C7]/25 focus:border-[#087F8C] focus:outline-hidden transition-all font-medium";
   const cardClass = "bg-white p-6 md:p-8 rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)]";
   
@@ -3349,15 +3454,16 @@ const handlePrint = (title: string, contentHtml: string) => {
             <aside className="lg:w-72 shrink-0">
                 <div className="sticky top-24 bg-white rounded-2xl border border-[#DFEAF0] shadow-[0_10px_28px_-16px_rgba(11,31,53,0.1)] p-4 md:p-5 space-y-1 overflow-hidden">
                     <div className="flex items-center gap-3 px-3 py-4 mb-3 border-b border-[#DFEAF0]"><div className="p-2.5 bg-gradient-to-br from-[#087F8C] to-[#1769AA] rounded-xl text-white shadow-sm"><LayoutDashboard size={22} /></div><div><h2 className="text-lg font-black text-[#172B3A] leading-none">{t.controlPanel}</h2><p className="text-[10px] text-[#718394] font-bold mt-1 uppercase tracking-widest">Barada EMS</p></div></div>
-                    {canAccessSection(currentUser, 'overview') && (<button onClick={() => setActiveTab('overview')} className={tabClass('overview')}><Eye size={18} /> نظرة عامة</button>)}
+                    {canAccessSection(currentUser, 'overview') && (<button onClick={() => setActiveTab('overview')} className={tabClass('overview')}><Eye size={18} /><span>نظرة عامة</span>{renderSidebarUnreadBadge('overview')}</button>)}
                     {canAccessSection(currentUser, 'doctors') && (<button onClick={() => setActiveTab('doctors')} className={tabClass('doctors')}><Users size={18} /> {t.doctors}</button>)}
                     {canAccessSection(currentUser, 'bookings') && (<button onClick={() => setActiveTab('bookings')} className={tabClass('bookings')}><CalendarDays size={18} /> {t.myBookings}</button>)}
+                    {canAccessSection(currentUser, 'patient-queue') && (<button onClick={() => setActiveTab('patient-queue')} className={tabClass('patient-queue')}><Clock size={18} /><span>إدارة انتظار المرضى</span></button>)}
                     {canAccessSection(currentUser, 'operations') && (<button onClick={() => setActiveTab('operations')} className={tabClass('operations')}><Scissors size={18} /> سجل العمليات</button>)}
                     {canAccessSection(currentUser, 'emr') && (<button onClick={() => { setEmrTargetContext(null); setActiveTab('emr'); }} className={tabClass('emr')}><Stethoscope size={18} /> الملف الطبي الإلكتروني</button>)}
-                    {canAccessSection(currentUser, 'reminders') && (<button onClick={() => setActiveTab('reminders')} className={tabClass('reminders')}><Smartphone size={18} /> التذكيرات</button>)}
+                    {canAccessSection(currentUser, 'reminders') && (<button onClick={() => setActiveTab('reminders')} className={tabClass('reminders')}><Smartphone size={18} /><span>التذكيرات</span>{renderSidebarUnreadBadge('reminders')}</button>)}
                     {canAccessSection(currentUser, 'patient-stats') && (<button onClick={() => setActiveTab('patient-stats')} className={tabClass('patient-stats')}><PieChart size={18} /> إحصائيات المرضى</button>)}
                     {canAccessSection(currentUser, 'intelligence') && (<button onClick={() => setActiveTab('intelligence')} className={tabClass('intelligence')}><Brain size={18} /> الذكاء الإداري</button>)}
-                    {canAccessSection(currentUser, 'payments') && (<button onClick={() => setActiveTab('payments')} className={tabClass('payments')}><CreditCard size={18} /> المدفوعات</button>)}
+                    {canAccessSection(currentUser, 'payments') && (<button onClick={() => setActiveTab('payments')} className={tabClass('payments')}><CreditCard size={18} /><span>المدفوعات</span>{renderSidebarUnreadBadge('payments')}</button>)}
                     {canAccessSection(currentUser, 'accounting') && (<button onClick={() => setActiveTab('accounting')} className={tabClass('accounting')}><Landmark size={18} /> الحسابات</button>)}
                     {canAccessSection(currentUser, 'contact-logs') && (<button onClick={() => { setActiveTab('contact-logs'); if (contactLogs.length === 0) fetchContactLogs(); }} className={tabClass('contact-logs')}><History size={18} /> سجل الاتصالات</button>)}
                     <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
@@ -3366,7 +3472,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     {canAccessSection(currentUser, 'offers') && (<button onClick={() => setActiveTab('offers')} className={tabClass('offers')}><Tag size={18} /> إدارة العروض</button>)}
                     {canAccessSection(currentUser, 'medical-videos') && (<button onClick={() => setActiveTab('medical-videos')} className={tabClass('medical-videos')}><Video size={18} /> مكتبة الفيديوهات الطبية</button>)}
                     {canAccessSection(currentUser, 'hero-images') && (<button onClick={() => setActiveTab('hero-images')} className={tabClass('hero-images')}><ImageIcon size={18} /> الصور</button>)}
-                    {canAccessSection(currentUser, 'general-evaluation') && (<button onClick={() => setActiveTab('general-evaluation')} className={tabClass('general-evaluation')}><Star size={18} /> التقييم العام</button>)}
+                    {canAccessSection(currentUser, 'general-evaluation') && (<button onClick={() => setActiveTab('general-evaluation')} className={tabClass('general-evaluation')}><Star size={18} /><span>التقييم العام</span>{renderSidebarUnreadBadge('general-evaluation')}</button>)}
                     <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
                     {canAccessSection(currentUser, 'users') && (<button onClick={() => setActiveTab('users')} className={tabClass('users')}><UserCog size={18} /> المستخدمين</button>)}
                     {canAccessSection(currentUser, 'settings') && (<button onClick={() => setActiveTab('settings')} className={tabClass('settings')}><Settings size={18} /> {t.settings}</button>)}
@@ -3465,7 +3571,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                             <div className="flex items-end"><button onClick={() => { setBookingPatientName(''); setBookingPhoneFilter(''); setBookingDoctorId(''); setBookingStatus(''); setBookingPaymentStatus(''); setBookingStart(''); setBookingEnd(''); setBookingAddressFilter(''); setBookingService(''); setBookingContractingId(''); setBookingSourceFilter(''); setBookingStaffFilter(''); }} className="text-red-600 font-bold text-xs hover:underline mb-3">مسح الفلاتر</button></div>
                           </div>
                         </div>
-                        <div className={`${cardClass} overflow-x-auto p-0`}><div className="p-6 flex justify-between items-center border-b border-[#DFEAF0]"><h3 className="text-lg font-black text-[#172B3A]">جدول الحجوزات (<span className="fv-num">{filteredBookings.length}</span>)</h3><button onClick={() => handlePrint('تقرير الحجوزات', buildBookingsScheduleReportHtml(filteredBookings, contractingList, realtimeData.payments))} className="text-[#087F8C] bg-[#087F8C]/10 hover:bg-[#087F8C]/20 px-4 py-2 rounded-xl flex items-center gap-2 font-bold text-xs transition-colors"><Printer size={15}/> طباعة التقرير</button></div><table className="w-full text-right"><thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]"><tr><th className="p-4 text-xs font-bold">{t.patient}</th><th className="p-4 text-xs font-bold">{t.appointment}</th><th className="p-4 text-xs font-bold">{t.doctorService}</th><th className="p-4 text-xs font-bold">{t.status}</th><th className="p-4 text-xs font-bold text-center">{t.management}</th></tr></thead><tbody className="divide-y divide-[#DFEAF0]">{filteredBookings.map(booking => (<tr key={booking.id} className="hover:bg-[#F5FAFC] transition-colors"><td className="p-4"><div className="font-bold text-sm text-[#172B3A]">{booking.patientName}</div><div className="text-[11px] text-[#718394] fv-num" dir="ltr">{booking.phone}{booking.phone2 && ` / ${booking.phone2}`}</div><div className="text-[10px] text-[#718394] font-semibold">{booking.address}</div><div className="mt-1.5 flex flex-wrap gap-1"><span className={`text-[10px] px-2 py-0.5 rounded-md font-bold border ${booking.bookingSource === 'staff' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : booking.bookingSource === 'admin' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>{booking.bookingSource === 'staff' ? 'حجز موظف' : booking.bookingSource === 'admin' ? 'حجز إدارة' : 'حجز موقع'}</span>{booking.overrideReason && <span className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200" title={booking.overrideReason}>استثناء موثق</span>}</div>{(booking.assignedStaffName || booking.createdByStaffName) && <div className="text-[10px] text-[#087F8C] font-bold mt-1">أنشأه/المسؤول: {booking.createdByStaffName || booking.assignedStaffName}{booking.assignedStaffName && booking.createdByStaffName && booking.assignedStaffName !== booking.createdByStaffName ? ` (المسؤول: ${booking.assignedStaffName})` : ''}{booking.createdAt ? ` • ${String(booking.createdAt).slice(0, 10)}` : ''}</div>}{booking.updatedByStaffName && <div className="text-[10px] text-[#718394] font-semibold">آخر تعديل: {booking.updatedByStaffName}{booking.updatedAt ? ` (${String(booking.updatedAt).slice(0, 10)})` : ''}</div>}</td><td className="p-4 fv-num"><div className="text-xs font-bold text-[#172B3A]">{booking.date}</div><div className="text-[11px] text-[#718394]">{booking.time}</div>{booking.locationName && <div className="text-[10px] text-[#087F8C] font-bold mt-0.5">{booking.locationName}</div>}</td><td className="p-4"><div className="text-xs font-bold text-[#087F8C]">د. {booking.doctorName}</div><div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">اسم الإجراء:</span> {booking.service}</div><div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">نوع الكشف:</span> {booking.bookingType === 'contract' || booking.contractingCompanyId ? 'تعاقد' : 'نقدي'}</div>{(booking.bookingType === 'contract' || booking.contractingCompanyId) && <div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">جهة التعاقد:</span> {contractingList.find(c => c.id === booking.contractingCompanyId)?.name || 'تعاقد غير معروف'}</div>}{booking.notes && <div className="text-[11px] text-[#718394] whitespace-pre-wrap break-words"><span className="font-bold text-[#172B3A]">ملاحظات إضافية:</span> {booking.notes}</div>}</td><td className="p-4"><span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold ${booking.status === 'confirmed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>{booking.status === 'confirmed' ? t.confirmed : t.cancelled}</span>
+                        <div className={`${cardClass} overflow-x-auto p-0`}><div className="p-6 flex justify-between items-center border-b border-[#DFEAF0]"><h3 className="text-lg font-black text-[#172B3A]">جدول الحجوزات (<span className="fv-num">{filteredBookings.length}</span>)</h3><button onClick={() => handlePrint('تقرير الحجوزات', buildBookingsScheduleReportHtml(filteredBookings.map((b) => ({ ...b, age: b.age ?? (b.patientId ? linkedPatientsById[b.patientId]?.resolvedAge : undefined) })), contractingList, realtimeData.payments))} className="text-[#087F8C] bg-[#087F8C]/10 hover:bg-[#087F8C]/20 px-4 py-2 rounded-xl flex items-center gap-2 font-bold text-xs transition-colors"><Printer size={15}/> طباعة التقرير</button></div><table className="w-full text-right"><thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]"><tr><th className="p-4 text-xs font-bold">{t.patient}</th><th className="p-4 text-xs font-bold">{t.appointment}</th><th className="p-4 text-xs font-bold">{t.doctorService}</th><th className="p-4 text-xs font-bold">{t.status}</th><th className="p-4 text-xs font-bold text-center">{t.management}</th></tr></thead><tbody className="divide-y divide-[#DFEAF0]">{filteredBookings.map(booking => { const resolvedBookingAge = booking.age ?? (booking.patientId ? linkedPatientsById[booking.patientId]?.resolvedAge : undefined); return (<tr key={booking.id} className="hover:bg-[#F5FAFC] transition-colors"><td className="p-4"><div className="font-bold text-sm text-[#172B3A]">{booking.patientName}</div><div className="text-[11px] text-[#718394] fv-num" dir="ltr">{booking.phone}{booking.phone2 && ` / ${booking.phone2}`}</div><div className="text-[10px] text-[#718394] font-semibold">{booking.address}</div>{resolvedBookingAge !== undefined && resolvedBookingAge !== null && (<div className="text-[10px] text-[#718394] font-semibold fv-num">السن: {resolvedBookingAge} سنة</div>)}<div className="mt-1.5 flex flex-wrap gap-1"><span className={`text-[10px] px-2 py-0.5 rounded-md font-bold border ${booking.bookingSource === 'staff' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : booking.bookingSource === 'admin' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>{booking.bookingSource === 'staff' ? 'حجز موظف' : booking.bookingSource === 'admin' ? 'حجز إدارة' : 'حجز موقع'}</span>{booking.overrideReason && <span className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-800 border border-amber-200" title={booking.overrideReason}>استثناء موثق</span>}</div>{(booking.assignedStaffName || booking.createdByStaffName) && <div className="text-[10px] text-[#087F8C] font-bold mt-1">أنشأه/المسؤول: {booking.createdByStaffName || booking.assignedStaffName}{booking.assignedStaffName && booking.createdByStaffName && booking.assignedStaffName !== booking.createdByStaffName ? ` (المسؤول: ${booking.assignedStaffName})` : ''}{booking.createdAt ? ` • ${String(booking.createdAt).slice(0, 10)}` : ''}</div>}{booking.updatedByStaffName && <div className="text-[10px] text-[#718394] font-semibold">آخر تعديل: {booking.updatedByStaffName}{booking.updatedAt ? ` (${String(booking.updatedAt).slice(0, 10)})` : ''}</div>}</td><td className="p-4 fv-num"><div className="text-xs font-bold text-[#172B3A]">{booking.date}</div><div className="text-[11px] text-[#718394]">{booking.time}</div>{booking.locationName && <div className="text-[10px] text-[#087F8C] font-bold mt-0.5">{booking.locationName}</div>}</td><td className="p-4"><div className="text-xs font-bold text-[#087F8C]">د. {booking.doctorName}</div><div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">اسم الإجراء:</span> {booking.service}</div><div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">نوع الكشف:</span> {booking.bookingType === 'contract' || booking.contractingCompanyId ? 'تعاقد' : 'نقدي'}</div>{(booking.bookingType === 'contract' || booking.contractingCompanyId) && <div className="text-[11px] text-[#718394]"><span className="font-bold text-[#172B3A]">جهة التعاقد:</span> {contractingList.find(c => c.id === booking.contractingCompanyId)?.name || 'تعاقد غير معروف'}</div>}{booking.notes && <div className="text-[11px] text-[#718394] whitespace-pre-wrap break-words"><span className="font-bold text-[#172B3A]">ملاحظات إضافية:</span> {booking.notes}</div>}</td><td className="p-4"><span className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold ${booking.status === 'confirmed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>{booking.status === 'confirmed' ? t.confirmed : t.cancelled}</span>
                         {booking.paymentMethod && (
                             <div className="mt-1.5 flex items-center gap-1">
                                 <span className={`text-[10px] px-2 py-0.5 rounded-md font-bold ${booking.paymentMethod === 'cash' ? 'bg-emerald-50 text-emerald-700' : booking.paymentMethod === 'instapay' ? 'bg-purple-50 text-purple-700' : 'bg-amber-50 text-amber-700'}`}>
@@ -3510,7 +3616,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                         {hasStaffBookingPermission(currentUser, 'staff_bookings_cancel') && (
                             booking.status === 'confirmed' ? (<button onClick={() => onCancelBooking(booking.id)} className="p-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100" title="إلغاء الحجز"><X size={15}/></button>) : (<button onClick={() => onConfirmBooking(booking.id)} className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-100" title="إعادة تأكيد"><CheckCircle size={15}/></button>)
                         )}
-                        {hasStaffBookingPermission(currentUser, 'staff_bookings_delete') && (<button onClick={() => setDeletingBookingId(booking.id)} className="p-2 bg-[#F5FAFC] text-[#718394] rounded-lg hover:bg-red-600 hover:text-white transition-all" title="حذف الحجز نهائياً"><Trash2 size={15}/></button>)}</div></td></tr>))}</tbody></table></div>
+                        {hasStaffBookingPermission(currentUser, 'staff_bookings_delete') && (<button onClick={() => setDeletingBookingId(booking.id)} className="p-2 bg-[#F5FAFC] text-[#718394] rounded-lg hover:bg-red-600 hover:text-white transition-all" title="حذف الحجز نهائياً"><Trash2 size={15}/></button>)}</div></td></tr>); })}</tbody></table></div>
 
                         <StaffBookingModal
                           isOpen={isStaffBookingOpen}
@@ -3977,6 +4083,18 @@ const handlePrint = (title: string, contentHtml: string) => {
                     onPrintReport={handlePrint}
                   />
                 )}
+                {activeTab === 'patient-queue' && (
+                  <PatientQueueHub
+                    currentUser={currentUser}
+                    currentUserUuid={currentUserUuid || ''}
+                    currentUserName={currentUser.name}
+                    doctors={doctors.map((d) => ({ id: d.id, name: d.name }))}
+                    allBookings={allBookings}
+                    cardClass={cardClass}
+                    inputClass={inputClass}
+                    onPrintReport={handlePrint}
+                  />
+                )}
                 {activeTab === 'emr' && (
                   <EmrHub
                     currentUser={currentUser}
@@ -4328,6 +4446,9 @@ const handlePrint = (title: string, contentHtml: string) => {
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف</label><input type="text" value={newOp.patientPhone} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientPhone: e.target.value})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} /></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم الهاتف 2 (اختياري)</label><input type="text" value={newOp.patientPhone2 || ''} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientPhone2: e.target.value})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} /></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">السن</label><input type="number" min={linkedOpPatient ? 0 : 1} max={130} value={newOp.patientAge ?? ''} readOnly={Boolean(linkedOpPatient)} onChange={e => setNewOp({...newOp, patientAge: e.target.value ? Number(e.target.value) : undefined})} className={`${inputClass} fv-num ${linkedOpPatient ? 'bg-[#F5FAFC] text-[#536878] cursor-not-allowed' : ''}`} placeholder="السن" /></div>
+                           {linkedOpPatient && (
+                             <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">عنوان المريض</label><input type="text" value={linkedOpPatient.fullAddress || 'غير مسجل'} readOnly className={`${inputClass} bg-[#F5FAFC] text-[#536878] cursor-not-allowed`} /></div>
+                           )}
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">الطبيب الجراح</label><select value={newOp.doctorName} onChange={e => setNewOp({...newOp, doctorName: e.target.value})} className={inputClass}><option value="">اختر الطبيب</option>{doctors.map(d => <option key={d.id} value={d.name}>{d.name}</option>)}</select></div>
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">نوع العملية</label><input type="text" value={newOp.surgeryType} onChange={e => setNewOp({...newOp, surgeryType: e.target.value})} className={inputClass} placeholder="مياه بيضاء، ليزك..." /></div>
                            <div>
@@ -4396,10 +4517,11 @@ const handlePrint = (title: string, contentHtml: string) => {
                               
                               <button onClick={() => {
                                 const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-                                handlePrint('تقرير سجل العمليات', `<table><thead><tr><th>كود المريض</th><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>العملية</th><th>العين</th><th>جهة التعاقد</th><th>الطبيب</th><th>التاريخ</th><th>التكلفة</th><th>الحالة</th></tr></thead><tbody>${filteredOperations.map(op => {
+                                handlePrint('تقرير سجل العمليات', `<table><thead><tr><th>كود المريض</th><th>المريض</th><th>الهواتف</th><th>العنوان</th><th>السن</th><th>العملية</th><th>العين</th><th>جهة التعاقد</th><th>الطبيب</th><th>التاريخ</th><th>التكلفة</th><th>الحالة</th></tr></thead><tbody>${filteredOperations.map(op => {
                                   const resolved = resolveOperationDisplayDemographics(op, linkedPatientsById);
                                   const company = contractingList.find(c => c.id === op.contractingCompanyId);
-                                  return `<tr><td>${esc(resolved.patientCode || '-')}</td><td>${esc(resolved.patientName)}</td><td>${esc(resolved.patientPhone)}${resolved.patientPhone2 ? ' / ' + esc(resolved.patientPhone2) : ''}</td><td>${esc(resolved.patientAddress || '-')}</td><td>${esc(op.surgeryType)}</td><td>${op.eyeSide ? EYE_SIDE_LABELS[op.eyeSide] : '-'}</td><td>${esc(company ? company.name : 'حساب خاص')}</td><td>${esc(op.doctorName)}</td><td>${esc(op.date)}</td><td>${esc(op.cost)}</td><td>${op.status === 'confirmed' ? 'ناجحة' : op.status === 'cancelled' ? 'ملغاة' : 'مجدولة'}</td></tr>`;
+                                  const ageLabel = resolved.patientAge !== undefined && resolved.patientAge !== null ? `${resolved.patientAge} سنة` : '-';
+                                  return `<tr><td>${esc(resolved.patientCode || '-')}</td><td>${esc(resolved.patientName)}</td><td>${esc(resolved.patientPhone)}${resolved.patientPhone2 ? ' / ' + esc(resolved.patientPhone2) : ''}</td><td>${esc(resolved.patientAddress || '-')}</td><td>${esc(ageLabel)}</td><td>${esc(op.surgeryType)}</td><td>${op.eyeSide ? EYE_SIDE_LABELS[op.eyeSide] : '-'}</td><td>${esc(company ? company.name : 'حساب خاص')}</td><td>${esc(op.doctorName)}</td><td>${esc(op.date)}</td><td>${esc(op.cost)}</td><td>${op.status === 'confirmed' ? 'ناجحة' : op.status === 'cancelled' ? 'ملغاة' : 'مجدولة'}</td></tr>`;
                                 }).join('')}</tbody></table>`);
                               }} className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] p-2 rounded-xl hover:bg-[#087F8C]/10 cursor-pointer transition-colors" title="طباعة السجل"><Printer size={18}/></button>
                            </div>
@@ -4423,7 +4545,6 @@ const handlePrint = (title: string, contentHtml: string) => {
                                          </div>
                                          <div className="flex flex-wrap gap-2 items-center mt-1">
                                             <span className="text-[11px] text-[#718394] font-medium fv-mono" dir="ltr">{resolved.patientPhone}</span>
-                                            {resolved.patientAge !== undefined ? <span className="text-[11px] text-[#718394] font-medium fv-num">({resolved.patientAge} سنة)</span> : null}
                                             {op.contractingCompanyId ? (
                                                 <span className="px-2 py-0.5 bg-[#087F8C]/10 text-[#087F8C] rounded-md text-[10px] font-black border border-[#087F8C]/20">
                                                     {contractingList.find(c => c.id === op.contractingCompanyId)?.name || 'تعاقد'}
@@ -4433,7 +4554,10 @@ const handlePrint = (title: string, contentHtml: string) => {
                                             )}
                                          </div>
                                          {resolved.patientAddress && (
-                                           <div className="text-[10px] text-[#718394] font-medium mt-0.5">{resolved.patientAddress}</div>
+                                           <div className="text-[10px] text-[#718394] font-semibold mt-0.5">{resolved.patientAddress}</div>
+                                         )}
+                                         {resolved.patientAge !== undefined && resolved.patientAge !== null && (
+                                           <div className="text-[10px] text-[#718394] font-semibold fv-num">السن: {resolved.patientAge} سنة</div>
                                          )}
                                        </td>
                                        <td className="p-3.5 text-sm font-bold text-[#087F8C]">
@@ -4960,7 +5084,7 @@ const MyBookingsView = ({
                     <Phone size={13} className="text-[#087F8C] shrink-0" />
                     <span dir="ltr">{booking.phone}{booking.phone2 ? ` / ${booking.phone2}` : ''}</span>
                   </div>
-                  {booking.age ? (
+                  {booking.age !== undefined && booking.age !== null ? (
                     <div className="flex items-center gap-2 text-xs text-[#718394] font-bold fv-num">
                       <UserRound size={13} className="text-[#087F8C] shrink-0" />
                       <span>السن: {booking.age} سنة</span>
@@ -5228,7 +5352,7 @@ const App = () => {
         phone2: b.phone2,
         patientEmail: b.patient_email,
         address: b.address || '',
-        age: b.age || undefined,
+        age: b.age ?? undefined,
         governorate: b.governorate || undefined,
         center: b.center || undefined,
         notes: b.notes || undefined,
@@ -5438,7 +5562,7 @@ const handleNavigate = (sectionId: string) => {
         phone2: data.phone2 || null,
         patient_email: data.patientEmail || null,
         address: data.address || null,
-        age: data.age || null,
+        age: data.age ?? null,
         governorate: data.governorate || null,
         center: data.center || null,
         notes: data.notes || null,
@@ -5464,10 +5588,39 @@ const handleNavigate = (sectionId: string) => {
       if (editingBooking) {
         // Find the original UUID from realtime data
         const originalBooking = realtimeData.bookings.find((b: any) => 
-          parseInt(b.id.slice(-8), 16) === editingBooking.id
+          parseInt(b.id.slice(-8), 16) === editingBooking.id ||
+          (editingBooking.databaseId && b.id === editingBooking.databaseId)
         );
+        const targetBookingId = originalBooking?.id || (currentUser ? editingBooking.databaseId : undefined);
         
-        if (originalBooking) {
+        const applyLocalBookingEdit = () => {
+          setBookings(prev =>
+            prev.map(b =>
+              b.id === editingBooking.id
+                ? {
+                    ...b,
+                    ...data,
+                    databaseId: b.databaseId || editingBooking.databaseId,
+                    cancellationToken: b.cancellationToken || editingBooking.cancellationToken,
+                  }
+                : b,
+            ),
+          );
+          setFoundBookings(prev =>
+            prev.map(b =>
+              b.id === editingBooking.id
+                ? {
+                    ...b,
+                    ...data,
+                    databaseId: b.databaseId || editingBooking.databaseId,
+                    cancellationToken: b.cancellationToken || editingBooking.cancellationToken,
+                  }
+                : b,
+            ),
+          );
+        };
+
+        if (targetBookingId) {
           const staffUpdateFields = currentUser
             ? {
                 updated_by_staff_id: baradaUser?.id || null,
@@ -5477,18 +5630,27 @@ const handleNavigate = (sectionId: string) => {
           const { error } = await supabase
             .from('bookings')
             .update({ ...bookingData, ...staffUpdateFields } as any)
-            .eq('id', originalBooking.id);
+            .eq('id', targetBookingId);
             
           if (error) throw error;
+          applyLocalBookingEdit();
+          void refreshData();
+          addNotification('تم تعديل الحجز', `تم تعديل حجز المريض ${data.patientName} بنجاح`, 'success');
+        } else if (editingBooking.databaseId && editingBooking.cancellationToken) {
+          const { data: rescheduled, error } = await supabase.rpc('reschedule_patient_booking' as any, {
+            _booking_id: editingBooking.databaseId,
+            _token: editingBooking.cancellationToken,
+            _payload: bookingData,
+          } as any);
+          if (error || rescheduled !== true) {
+            throw error || new Error('Reschedule denied');
+          }
+          applyLocalBookingEdit();
           addNotification('تم تعديل الحجز', `تم تعديل حجز المريض ${data.patientName} بنجاح`, 'success');
         } else {
-          // Fallback to local update if UUID not found
-          setBookings(prev => prev.map(b => b.id === editingBooking.id ? { ...b, ...data } : b));
-          setFoundBookings(prev => prev.map(b => b.id === editingBooking.id ? { ...b, ...data } : b));
+          // Fallback to local update if UUID/token not found
+          applyLocalBookingEdit();
           addNotification('تم تعديل الحجز', `تم تعديل حجز المريض ${data.patientName} بنجاح`, 'success');
-        }
-        if (originalBooking) {
-          setFoundBookings(prev => prev.map(b => b.id === editingBooking.id ? { ...b, ...data } : b));
         }
       } else {
         const newBookingId = crypto.randomUUID();
@@ -5670,6 +5832,13 @@ const handleNavigate = (sectionId: string) => {
     if (error || !Array.isArray(rows) || rows.length === 0) return [];
 
     const bookingIds = rows.map((b: any) => String(b.id));
+    const missingAgePatientIds = [
+      ...new Set(
+        rows
+          .filter((b: any) => (b.age === null || b.age === undefined) && b.patient_id)
+          .map((b: any) => String(b.patient_id)),
+      ),
+    ];
     const companyIds = [
       ...new Set(
         rows
@@ -5684,6 +5853,7 @@ const handleNavigate = (sectionId: string) => {
       { data: billingRows },
       { data: paymentRows },
       { data: companyRows },
+      { data: patientAgeRows },
     ] = await Promise.all([
       supabase
         .from('instapay_submissions' as any)
@@ -5708,6 +5878,12 @@ const handleNavigate = (sectionId: string) => {
         .order('created_at', { ascending: false }),
       companyIds.length > 0
         ? supabase.from('contracting_companies').select('id, name').in('id', companyIds)
+        : Promise.resolve({ data: [] as any[] }),
+      missingAgePatientIds.length > 0
+        ? supabase
+            .from('patients' as any)
+            .select('id, age, date_of_birth')
+            .in('id', missingAgePatientIds)
         : Promise.resolve({ data: [] as any[] }),
     ]);
 
@@ -5740,6 +5916,17 @@ const handleNavigate = (sectionId: string) => {
         companyNameById.set(row.id, row.name);
       }
     }
+    const patientAgeById = new globalThis.Map<string, number>();
+    for (const row of (patientAgeRows ?? []) as Record<string, any>[]) {
+      if (!row?.id) continue;
+      const resolved = calculatePatientAge(
+        row.date_of_birth ? String(row.date_of_birth) : undefined,
+        typeof row.age === 'number' ? row.age : row.age != null ? Number(row.age) : undefined,
+      );
+      if (resolved !== undefined) {
+        patientAgeById.set(String(row.id), resolved);
+      }
+    }
 
     return rows.map((b: any) => {
       const bookingId = String(b.id);
@@ -5762,7 +5949,7 @@ const handleNavigate = (sectionId: string) => {
         phone2: b.phone2 || undefined,
         patientEmail: b.patient_email || undefined,
         address: b.address || '',
-        age: b.age ?? undefined,
+        age: b.age ?? (b.patient_id ? patientAgeById.get(String(b.patient_id)) : undefined) ?? undefined,
         governorate: b.governorate || undefined,
         center: b.center || undefined,
         notes: b.notes || undefined,
@@ -6221,6 +6408,7 @@ const handleNavigate = (sectionId: string) => {
         settings={settings}
         selectedOffer={selectedOffer}
         locations={publicLocations}
+        allowSameDay={Boolean(currentUser && editingBooking)}
       />
 
       <InstapaySubmittedDialog result={instapayResult} onClose={() => setInstapayResult(null)} />

@@ -10,6 +10,8 @@ import {
   buildBaselineSeenTimestamps,
   computeLatestActivityTimestamps,
   computeSidebarSectionAlerts,
+  computeSidebarSectionUnreadCounts,
+  countRecordsAfterTimestamp,
   markSidebarSectionSeen,
   readStoredSidebarSeen,
   writeStoredSidebarSeen,
@@ -247,5 +249,76 @@ describe('Sidebar activity highlight helpers', () => {
     writeStoredSidebarSeen('user-a', seen);
     expect(readStoredSidebarSeen('user-a')).toEqual(seen);
     expect(readStoredSidebarSeen('user-b')).toBeNull();
+  });
+
+  it('computes exact unread activity counts per sidebar section and clears only the opened section', () => {
+    const baselineTs = '2026-12-10T10:00:00.000Z';
+    const initialData = {
+      bookings: [{ created_at: baselineTs }],
+      payments: [{ created_at: '2026-12-10T09:00:00.000Z' }],
+      patientEvaluations: [{ created_at: '2026-12-10T08:00:00.000Z' }],
+      complaints: [{ created_at: '2026-12-10T07:00:00.000Z' }],
+    };
+
+    let seen = buildBaselineSeenTimestamps(computeLatestActivityTimestamps(initialData));
+    expect(computeSidebarSectionUnreadCounts(initialData, seen, 'doctors')).toEqual({
+      overview: 0,
+      reminders: 0,
+      payments: 0,
+      'general-evaluation': 0,
+    });
+    expect(computeSidebarSectionUnreadCounts(initialData, null, 'doctors')).toEqual({
+      overview: 0,
+      reminders: 0,
+      payments: 0,
+      'general-evaluation': 0,
+    });
+
+    const updatedData = {
+      bookings: [
+        ...initialData.bookings,
+        { created_at: '2026-12-10T11:00:00.000Z' },
+        { created_at: '2026-12-10T11:30:00.000Z' },
+        { created_at: '2026-12-10T12:00:00.000Z' },
+      ],
+      payments: [
+        ...initialData.payments,
+        { created_at: '2026-12-10T10:30:00.000Z' },
+        { created_at: '2026-12-10T12:15:00.000Z' },
+      ],
+      patientEvaluations: [
+        ...initialData.patientEvaluations,
+        { created_at: '2026-12-10T11:45:00.000Z' },
+      ],
+      complaints: [
+        ...initialData.complaints,
+        { created_at: '2026-12-10T12:30:00.000Z' },
+        { created_at: '2026-12-10T12:45:00.000Z' },
+      ],
+    };
+
+    expect(computeSidebarSectionUnreadCounts(updatedData, seen, 'doctors')).toEqual({
+      overview: 8,
+      reminders: 3,
+      payments: 2,
+      'general-evaluation': 3,
+    });
+
+    // Opening payments zeroes payments only while preserving reminders, general-evaluation, and overview counts
+    const latest = computeLatestActivityTimestamps(updatedData);
+    expect(computeSidebarSectionUnreadCounts(updatedData, seen, 'payments').payments).toBe(0);
+    seen = markSidebarSectionSeen(seen, 'payments', latest);
+    expect(computeSidebarSectionUnreadCounts(updatedData, seen, 'doctors')).toEqual({
+      overview: 8,
+      reminders: 3,
+      payments: 0,
+      'general-evaluation': 3,
+    });
+
+    // Supports exact counts above 99 without truncation
+    const manyBookings = Array.from({ length: 105 }, (_, i) => ({
+      created_at: new Date(Date.parse(baselineTs) + (i + 1) * 1000).toISOString(),
+    }));
+    expect(countRecordsAfterTimestamp(manyBookings, Date.parse(baselineTs))).toBe(105);
   });
 });

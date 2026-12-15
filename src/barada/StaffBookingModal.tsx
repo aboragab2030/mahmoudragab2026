@@ -14,9 +14,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
-import { cairoTodayStr, arabicWeekday, upcomingDates } from './dateUtils';
+import { cairoTodayStr, arabicWeekday, upcomingDates, weekdayOf } from './dateUtils';
 import { EGYPT_CENTERS } from './egyptData';
 import {
+  filterSameDaySlotsFromCurrentHour,
   formatLocationFullAddress,
   formatShiftsArabic,
   generateSlotsForShifts,
@@ -28,6 +29,8 @@ import {
   computeBookingExpectedFee,
   generateClinicTimeSlots,
   normalizePhone,
+  parseWorkingHoursText,
+  timeSlotTo24hMinutes,
   validateBookingRules,
   type BookingSourceType,
   type ValidationBooking,
@@ -245,11 +248,27 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   );
 
   const locationTimeSlots = useMemo(() => {
-    if (!selectedLocation || allowOverride) return TIME_SLOTS;
+    if (allowOverride) return TIME_SLOTS;
     if (!date) return [];
-    const shifts = getLocationShiftsForDate(selectedLocation, date);
-    return generateSlotsForShifts(shifts);
-  }, [selectedLocation, date, allowOverride]);
+
+    let baseSlots: string[] = TIME_SLOTS;
+    if (selectedLocation) {
+      const shifts = getLocationShiftsForDate(selectedLocation, date);
+      baseSlots = generateSlotsForShifts(shifts);
+    } else {
+      const friday = weekdayOf(date) === 5;
+      const hoursText = friday ? workingHours.friday : workingHours.weekdays;
+      const parsedHours = parseWorkingHoursText(hoursText);
+      if (parsedHours) {
+        baseSlots = TIME_SLOTS.filter((slot) => {
+          const slotMinutes = timeSlotTo24hMinutes(slot);
+          return slotMinutes >= parsedHours.start && slotMinutes < parsedHours.end;
+        });
+      }
+    }
+
+    return filterSameDaySlotsFromCurrentHour(baseSlots, date, { todayStr });
+  }, [selectedLocation, date, allowOverride, workingHours, todayStr]);
 
   const availableTimeSlots = useMemo(() => {
     if (allowOverride) return locationTimeSlots;

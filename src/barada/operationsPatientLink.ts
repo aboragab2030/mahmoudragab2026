@@ -25,7 +25,7 @@ export interface PatientDemographicSummary {
 }
 
 const DEMOGRAPHIC_SELECT_COLUMNS =
-  'id, file_number, full_name, phone, phone2, email, age, governorate, center, address';
+  'id, file_number, full_name, phone, phone2, email, age, date_of_birth, governorate, center, address';
 
 const ARABIC_DIGIT_MAP: Record<string, string> = {
   '٠': '0',

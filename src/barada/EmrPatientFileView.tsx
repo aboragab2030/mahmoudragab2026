@@ -72,11 +72,14 @@ import {
   createOrFindEncounterForContext,
   deleteDraftPrescription,
   deleteIopMeasurement,
+  deletePrescription,
   deleteRefraction,
   deleteVisualAcuity,
   finalizeClinicalNote,
   finalizeDraftPrescription,
-  getEmrAttachmentSignedUrl,
+  getEmrAttachmentPreview,
+  isImageAttachment,
+  isPdfAttachment,
   issuePrescription,
   loadPatientEmrBundle,
   recordEmrAudit,
@@ -96,6 +99,7 @@ import {
   updateEncounterProcedure,
   updateInvestigationResult,
   updateIopMeasurement,
+  updatePrescription,
   updateRefraction,
   updateVisualAcuity,
   uploadEmrAttachment,
@@ -148,7 +152,7 @@ import {
   PROCEDURE_STRUCTURED_OPTIONS,
   SLIT_LAMP_STRUCTURED_OPTIONS,
 } from './emrStructuredFieldOptions';
-import { normalizeFieldTokenKey } from './emrStructuredFieldUtils';
+import { addCustomFieldValue, normalizeFieldTokenKey, parseFieldValues } from './emrStructuredFieldUtils';
 
 export interface EmrBookingSummary {
   id: number;
@@ -296,6 +300,7 @@ export function EmrPatientFileView({
   const canViewOperations = hasEmrPermission(currentUser, 'emr_view_operations_history');
   const canManageCatalogs = hasEmrPermission(currentUser, 'emr_manage_catalogs');
   const canPrint = hasEmrPermission(currentUser, 'emr_print');
+  const canPrintRx = canPrint || canManageRx;
   const canCreateOperation =
     Boolean(onCreateLinkedOperation) &&
     (currentUser?.role === 'admin' || (currentUser?.permissions || []).includes('manage_operations'));
@@ -536,6 +541,24 @@ export function EmrPatientFileView({
   const [rxDraftItems, setRxDraftItems] = useState<EmrPrescriptionItem[]>([]);
   const [editingRx, setEditingRx] = useState<EmrPrescription | null>(null);
   const [editingRxItemIdx, setEditingRxItemIdx] = useState<number | null>(null);
+  const [confirmDeleteRxId, setConfirmDeleteRxId] = useState<string | null>(null);
+  const createEmptyRxItemInput = () => ({
+    catalogId: '',
+    customName: '',
+    genericName: '',
+    concentration: '',
+    dosageForm: 'قطرة عين',
+    eyeRoute: 'OU' as EmrPrescriptionItem['eyeRoute'],
+    dosage: '',
+    frequency: '',
+    duration: '',
+    quantity: '',
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: '',
+    taperingSchedule: '',
+    instructions: '',
+    physicianNotes: '',
+  });
   const [rxItemInput, setRxItemInput] = useState<{
     catalogId: string;
     customName: string;
@@ -552,23 +575,7 @@ export function EmrPatientFileView({
     taperingSchedule: string;
     instructions: string;
     physicianNotes: string;
-  }>({
-    catalogId: '',
-    customName: '',
-    genericName: '',
-    concentration: '',
-    dosageForm: 'قطرة عين',
-    eyeRoute: 'OU',
-    dosage: '',
-    frequency: '',
-    duration: '',
-    quantity: '',
-    startDate: new Date().toISOString().slice(0, 10),
-    endDate: '',
-    taperingSchedule: '',
-    instructions: '',
-    physicianNotes: '',
-  });
+  }>(createEmptyRxItemInput);
   const [rxNotes, setRxNotes] = useState('');
   const [rxDoctorReviewed, setRxDoctorReviewed] = useState(false);
 
@@ -665,7 +672,57 @@ export function EmrPatientFileView({
     operationId: string;
   }>({ category: 'oct', eye: 'OU', description: '', operationId: '' });
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [previewData, setPreviewData] = useState<{ attachment: EmrAttachment; signedUrl: string } | null>(null);
+  const [openingAttachmentId, setOpeningAttachmentId] = useState<string | null>(null);
+  const [previewLoadError, setPreviewLoadError] = useState(false);
+  const [previewData, setPreviewData] = useState<{
+    attachment: EmrAttachment;
+    url: string;
+    downloadUrl: string;
+    isObjectUrl: boolean;
+    mimeType: string;
+  } | null>(null);
+
+  const revokePreviewObjectUrl = (
+    target: { url: string; isObjectUrl: boolean } | null,
+  ) => {
+    if (
+      target?.isObjectUrl &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(target.url);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokePreviewObjectUrl(previewData);
+    };
+  }, [previewData]);
+
+  const openAttachmentPreview = async (att: EmrAttachment) => {
+    setOpeningAttachmentId(att.id);
+    setPreviewLoadError(false);
+    try {
+      const resolved = await getEmrAttachmentPreview(att);
+      setPreviewData((prev) => {
+        revokePreviewObjectUrl(prev);
+        return { attachment: att, ...resolved };
+      });
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر فتح المرفق');
+    } finally {
+      setOpeningAttachmentId((prev) => (prev === att.id ? null : prev));
+    }
+  };
+
+  const closeAttachmentPreview = () => {
+    setPreviewLoadError(false);
+    setPreviewData((prev) => {
+      revokePreviewObjectUrl(prev);
+      return null;
+    });
+  };
 
   const loadBundle = async (manualSpin = false) => {
     if (manualSpin) setRefreshing(true);
@@ -811,13 +868,73 @@ export function EmrPatientFileView({
     return list;
   }, [bundle?.history]);
 
+  const buildPendingRxItemsFromInput = (): EmrPrescriptionItem[] => {
+    const selectedMed = rxItemInput.catalogId
+      ? medicationsCatalog.find((m) => m.id === rxItemInput.catalogId)
+      : undefined;
+    const rawNames = parseFieldValues(rxItemInput.customName);
+    const names = rawNames.length > 0 ? rawNames : selectedMed?.nameAr ? [selectedMed.nameAr] : [];
+    if (names.length === 0) return [];
+
+    return names.map((medName) => {
+      const matchedCatalog =
+        (selectedMed &&
+        (names.length === 1 ||
+          normalizeFieldTokenKey(selectedMed.nameAr) === normalizeFieldTokenKey(medName)))
+          ? selectedMed
+          : medicationsCatalog.find(
+              (m) =>
+                normalizeFieldTokenKey(m.nameAr) === normalizeFieldTokenKey(medName) ||
+                normalizeFieldTokenKey(m.nameEn) === normalizeFieldTokenKey(medName),
+            );
+      const conflicts = checkMedicationAllergyConflicts(
+        {
+          medicationName: medName,
+          genericName: (names.length === 1 ? rxItemInput.genericName : '') || matchedCatalog?.genericName,
+          allergyKeywords: matchedCatalog?.allergyKeywords,
+        },
+        bundle?.history || null,
+      );
+      return {
+        medicationCatalogId: matchedCatalog?.id,
+        medicationName: medName,
+        genericName: (names.length === 1 ? rxItemInput.genericName : '') || matchedCatalog?.genericName,
+        concentration: rxItemInput.concentration.trim() || undefined,
+        dosageForm: rxItemInput.dosageForm.trim() || matchedCatalog?.dosageForm,
+        eyeRoute: rxItemInput.eyeRoute,
+        dosage: rxItemInput.dosage.trim(),
+        frequency: rxItemInput.frequency.trim(),
+        duration: rxItemInput.duration.trim(),
+        quantity: rxItemInput.quantity.trim() || undefined,
+        startDate: rxItemInput.startDate || undefined,
+        endDate: rxItemInput.endDate || undefined,
+        taperingSchedule: rxItemInput.taperingSchedule.trim() || undefined,
+        instructions: rxItemInput.instructions.trim() || undefined,
+        physicianNotes: rxItemInput.physicianNotes.trim() || undefined,
+        allergyAlert: conflicts.length > 0,
+        allergyMatchText: conflicts.join(' | '),
+      };
+    });
+  };
+
+  const pendingRxItems = useMemo(
+    () => (editingRxItemIdx !== null ? [] : buildPendingRxItemsFromInput()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rxItemInput, editingRxItemIdx, medicationsCatalog, bundle?.history],
+  );
+
+  const effectiveDraftRxItems = useMemo(
+    () => [...rxDraftItems, ...pendingRxItems],
+    [rxDraftItems, pendingRxItems],
+  );
+
   const activeRxItemAllergyConflicts = useMemo(() => {
     const allWarnings: string[] = [];
-    for (const it of rxDraftItems) {
+    for (const it of effectiveDraftRxItems) {
       if (it.allergyMatchText) allWarnings.push(it.allergyMatchText);
     }
     return Array.from(new Set(allWarnings));
-  }, [rxDraftItems]);
+  }, [effectiveDraftRxItems]);
 
   const computedSePreview = useMemo(() => {
     const sph = refForm.sph !== '' ? Number(refForm.sph) : null;
@@ -825,8 +942,13 @@ export function EmrPatientFileView({
     return calculateSphericalEquivalent(sph, cyl);
   }, [refForm.sph, refForm.cyl]);
 
-  const handlePrint = async (type: 'complete' | 'encounter' | 'summary' | 'investigations' | 'prescription', rxIndex = 0) => {
-    if (!canPrint || !bundle) return;
+  const handlePrint = async (
+    type: 'complete' | 'encounter' | 'summary' | 'investigations' | 'prescription',
+    rxIndex = 0,
+    customPrescription?: EmrPrescription,
+  ) => {
+    if (!bundle) return;
+    if (type === 'prescription' ? !canPrintRx : !canPrint) return;
     let doc: { title: string; html: string };
     if (type === 'complete') {
       doc = buildCompleteEmrReportHtml(patient, bundle, emrSettings.printFooterNote);
@@ -835,7 +957,7 @@ export function EmrPatientFileView({
     } else if (type === 'investigations') {
       doc = buildInvestigationRequestHtml(patient, bundle.record.mrn, currentEncounter || undefined, bundle);
     } else if (type === 'prescription') {
-      const rx = bundle.prescriptions[rxIndex];
+      const rx = customPrescription || bundle.prescriptions[rxIndex];
       if (!rx) return;
       doc = buildPrescriptionReportHtml(patient, bundle.record.mrn, rx);
     } else {
@@ -1405,6 +1527,7 @@ export function EmrPatientFileView({
               <StructuredExamField
                 label="عمليات عيون سابقة"
                 disabled={!canManageHistory}
+                enableEyeSelector
                 value={historyDraft.previousOcularSurgeries || ''}
                 options={HISTORY_STRUCTURED_OPTIONS.previousOcularSurgeries}
                 onChange={(val) =>
@@ -1415,6 +1538,7 @@ export function EmrPatientFileView({
               <StructuredExamField
                 label="إصابات عيون سابقة"
                 disabled={!canManageHistory}
+                enableEyeSelector
                 value={historyDraft.previousOcularTrauma || ''}
                 options={HISTORY_STRUCTURED_OPTIONS.previousOcularTrauma}
                 onChange={(val) =>
@@ -1425,6 +1549,7 @@ export function EmrPatientFileView({
               <StructuredExamField
                 label="أمراض عيون مزمنة (جلوكوما، قرنية مخروطية...)"
                 disabled={!canManageHistory}
+                enableEyeSelector
                 value={historyDraft.chronicEyeConditions || ''}
                 options={HISTORY_STRUCTURED_OPTIONS.chronicEyeConditions}
                 onChange={(val) =>
@@ -1433,14 +1558,15 @@ export function EmrPatientFileView({
                 placeholder="أضف مرضاً عينياً مزمناً في نفس الخانة..."
               />
               <StructuredExamField
-                label="الأدوية الحالية (جهازية أو عينية)"
+                label="الأدوية الحالية والسابقة (جهازية أو عينية)"
                 disabled={!canManageHistory}
+                enableEyeSelector
                 value={historyDraft.currentSystemicMedications || ''}
                 options={HISTORY_STRUCTURED_OPTIONS.currentSystemicMedications}
                 onChange={(val) =>
                   setHistoryDraft((prev) => ({ ...prev, currentSystemicMedications: val }))
                 }
-                placeholder="أضف دواءً حالياً أو جرعة في نفس الخانة..."
+                placeholder="أضف دواءً حالياً أو سابقاً أو جرعة في نفس الخانة..."
               />
               <div>
                 <label className="text-xs font-bold text-[#718394] mb-1 block">استخدام العدسات اللاصقة</label>
@@ -3277,17 +3403,14 @@ export function EmrPatientFileView({
                       {linkedAtt && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            try {
-                              const signedUrl = await getEmrAttachmentSignedUrl(linkedAtt);
-                              setPreviewData({ attachment: linkedAtt, signedUrl });
-                            } catch (err: any) {
-                              toast.error(err?.message || 'تعذر فتح المرفق');
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#087F8C] hover:underline"
+                          disabled={openingAttachmentId === linkedAtt.id}
+                          onClick={() => void openAttachmentPreview(linkedAtt)}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#087F8C] hover:underline disabled:opacity-50"
                         >
-                          <Paperclip size={12} /> عرض المرفق المرتبط: {linkedAtt.fileName}
+                          <Paperclip size={12} />{' '}
+                          {openingAttachmentId === linkedAtt.id
+                            ? 'جاري فتح المرفق...'
+                            : `عرض المرفق المرتبط: ${linkedAtt.fileName}`}
                         </button>
                       )}
                       {inv.previousResults.length > 0 && (
@@ -3389,11 +3512,15 @@ export function EmrPatientFileView({
               )}
             </div>
 
-            {canManageRx && currentEncounter && (
+            {canManageRx && (currentEncounter || editingRx) && (
               <div className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-4 mb-6">
                 {editingRx && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs font-black text-amber-800">
-                    <span>وضع تعديل مسودة الروشتة: {editingRx.prescriptionNumber}</span>
+                    <span>
+                      {editingRx.status === 'draft'
+                        ? `وضع تعديل مسودة الروشتة: ${editingRx.prescriptionNumber}`
+                        : `وضع تعديل الروشتة (${editingRx.status === 'cancelled' ? 'ملغاة' : 'معتمدة'}): ${editingRx.prescriptionNumber}`}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -3402,6 +3529,7 @@ export function EmrPatientFileView({
                         setRxNotes('');
                         setRxDoctorReviewed(false);
                         setEditingRxItemIdx(null);
+                        setRxItemInput(createEmptyRxItemInput());
                       }}
                       className="text-red-600 hover:underline"
                     >
@@ -3434,13 +3562,18 @@ export function EmrPatientFileView({
                     value={rxItemInput.catalogId}
                     onChange={(e) => {
                       const med = medicationsCatalog.find((m) => m.id === e.target.value);
-                      setRxItemInput({
-                        ...rxItemInput,
+                      setRxItemInput((prev) => ({
+                        ...prev,
                         catalogId: e.target.value,
+                        customName: med
+                          ? editingRxItemIdx !== null
+                            ? med.nameAr
+                            : addCustomFieldValue(prev.customName, med.nameAr).nextValue
+                          : prev.customName,
                         genericName: med?.genericName || '',
                         dosageForm: med?.dosageForm || 'قطرة عين',
                         eyeRoute: med?.defaultRoute || 'OU',
-                      });
+                      }));
                     }}
                     className={`${inputClass} md:col-span-2`}
                   >
@@ -3456,7 +3589,7 @@ export function EmrPatientFileView({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <StructuredExamField
                     label="اسم الدواء (اختيار / بحث / إضافة مخصصة)"
-                    selectionMode="single"
+                    selectionMode={editingRxItemIdx !== null ? 'single' : 'multiple'}
                     value={rxItemInput.customName}
                     options={PRESCRIPTION_STRUCTURED_OPTIONS.medicationNames}
                     onChange={(val) =>
@@ -3601,65 +3734,23 @@ export function EmrPatientFileView({
                     <button
                       type="button"
                       onClick={() => {
-                        const med = medicationsCatalog.find((m) => m.id === rxItemInput.catalogId);
-                        const medName = rxItemInput.customName.trim() || med?.nameAr || '';
-                        if (!medName) {
+                        const builtItems = buildPendingRxItemsFromInput();
+                        if (builtItems.length === 0) {
                           toast.error('يرجى اختيار الدواء أو إدخال اسمه');
                           return;
                         }
-                        const conflicts = checkMedicationAllergyConflicts(
-                          {
-                            medicationName: medName,
-                            genericName: rxItemInput.genericName || med?.genericName,
-                            allergyKeywords: med?.allergyKeywords,
-                          },
-                          bundle.history,
-                        );
-                        const nextItem: EmrPrescriptionItem = {
-                          medicationCatalogId: med?.id,
-                          medicationName: medName,
-                          genericName: rxItemInput.genericName || med?.genericName,
-                          concentration: rxItemInput.concentration.trim() || undefined,
-                          dosageForm: rxItemInput.dosageForm || med?.dosageForm,
-                          eyeRoute: rxItemInput.eyeRoute,
-                          dosage: rxItemInput.dosage.trim(),
-                          frequency: rxItemInput.frequency.trim(),
-                          duration: rxItemInput.duration.trim(),
-                          quantity: rxItemInput.quantity.trim() || undefined,
-                          startDate: rxItemInput.startDate || undefined,
-                          endDate: rxItemInput.endDate || undefined,
-                          taperingSchedule: rxItemInput.taperingSchedule.trim() || undefined,
-                          instructions: rxItemInput.instructions.trim() || undefined,
-                          physicianNotes: rxItemInput.physicianNotes.trim() || undefined,
-                          allergyAlert: conflicts.length > 0,
-                          allergyMatchText: conflicts.join(' | '),
-                        };
                         if (editingRxItemIdx !== null) {
                           const updated = [...rxDraftItems];
-                          updated[editingRxItemIdx] = nextItem;
+                          updated[editingRxItemIdx] = builtItems[0];
                           setRxDraftItems(updated);
                           setEditingRxItemIdx(null);
                         } else {
-                          setRxDraftItems([...rxDraftItems, nextItem]);
+                          setRxDraftItems([...rxDraftItems, ...builtItems]);
                         }
-                        setRxDoctorReviewed(false);
-                        setRxItemInput({
-                          catalogId: '',
-                          customName: '',
-                          genericName: '',
-                          concentration: '',
-                          dosageForm: 'قطرة عين',
-                          eyeRoute: 'OU',
-                          dosage: '',
-                          frequency: '',
-                          duration: '',
-                          quantity: '',
-                          startDate: new Date().toISOString().slice(0, 10),
-                          endDate: '',
-                          taperingSchedule: '',
-                          instructions: '',
-                          physicianNotes: '',
-                        });
+                        if (editingRx?.status !== 'issued') {
+                          setRxDoctorReviewed(false);
+                        }
+                        setRxItemInput(createEmptyRxItemInput());
                       }}
                       className="flex-1 px-4 py-2.5 bg-white border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black hover:bg-[#087F8C]/10"
                     >
@@ -3668,7 +3759,10 @@ export function EmrPatientFileView({
                     {editingRxItemIdx !== null && (
                       <button
                         type="button"
-                        onClick={() => setEditingRxItemIdx(null)}
+                        onClick={() => {
+                          setEditingRxItemIdx(null);
+                          setRxItemInput(createEmptyRxItemInput());
+                        }}
                         className="px-3 py-2.5 bg-white border border-[#DFEAF0] rounded-xl text-xs font-bold text-[#718394]"
                       >
                         إلغاء
@@ -3688,68 +3782,103 @@ export function EmrPatientFileView({
                   </div>
                 )}
 
-                {rxDraftItems.length > 0 && (
+                {effectiveDraftRxItems.length > 0 && (
                   <div className="space-y-2.5 bg-white p-3.5 rounded-xl border border-[#DFEAF0]">
-                    {rxDraftItems.map((it, idx) => (
-                      <div key={idx} className="flex items-start justify-between gap-2 text-xs border-b border-[#DFEAF0] pb-2 last:border-0 last:pb-0">
-                        <div>
-                          <span className="font-black text-[#172B3A]">
-                            {it.medicationName}
-                            {it.concentration ? ` (${it.concentration})` : ''}
-                          </span>
-                          <span className="text-[#718394]">
-                            {' '}
-                            • {ROUTE_LABELS[it.eyeRoute]}
-                            {it.dosage ? ` • ${it.dosage}` : ''}
-                            {it.frequency ? ` • ${it.frequency}` : ''}
-                            {it.duration ? ` • ${it.duration}` : ''}
-                            {it.quantity ? ` • الكمية: ${it.quantity}` : ''}
-                          </span>
-                          {it.taperingSchedule && <div className="text-[11px] text-[#087F8C] mt-0.5">التدرج: {it.taperingSchedule}</div>}
-                          {it.instructions && <div className="text-[11px] text-[#718394]">تعليمات: {it.instructions}</div>}
-                          {it.physicianNotes && <div className="text-[11px] text-[#1769AA]">ملاحظة الطبيب: {it.physicianNotes}</div>}
-                          {it.allergyAlert && <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-black">تحذير حساسية</span>}
+                    <div className="text-[11px] font-black text-[#087F8C]">
+                      الأصناف المحددة في الروشتة ({effectiveDraftRxItems.length}):
+                    </div>
+                    {effectiveDraftRxItems.map((it, idx) => {
+                      const isSavedInDraft = idx < rxDraftItems.length;
+                      return (
+                        <div key={idx} className="flex items-start justify-between gap-2 text-xs border-b border-[#DFEAF0] pb-2 last:border-0 last:pb-0">
+                          <div>
+                            <span className="font-black text-[#172B3A]">
+                              {it.medicationName}
+                              {it.concentration ? ` (${it.concentration})` : ''}
+                            </span>
+                            {it.genericName && (
+                              <span className="text-[11px] text-[#718394] mr-1.5">({it.genericName})</span>
+                            )}
+                            {!isSavedInDraft && (
+                              <span className="mr-1.5 px-1.5 py-0.5 rounded-sm bg-[#E8F7F9] text-[#087F8C] text-[10px] font-black">
+                                محدد حالياً
+                              </span>
+                            )}
+                            <span className="text-[#718394]">
+                              {' '}
+                              {it.dosageForm ? `• ${it.dosageForm}` : ''}
+                              {' '}• {ROUTE_LABELS[it.eyeRoute]}
+                              {it.dosage ? ` • ${it.dosage}` : ''}
+                              {it.frequency ? ` • ${it.frequency}` : ''}
+                              {it.duration ? ` • ${it.duration}` : ''}
+                              {it.quantity ? ` • الكمية: ${it.quantity}` : ''}
+                              {it.startDate || it.endDate ? ` • (${it.startDate || '-'} ← ${it.endDate || '-'})` : ''}
+                            </span>
+                            {it.taperingSchedule && <div className="text-[11px] text-[#087F8C] mt-0.5">التدرج: {it.taperingSchedule}</div>}
+                            {it.instructions && <div className="text-[11px] text-[#718394]">تعليمات: {it.instructions}</div>}
+                            {it.physicianNotes && <div className="text-[11px] text-[#1769AA]">ملاحظة الطبيب: {it.physicianNotes}</div>}
+                            {it.allergyAlert && <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-black">تحذير حساسية</span>}
+                          </div>
+                          {isSavedInDraft ? (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingRxItemIdx(idx);
+                                  setRxItemInput({
+                                    catalogId: it.medicationCatalogId || '',
+                                    customName: it.medicationName,
+                                    genericName: it.genericName || '',
+                                    concentration: it.concentration || '',
+                                    dosageForm: it.dosageForm || 'قطرة عين',
+                                    eyeRoute: it.eyeRoute,
+                                    dosage: it.dosage || '',
+                                    frequency: it.frequency || '',
+                                    duration: it.duration || '',
+                                    quantity: it.quantity || '',
+                                    startDate: it.startDate || '',
+                                    endDate: it.endDate || '',
+                                    taperingSchedule: it.taperingSchedule || '',
+                                    instructions: it.instructions || '',
+                                    physicianNotes: it.physicianNotes || '',
+                                  });
+                                }}
+                                className="text-[#087F8C] font-bold"
+                              >
+                                تعديل
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRxDraftItems(rxDraftItems.filter((_, i) => i !== idx));
+                                  if (editingRxItemIdx === idx) setEditingRxItemIdx(null);
+                                }}
+                                className="text-red-500 font-bold"
+                              >
+                                حذف
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const remainingNames = parseFieldValues(rxItemInput.customName).filter(
+                                  (name) => normalizeFieldTokenKey(name) !== normalizeFieldTokenKey(it.medicationName),
+                                );
+                                setRxItemInput((prev) => ({
+                                  ...prev,
+                                  catalogId: remainingNames.length === 0 ? '' : prev.catalogId,
+                                  customName: remainingNames.join(' • '),
+                                }));
+                              }}
+                              className="text-red-500 font-bold shrink-0"
+                            >
+                              حذف
+                            </button>
+                          )}
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingRxItemIdx(idx);
-                              setRxItemInput({
-                                catalogId: it.medicationCatalogId || '',
-                                customName: it.medicationName,
-                                genericName: it.genericName || '',
-                                concentration: it.concentration || '',
-                                dosageForm: it.dosageForm || 'قطرة عين',
-                                eyeRoute: it.eyeRoute,
-                                dosage: it.dosage || '',
-                                frequency: it.frequency || '',
-                                duration: it.duration || '',
-                                quantity: it.quantity || '',
-                                startDate: it.startDate || '',
-                                endDate: it.endDate || '',
-                                taperingSchedule: it.taperingSchedule || '',
-                                instructions: it.instructions || '',
-                                physicianNotes: it.physicianNotes || '',
-                              });
-                            }}
-                            className="text-[#087F8C] font-bold"
-                          >
-                            تعديل
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRxDraftItems(rxDraftItems.filter((_, i) => i !== idx));
-                              if (editingRxItemIdx === idx) setEditingRxItemIdx(null);
-                            }}
-                            className="text-red-500 font-bold"
-                          >
-                            حذف
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                     <StructuredExamField
                       label="ملاحظات عامة للروشتة"
                       value={rxNotes}
@@ -3766,107 +3895,192 @@ export function EmrPatientFileView({
                       أقر بمراجعة الطبيب لخطة العلاج والجرعات وتنبيهات الحساسية قبل إصدار الروشتة النهائية
                     </label>
                     <div className="flex flex-wrap gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            if (editingRx) {
-                              await updateDraftPrescription(
+                      {(!editingRx || editingRx.status === 'draft') && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const itemsToSave = effectiveDraftRxItems;
+                              if (editingRx) {
+                                await updatePrescription(
+                                  editingRx,
+                                  {
+                                    doctorName: currentEncounter?.doctorName || editingRx.doctorName || actor.name,
+                                    doctorReviewed: false,
+                                    status: 'draft',
+                                    allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                    notes: rxNotes,
+                                    items: itemsToSave,
+                                  },
+                                  actor,
+                                );
+                                toast.success('تم تحديث مسودة الروشتة');
+                              } else {
+                                if (!currentEncounter) return;
+                                await saveDraftPrescription(
+                                  {
+                                    medicalRecordId: bundle.record.id,
+                                    encounterId: currentEncounter.id,
+                                    patientId: patient.id,
+                                    doctorName: currentEncounter.doctorName || actor.name,
+                                    allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                    notes: rxNotes,
+                                    items: itemsToSave,
+                                  },
+                                  actor,
+                                );
+                                toast.success('تم حفظ الروشتة كمسودة قابلة للتعديل');
+                              }
+                              setEditingRx(null);
+                              setRxDraftItems([]);
+                              setRxNotes('');
+                              setRxDoctorReviewed(false);
+                              setEditingRxItemIdx(null);
+                              setRxItemInput(createEmptyRxItemInput());
+                              await loadBundle(false);
+                            } catch (err: any) {
+                              toast.error(err?.message || 'تعذر حفظ مسودة الروشتة');
+                            }
+                          }}
+                          className="px-4 py-2.5 bg-[#F5FAFC] border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black"
+                        >
+                          <Save size={13} className="inline ml-1" /> {editingRx ? 'تحديث المسودة' : 'حفظ كمسودة'}
+                        </button>
+                      )}
+                      {editingRx && editingRx.status !== 'draft' ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const itemsToSave = effectiveDraftRxItems;
+                            if (editingRx.status === 'issued') {
+                              if (!rxDoctorReviewed) {
+                                toast.error('يرجى التأشير على إقرار مراجعة الطبيب قبل حفظ الروشتة المعتمدة');
+                                return;
+                              }
+                              for (const item of itemsToSave) {
+                                if (!item.dosage.trim() || !item.frequency.trim() || !item.duration.trim()) {
+                                  toast.error(`يرجى استكمال الجرعة والتكرار والمدة للدواء "${item.medicationName}" قبل الحفظ`);
+                                  return;
+                                }
+                              }
+                            }
+                            try {
+                              await updatePrescription(
                                 editingRx,
                                 {
-                                  doctorName: currentEncounter.doctorName || actor.name,
+                                  doctorName: currentEncounter?.doctorName || editingRx.doctorName || actor.name,
+                                  doctorReviewed: rxDoctorReviewed,
+                                  status: editingRx.status,
                                   allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
                                   notes: rxNotes,
-                                  items: rxDraftItems,
+                                  items: itemsToSave,
                                 },
                                 actor,
                               );
-                              toast.success('تم تحديث مسودة الروشتة');
-                            } else {
-                              await saveDraftPrescription(
-                                {
-                                  medicalRecordId: bundle.record.id,
-                                  encounterId: currentEncounter.id,
-                                  patientId: patient.id,
-                                  doctorName: currentEncounter.doctorName || actor.name,
-                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
-                                  notes: rxNotes,
-                                  items: rxDraftItems,
-                                },
-                                actor,
-                              );
-                              toast.success('تم حفظ الروشتة كمسودة قابلة للتعديل');
+                              toast.success('تم حفظ تعديل الروشتة الطبية');
+                              setEditingRx(null);
+                              setRxDraftItems([]);
+                              setRxNotes('');
+                              setRxDoctorReviewed(false);
+                              setEditingRxItemIdx(null);
+                              setRxItemInput(createEmptyRxItemInput());
+                              await loadBundle(false);
+                            } catch (err: any) {
+                              toast.error(err?.message || 'تعذر تعديل الروشتة');
                             }
-                            setEditingRx(null);
-                            setRxDraftItems([]);
-                            setRxNotes('');
-                            setRxDoctorReviewed(false);
-                            setEditingRxItemIdx(null);
-                            await loadBundle(false);
-                          } catch (err: any) {
-                            toast.error(err?.message || 'تعذر حفظ مسودة الروشتة');
-                          }
-                        }}
-                        className="px-4 py-2.5 bg-[#F5FAFC] border border-[#087F8C] text-[#087F8C] rounded-xl text-xs font-black"
-                      >
-                        <Save size={13} className="inline ml-1" /> {editingRx ? 'تحديث المسودة' : 'حفظ كمسودة'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!rxDoctorReviewed) {
-                            toast.error('يرجى التأشير على إقرار مراجعة الطبيب قبل إصدار الروشتة النهائية');
-                            return;
-                          }
-                          for (const item of rxDraftItems) {
-                            if (!item.dosage.trim() || !item.frequency.trim() || !item.duration.trim()) {
-                              toast.error(`يرجى استكمال الجرعة والتكرار والمدة للدواء "${item.medicationName}" قبل الاعتماد`);
+                          }}
+                          className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
+                        >
+                          <Save size={13} className="inline ml-1" /> حفظ تعديل الروشتة
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const itemsToIssue = effectiveDraftRxItems;
+                            if (!rxDoctorReviewed) {
+                              toast.error('يرجى التأشير على إقرار مراجعة الطبيب قبل إصدار الروشتة النهائية');
                               return;
                             }
-                          }
-                          try {
-                            if (editingRx) {
-                              const updated = await updateDraftPrescription(
-                                editingRx,
-                                {
-                                  doctorName: currentEncounter.doctorName || actor.name,
-                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
-                                  notes: rxNotes,
-                                  items: rxDraftItems,
-                                },
-                                actor,
-                              );
-                              await finalizeDraftPrescription(updated, true, actor);
-                            } else {
-                              await issuePrescription(
-                                {
-                                  medicalRecordId: bundle.record.id,
-                                  encounterId: currentEncounter.id,
-                                  patientId: patient.id,
-                                  doctorName: currentEncounter.doctorName || actor.name,
-                                  doctorReviewed: rxDoctorReviewed,
-                                  allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
-                                  notes: rxNotes,
-                                  items: rxDraftItems,
-                                },
-                                actor,
-                              );
+                            for (const item of itemsToIssue) {
+                              if (!item.dosage.trim() || !item.frequency.trim() || !item.duration.trim()) {
+                                toast.error(`يرجى استكمال الجرعة والتكرار والمدة للدواء "${item.medicationName}" قبل الاعتماد`);
+                                return;
+                              }
                             }
-                            toast.success('تم اعتماد وإصدار الروشتة الطبية');
-                            setEditingRx(null);
-                            setRxDraftItems([]);
-                            setRxNotes('');
-                            setRxDoctorReviewed(false);
-                            setEditingRxItemIdx(null);
-                            await loadBundle(false);
-                          } catch (err: any) {
-                            toast.error(err?.message || 'تعذر إصدار الروشتة');
-                          }
-                        }}
-                        className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
-                      >
-                        اعتماد وإصدار الروشتة النهائية
-                      </button>
+                            try {
+                              if (editingRx) {
+                                await updatePrescription(
+                                  editingRx,
+                                  {
+                                    doctorName: currentEncounter?.doctorName || editingRx.doctorName || actor.name,
+                                    doctorReviewed: true,
+                                    status: 'issued',
+                                    allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                    notes: rxNotes,
+                                    items: itemsToIssue,
+                                  },
+                                  actor,
+                                );
+                              } else {
+                                if (!currentEncounter) return;
+                                await issuePrescription(
+                                  {
+                                    medicalRecordId: bundle.record.id,
+                                    encounterId: currentEncounter.id,
+                                    patientId: patient.id,
+                                    doctorName: currentEncounter.doctorName || actor.name,
+                                    doctorReviewed: rxDoctorReviewed,
+                                    allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                                    notes: rxNotes,
+                                    items: itemsToIssue,
+                                  },
+                                  actor,
+                                );
+                              }
+                              toast.success('تم اعتماد وإصدار الروشتة الطبية');
+                              setEditingRx(null);
+                              setRxDraftItems([]);
+                              setRxNotes('');
+                              setRxDoctorReviewed(false);
+                              setEditingRxItemIdx(null);
+                              setRxItemInput(createEmptyRxItemInput());
+                              await loadBundle(false);
+                            } catch (err: any) {
+                              toast.error(err?.message || 'تعذر إصدار الروشتة');
+                            }
+                          }}
+                          className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black"
+                        >
+                          اعتماد وإصدار الروشتة النهائية
+                        </button>
+                      )}
+                      {canPrintRx && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const previewRx: EmrPrescription = {
+                              id: editingRx?.id || 'draft-preview',
+                              medicalRecordId: bundle.record.id,
+                              encounterId: editingRx?.encounterId || currentEncounter?.id || '',
+                              patientId: patient.id,
+                              prescriptionNumber: editingRx?.prescriptionNumber || 'DRAFT-PREVIEW',
+                              doctorName: currentEncounter?.doctorName || editingRx?.doctorName || actor.name,
+                              doctorReviewed: rxDoctorReviewed,
+                              allergyWarningsAcknowledged: activeRxItemAllergyConflicts,
+                              status: editingRx?.status || 'draft',
+                              notes: rxNotes.trim() || undefined,
+                              issuedAt: editingRx?.issuedAt || new Date().toISOString(),
+                              createdAt: editingRx?.createdAt || new Date().toISOString(),
+                              items: effectiveDraftRxItems,
+                            };
+                            void handlePrint('prescription', 0, previewRx);
+                          }}
+                          className="px-4 py-2.5 bg-white border border-[#DFEAF0] text-[#087F8C] rounded-xl text-xs font-black flex items-center gap-1.5"
+                        >
+                          <Printer size={13} /> طباعة الروشتة
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3892,9 +4106,12 @@ export function EmrPatientFileView({
                       >
                         {rx.status === 'draft' ? 'مسودة غير مصدرة' : rx.status === 'cancelled' ? 'ملغاة' : 'مصدرة ومعتمدة'}
                       </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-[#DFEAF0] text-[10px] font-black text-[#087F8C] fv-num">
+                        {rx.items.length} أصناف
+                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {rx.status === 'draft' && canManageRx && (
+                      {canManageRx && (
                         <>
                           <button
                             type="button"
@@ -3902,32 +4119,57 @@ export function EmrPatientFileView({
                               setEditingRx(rx);
                               setRxDraftItems(rx.items.map((it) => ({ ...it })));
                               setRxNotes(rx.notes || '');
-                              setRxDoctorReviewed(false);
+                              setRxDoctorReviewed(rx.status === 'issued' ? Boolean(rx.doctorReviewed) : false);
                               setEditingRxItemIdx(null);
+                              setRxItemInput(createEmptyRxItemInput());
+                              setConfirmDeleteRxId(null);
                             }}
                             className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-bold text-amber-800"
                           >
-                            تعديل / اعتماد المسودة
+                            {rx.status === 'draft' ? 'تعديل / اعتماد المسودة' : 'تعديل الروشتة'}
                           </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await deleteDraftPrescription(rx, actor);
-                                toast.success('تم حذف مسودة الروشتة');
-                                if (editingRx?.id === rx.id) {
-                                  setEditingRx(null);
-                                  setRxDraftItems([]);
-                                }
-                                await loadBundle(false);
-                              } catch (err: any) {
-                                toast.error(err?.message || 'تعذر حذف المسودة');
-                              }
-                            }}
-                            className="px-2.5 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-bold text-red-600"
-                          >
-                            حذف المسودة
-                          </button>
+                          {confirmDeleteRxId === rx.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deletePrescription(rx, actor);
+                                    toast.success(rx.status === 'draft' ? 'تم حذف مسودة الروشتة' : 'تم حذف الروشتة بنجاح');
+                                    setConfirmDeleteRxId(null);
+                                    if (editingRx?.id === rx.id) {
+                                      setEditingRx(null);
+                                      setRxDraftItems([]);
+                                      setRxNotes('');
+                                      setRxDoctorReviewed(false);
+                                      setEditingRxItemIdx(null);
+                                    }
+                                    await loadBundle(false);
+                                  } catch (err: any) {
+                                    toast.error(err?.message || 'تعذر حذف الروشتة');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 bg-red-600 text-white rounded-lg text-xs font-black"
+                              >
+                                تأكيد الحذف
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRxId(null)}
+                                className="px-2 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#718394]"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRxId(rx.id)}
+                              className="px-2.5 py-1.5 bg-white border border-red-200 rounded-lg text-xs font-bold text-red-600"
+                            >
+                              {rx.status === 'draft' ? 'حذف المسودة' : 'حذف الروشتة'}
+                            </button>
+                          )}
                         </>
                       )}
                       {canManageRx && currentEncounter && (
@@ -3964,7 +4206,7 @@ export function EmrPatientFileView({
                           نسخ إلى مسودة
                         </button>
                       )}
-                      {canPrint && (
+                      {canPrintRx && (
                         <button
                           type="button"
                           onClick={() => void handlePrint('prescription', idx)}
@@ -3984,20 +4226,30 @@ export function EmrPatientFileView({
                             {it.medicationName}
                             {it.concentration ? ` (${it.concentration})` : ''}
                           </span>
+                          {it.genericName && (
+                            <span className="text-[11px] text-[#718394] mr-1.5">({it.genericName})</span>
+                          )}
                           <span className="text-[#718394]">
                             {' '}
-                            — {ROUTE_LABELS[it.eyeRoute]}
+                            {it.dosageForm ? `— ${it.dosageForm}` : ''}
+                            {' '}— {ROUTE_LABELS[it.eyeRoute] || it.eyeRoute}
                             {it.dosage ? ` — ${it.dosage}` : ''}
                             {it.frequency ? ` — ${it.frequency}` : ''}
                             {it.duration ? ` — ${it.duration}` : ''}
                             {it.quantity ? ` — الكمية: ${it.quantity}` : ''}
+                            {it.startDate || it.endDate ? ` — (${it.startDate || '-'} ← ${it.endDate || '-'})` : ''}
                           </span>
                         </div>
-                        {(it.taperingSchedule || it.instructions || it.physicianNotes) && (
+                        {(it.taperingSchedule || it.instructions || it.physicianNotes || it.allergyAlert) && (
                           <div className="text-[11px] text-[#718394] mt-0.5">
                             {it.taperingSchedule ? `التدرج: ${it.taperingSchedule} ` : ''}
                             {it.instructions ? `• تعليمات: ${it.instructions} ` : ''}
-                            {it.physicianNotes ? `• ملاحظة: ${it.physicianNotes}` : ''}
+                            {it.physicianNotes ? `• ملاحظة: ${it.physicianNotes} ` : ''}
+                            {it.allergyAlert && (
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-red-100 text-red-700 font-black">
+                                تحذير حساسية{it.allergyMatchText ? `: ${it.allergyMatchText}` : ''}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -5030,22 +5282,17 @@ export function EmrPatientFileView({
                     <div className="font-black text-sm text-[#172B3A]">{att.fileName}</div>
                     <div className="text-xs text-[#718394]">
                       {ATTACHMENT_CATEGORY_LABELS[att.category] || att.category} • {att.eye} • {(att.fileSize / 1024).toFixed(1)} KB • {att.uploadedByName || '-'}
+                      {att.description ? ` • ${att.description}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          const signedUrl = await getEmrAttachmentSignedUrl(att);
-                          setPreviewData({ attachment: att, signedUrl });
-                        } catch (err: any) {
-                          toast.error(err?.message || 'تعذر فتح المرفق');
-                        }
-                      }}
-                      className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C] flex items-center gap-1"
+                      disabled={openingAttachmentId === att.id}
+                      onClick={() => void openAttachmentPreview(att)}
+                      className="px-3 py-1.5 bg-white border border-[#DFEAF0] rounded-lg text-xs font-bold text-[#087F8C] flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                     >
-                      <Eye size={14} /> عرض آمن
+                      <Eye size={14} /> {openingAttachmentId === att.id ? 'جاري الفتح...' : 'عرض آمن'}
                     </button>
                     {canManageAttachments && (
                       <button
@@ -5285,11 +5532,11 @@ export function EmrPatientFileView({
             <div className="flex items-center justify-between pb-3 border-b border-[#DFEAF0]">
               <div>
                 <h4 className="text-sm font-black text-[#172B3A]">{previewData.attachment.fileName}</h4>
-                <p className="text-[11px] text-[#718394]">رابط مؤقت آمن (صلاحية 5 دقائق)</p>
+                <p className="text-[11px] text-[#718394]">عرض آمن للمرفق الطبي الخاص</p>
               </div>
               <div className="flex items-center gap-2">
                 <a
-                  href={previewData.signedUrl}
+                  href={previewData.downloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   download={previewData.attachment.fileName}
@@ -5297,16 +5544,53 @@ export function EmrPatientFileView({
                 >
                   <Download size={14} /> تحميل
                 </a>
-                <button type="button" onClick={() => setPreviewData(null)} className="p-2 text-[#718394]">
+                <button type="button" onClick={closeAttachmentPreview} className="p-2 text-[#718394] cursor-pointer">
                   <X size={18} />
                 </button>
               </div>
             </div>
-            <div className="max-h-[70vh] overflow-auto bg-[#F5FAFC] rounded-2xl p-4 flex items-center justify-center">
-              {previewData.attachment.mimeType.startsWith('image/') ? (
-                <img src={previewData.signedUrl} alt={previewData.attachment.fileName} className="max-h-[62vh] rounded-xl object-contain" />
+            <div className="max-h-[70vh] overflow-auto bg-[#F5FAFC] rounded-2xl p-4 flex flex-col items-center justify-center gap-3">
+              {previewLoadError ? (
+                <div className="text-center py-8 space-y-3">
+                  <p className="text-xs font-bold text-[#718394]">
+                    تعذر عرض المعاينة المباشرة داخل النافذة، يمكنك فتح أو تحميل الملف مباشرة:
+                  </p>
+                  <a
+                    href={previewData.downloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download={previewData.attachment.fileName}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#087F8C] text-white rounded-xl text-xs font-bold"
+                  >
+                    <Download size={14} /> تحميل / فتح الملف
+                  </a>
+                </div>
+              ) : isImageAttachment({ mimeType: previewData.mimeType, fileName: previewData.attachment.fileName }) ? (
+                <img
+                  src={previewData.url}
+                  alt={previewData.attachment.fileName}
+                  onError={() => setPreviewLoadError(true)}
+                  className="max-h-[62vh] rounded-xl object-contain"
+                />
+              ) : isPdfAttachment({ mimeType: previewData.mimeType, fileName: previewData.attachment.fileName }) ? (
+                <object
+                  data={previewData.url}
+                  type="application/pdf"
+                  className="w-full h-[62vh] rounded-xl bg-white"
+                >
+                  <iframe
+                    src={previewData.url}
+                    title={previewData.attachment.fileName}
+                    className="w-full h-[62vh] rounded-xl bg-white"
+                  />
+                </object>
               ) : (
-                <iframe src={previewData.signedUrl} title={previewData.attachment.fileName} className="w-full h-[62vh] rounded-xl bg-white" />
+                <iframe
+                  src={previewData.url}
+                  title={previewData.attachment.fileName}
+                  onError={() => setPreviewLoadError(true)}
+                  className="w-full h-[62vh] rounded-xl bg-white"
+                />
               )}
             </div>
           </div>

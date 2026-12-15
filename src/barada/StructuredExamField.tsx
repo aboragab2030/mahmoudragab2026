@@ -1,14 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Plus, Search, X } from 'lucide-react';
+import { Check, Eye, Plus, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   addCustomFieldValue,
+  applyEyeTagToFieldValue,
+  EMR_HISTORY_EYE_OPTIONS,
   filterFieldOptions,
   isFieldOptionSelected,
   normalizeFieldTokenKey,
   parseFieldValues,
   removeFieldValue,
+  setEyeTagOnFieldItem,
+  stripEyeTagFromFieldValue,
   toggleFieldValue,
+  toggleFieldValueWithEye,
 } from './emrStructuredFieldUtils';
 
 interface StructuredExamFieldProps {
@@ -19,6 +24,7 @@ interface StructuredExamFieldProps {
   placeholder?: string;
   searchPlaceholder?: string;
   selectionMode?: 'multiple' | 'single';
+  enableEyeSelector?: boolean;
   onChange: (nextValue: string) => void;
   className?: string;
 }
@@ -31,11 +37,13 @@ export function StructuredExamField({
   placeholder = 'أضف معلومة أخرى في نفس الخانة...',
   searchPlaceholder,
   selectionMode = 'multiple',
+  enableEyeSelector = false,
   onChange,
   className = '',
 }: StructuredExamFieldProps) {
   const [customDraft, setCustomDraft] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedEyeTag, setSelectedEyeTag] = useState<string>('');
 
   const parsedValues = useMemo(() => {
     if (selectionMode === 'single') {
@@ -57,28 +65,34 @@ export function StructuredExamField({
 
   // Any value stored in this exact field that is NOT one of the static presets
   const customOnlyValues = useMemo(
-    () => parsedValues.filter((item) => !optionKeySet.has(normalizeFieldTokenKey(item))),
-    [parsedValues, optionKeySet],
+    () =>
+      enableEyeSelector
+        ? parsedValues
+        : parsedValues.filter((item) => !optionKeySet.has(normalizeFieldTokenKey(item))),
+    [parsedValues, optionKeySet, enableEyeSelector],
   );
 
   const commitCustomInput = (explicitAction: boolean) => {
     const trimmed = customDraft.trim().replace(/\s+/g, ' ');
     if (!trimmed) return;
+    const targetText = enableEyeSelector
+      ? applyEyeTagToFieldValue(trimmed, selectedEyeTag)
+      : trimmed;
 
     if (selectionMode === 'single') {
-      if (normalizeFieldTokenKey(trimmed) === normalizeFieldTokenKey(value || '')) {
+      if (normalizeFieldTokenKey(targetText) === normalizeFieldTokenKey(value || '')) {
         if (explicitAction) {
           toast.info('هذه المعلومة مضافة بالفعل في نفس الخانة');
         }
         setCustomDraft('');
         return;
       }
-      onChange(trimmed);
+      onChange(targetText);
       setCustomDraft('');
       return;
     }
 
-    const { nextValue, added, duplicates } = addCustomFieldValue(value, trimmed);
+    const { nextValue, added, duplicates } = addCustomFieldValue(value, targetText);
     if (added.length > 0) {
       onChange(nextValue);
     } else if (explicitAction && duplicates.length > 0) {
@@ -89,10 +103,17 @@ export function StructuredExamField({
 
   const handleToggleOption = (option: string) => {
     if (disabled) return;
+    const formattedOption = enableEyeSelector
+      ? applyEyeTagToFieldValue(option, selectedEyeTag)
+      : option.trim();
     if (selectionMode === 'single') {
       const selected =
-        normalizeFieldTokenKey(value || '') === normalizeFieldTokenKey(option);
-      onChange(selected ? '' : option.trim());
+        normalizeFieldTokenKey(value || '') === normalizeFieldTokenKey(formattedOption);
+      onChange(selected ? '' : formattedOption);
+      return;
+    }
+    if (enableEyeSelector) {
+      onChange(toggleFieldValueWithEye(value, option, selectedEyeTag));
       return;
     }
     onChange(toggleFieldValue(value, option));
@@ -110,6 +131,33 @@ export function StructuredExamField({
           </span>
         )}
       </div>
+
+      {/* Optional Eye Laterality Selector (for ocular surgeries, trauma, chronic eye conditions & medications) */}
+      {enableEyeSelector && !disabled && (
+        <div className="flex flex-wrap items-center gap-1 bg-[#F5FAFC] border border-[#DFEAF0] rounded-lg px-2 py-1">
+          <span className="text-[10px] font-black text-[#718394] flex items-center gap-1 ml-1">
+            <Eye size={11} className="text-[#087F8C]" /> تحديد العين:
+          </span>
+          {EMR_HISTORY_EYE_OPTIONS.map((eyeOpt) => {
+            const active = normalizeFieldTokenKey(selectedEyeTag) === normalizeFieldTokenKey(eyeOpt.value);
+            return (
+              <button
+                key={eyeOpt.shortLabel}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedEyeTag(eyeOpt.value)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-black border transition ${
+                  active
+                    ? 'bg-[#087F8C] text-white border-[#087F8C]'
+                    : 'bg-white text-[#172B3A] border-[#DFEAF0] hover:border-[#087F8C]'
+                }`}
+              >
+                {eyeOpt.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Inline search inside this field's choices */}
       {!disabled && (
@@ -147,10 +195,19 @@ export function StructuredExamField({
           </div>
         ) : (
           filteredOptions.map((option) => {
+            const targetOption = enableEyeSelector
+              ? applyEyeTagToFieldValue(option, selectedEyeTag)
+              : option;
             const selected =
               selectionMode === 'single'
-                ? normalizeFieldTokenKey(value || '') === normalizeFieldTokenKey(option)
-                : isFieldOptionSelected(value, option);
+                ? normalizeFieldTokenKey(value || '') === normalizeFieldTokenKey(targetOption)
+                : isFieldOptionSelected(value, targetOption) ||
+                  (enableEyeSelector &&
+                    parsedValues.some(
+                      (pv) =>
+                        normalizeFieldTokenKey(stripEyeTagFromFieldValue(pv).baseText) ===
+                        normalizeFieldTokenKey(option),
+                    ));
             return (
               <button
                 key={option}
@@ -172,33 +229,70 @@ export function StructuredExamField({
         )}
       </div>
 
-      {/* Inline custom / legacy items stored in this same field */}
+      {/* Inline selected/custom items stored in this same field */}
       {customOnlyValues.length > 0 && (
         <div className="flex flex-wrap gap-1 pt-0.5">
-          {customOnlyValues.map((item) => (
-            <span
-              key={item}
-              className="inline-flex items-center gap-1 bg-[#E8F7F9] text-[#087F8C] border border-[#087F8C]/30 px-2 py-0.5 rounded-lg text-[11px] font-bold"
-            >
-              <span>{item}</span>
-              {!disabled && (
-                <button
-                  type="button"
-                  aria-label={`حذف ${item}`}
-                  onClick={() => {
-                    if (selectionMode === 'single') {
-                      onChange('');
-                    } else {
-                      onChange(removeFieldValue(value, item));
-                    }
-                  }}
-                  className="text-[#087F8C] hover:text-red-600 transition"
-                >
-                  <X size={11} />
-                </button>
-              )}
-            </span>
-          ))}
+          {customOnlyValues.map((item) => {
+            const { baseText, eyeTag } = stripEyeTagFromFieldValue(item);
+            const showEyeControls =
+              enableEyeSelector &&
+              !disabled &&
+              normalizeFieldTokenKey(baseText) !== normalizeFieldTokenKey('لا يوجد');
+            return (
+              <span
+                key={item}
+                className="inline-flex flex-wrap items-center gap-1 bg-[#E8F7F9] text-[#087F8C] border border-[#087F8C]/30 px-2 py-0.5 rounded-lg text-[11px] font-bold"
+              >
+                <span>{baseText}</span>
+                {eyeTag && (
+                  <span className="px-1.5 py-0.2 bg-[#087F8C] text-white rounded-md text-[10px] font-black">
+                    {eyeTag}
+                  </span>
+                )}
+                {showEyeControls && (
+                  <span className="inline-flex items-center gap-0.5 mr-0.5">
+                    {(['العين اليمنى (OD)', 'العين اليسرى (OS)', 'العينين (OU)'] as const).map(
+                      (tagVal) => {
+                        const short = tagVal.includes('(OD)') ? 'OD' : tagVal.includes('(OS)') ? 'OS' : 'OU';
+                        const isCurrent = normalizeFieldTokenKey(eyeTag) === normalizeFieldTokenKey(tagVal);
+                        return (
+                          <button
+                            key={short}
+                            type="button"
+                            title={`تحديد ${tagVal}`}
+                            onClick={() => onChange(setEyeTagOnFieldItem(value, item, tagVal))}
+                            className={`px-1 py-0.2 rounded-sm text-[9px] font-black border transition ${
+                              isCurrent
+                                ? 'bg-[#172B3A] text-white border-[#172B3A]'
+                                : 'bg-white text-[#172B3A] border-[#DFEAF0] hover:border-[#087F8C]'
+                            }`}
+                          >
+                            {short}
+                          </button>
+                        );
+                      },
+                    )}
+                  </span>
+                )}
+                {!disabled && (
+                  <button
+                    type="button"
+                    aria-label={`حذف ${item}`}
+                    onClick={() => {
+                      if (selectionMode === 'single') {
+                        onChange('');
+                      } else {
+                        onChange(removeFieldValue(value, item));
+                      }
+                    }}
+                    className="text-[#087F8C] hover:text-red-600 transition"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </span>
+            );
+          })}
         </div>
       )}
 
@@ -236,3 +330,4 @@ export function StructuredExamField({
     </div>
   );
 }
+

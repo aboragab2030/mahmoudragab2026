@@ -14,6 +14,8 @@ export type SidebarSeenTimestamps = Record<AlertableSidebarSection, number>;
 
 export type SidebarSectionAlertFlags = Record<AlertableSidebarSection, boolean>;
 
+export type SidebarSectionUnreadCounts = Record<AlertableSidebarSection, number>;
+
 const STORAGE_PREFIX = 'barada_sidebar_seen_v1_';
 
 export const getLatestRecordTimestamp = (rows: Array<Record<string, unknown>> | undefined): number => {
@@ -28,6 +30,23 @@ export const getLatestRecordTimestamp = (rows: Array<Record<string, unknown>> | 
     }
   }
   return maxMs;
+};
+
+export const countRecordsAfterTimestamp = (
+  rows: Array<Record<string, unknown>> | undefined,
+  sinceMs: number,
+): number => {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  let count = 0;
+  for (const row of rows) {
+    const raw = row?.created_at ?? row?.createdAt;
+    if (!raw) continue;
+    const ms = Date.parse(String(raw));
+    if (Number.isFinite(ms) && ms > sinceMs) {
+      count += 1;
+    }
+  }
+  return count;
 };
 
 export const computeLatestActivityTimestamps = (params: {
@@ -93,6 +112,48 @@ export const computeSidebarSectionAlerts = (
   };
 };
 
+export const computeSidebarSectionUnreadCounts = (
+  data: {
+    bookings?: Array<Record<string, unknown>>;
+    payments?: Array<Record<string, unknown>>;
+    patientEvaluations?: Array<Record<string, unknown>>;
+    complaints?: Array<Record<string, unknown>>;
+  },
+  seen: SidebarSeenTimestamps | null,
+  activeTab: string,
+): SidebarSectionUnreadCounts => {
+  if (!seen) {
+    return {
+      overview: 0,
+      reminders: 0,
+      payments: 0,
+      'general-evaluation': 0,
+    };
+  }
+  return {
+    overview:
+      activeTab === 'overview'
+        ? 0
+        : countRecordsAfterTimestamp(data.bookings, seen.overview) +
+          countRecordsAfterTimestamp(data.payments, seen.overview) +
+          countRecordsAfterTimestamp(data.patientEvaluations, seen.overview) +
+          countRecordsAfterTimestamp(data.complaints, seen.overview),
+    reminders:
+      activeTab === 'reminders'
+        ? 0
+        : countRecordsAfterTimestamp(data.bookings, seen.reminders),
+    payments:
+      activeTab === 'payments'
+        ? 0
+        : countRecordsAfterTimestamp(data.payments, seen.payments),
+    'general-evaluation':
+      activeTab === 'general-evaluation'
+        ? 0
+        : countRecordsAfterTimestamp(data.patientEvaluations, seen['general-evaluation']) +
+          countRecordsAfterTimestamp(data.complaints, seen['general-evaluation']),
+  };
+};
+
 export const readStoredSidebarSeen = (userKey: string): SidebarSeenTimestamps | null => {
   if (!userKey) return null;
   try {
@@ -126,3 +187,11 @@ export const SIDEBAR_ALERT_CLASSES: Record<AlertableSidebarSection, string> = {
   payments: 'bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100',
   'general-evaluation': 'bg-purple-50 text-purple-800 border border-purple-300 hover:bg-purple-100',
 };
+
+export const SIDEBAR_BADGE_CLASSES: Record<AlertableSidebarSection, string> = {
+  overview: 'bg-amber-600 text-white',
+  reminders: 'bg-sky-600 text-white',
+  payments: 'bg-emerald-600 text-white',
+  'general-evaluation': 'bg-purple-600 text-white',
+};
+

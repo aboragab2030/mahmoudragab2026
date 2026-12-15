@@ -7,6 +7,18 @@ const CAIRO_TZ = 'Africa/Cairo';
 export const cairoTodayStr = (now: Date = new Date()): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: CAIRO_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 
+/** Start of the current hour in Cairo as minutes from midnight (e.g., 16:27 -> 960). */
+export const cairoCurrentHourStartMinutes = (now: Date = new Date()): number => {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: CAIRO_TZ,
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const hourRaw = Number(parts.find(p => p.type === 'hour')?.value ?? '0');
+  const hour = Number.isFinite(hourRaw) ? (hourRaw === 24 ? 0 : hourRaw) : 0;
+  return hour * 60;
+};
+
 /** Adds whole days to a YYYY-MM-DD string (month/year boundaries handled). */
 export const addDaysStr = (dateStr: string, days: number): string => {
   const [y, m, d] = dateStr.split('-').map(Number);

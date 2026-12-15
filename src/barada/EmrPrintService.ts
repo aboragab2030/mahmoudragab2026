@@ -311,21 +311,26 @@ function encounterSectionsHtml(encounter: EmrEncounter, bundle: EmrPatientBundle
     for (const rx of rxs) {
       if (rx.status === 'draft') {
         html += draftWarningBannerHtml(`الروشتة رقم ${rx.prescriptionNumber}`);
+      } else if (rx.status === 'cancelled') {
+        html += draftWarningBannerHtml(`الروشتة رقم ${rx.prescriptionNumber} (ملغاة)`);
       }
-      html += `<table><thead><tr><th>الدواء والتركيز</th><th>المسار/العين</th><th>الجرعة والتكرار والمدة</th><th>الكمية والتدريج</th><th>ملاحظات وتعليمات</th></tr></thead><tbody>`;
+      html += `<table><thead><tr><th>الدواء والشكل الصيدلي والتركيز</th><th>المسار/العين</th><th>الجرعة والتكرار والمدة</th><th>الكمية والفترة والتدريج</th><th>ملاحظات وتعليمات</th></tr></thead><tbody>`;
       html += rx.items
         .map(
           (it) =>
             `<tr>
-              <td><strong>${esc(it.medicationName)}</strong>${it.genericName ? `<br/><small>${esc(it.genericName)}</small>` : ''}${it.concentration ? ` • ${esc(it.concentration)}` : ''}</td>
+              <td><strong>${esc(it.medicationName)}</strong>${it.genericName ? `<br/><small>${esc(it.genericName)}</small>` : ''}${it.dosageForm ? `<br/><small>${esc(it.dosageForm)}</small>` : ''}${it.concentration ? ` • ${esc(it.concentration)}` : ''}</td>
               <td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td>
-              <td>${esc(it.dosage)} • ${esc(it.frequency)} • ${esc(it.duration)}</td>
-              <td>${formatVal(it.quantity)}${it.taperingSchedule ? `<br/><small>تدرج: ${esc(it.taperingSchedule)}</small>` : ''}</td>
+              <td>${formatVal(it.dosage)} • ${formatVal(it.frequency)} • ${formatVal(it.duration)}</td>
+              <td>${formatVal(it.quantity)}${it.startDate || it.endDate ? `<br/><small>${formatVal(it.startDate)} ← ${formatVal(it.endDate)}</small>` : ''}${it.taperingSchedule ? `<br/><small>تدرج: ${esc(it.taperingSchedule)}</small>` : ''}</td>
               <td>${formatVal(it.instructions)}${it.physicianNotes ? `<br/><small>${esc(it.physicianNotes)}</small>` : ''}</td>
             </tr>`,
         )
         .join('');
       html += `</tbody></table>`;
+      if (rx.notes) {
+        html += `<p><small><strong>ملاحظات الروشتة:</strong> ${esc(rx.notes)}</small></p>`;
+      }
     }
   }
 
@@ -364,8 +369,10 @@ export function buildCompleteEmrReportHtml(
         <h3>التاريخ المرضي العام والعيني</h3>
         <p><strong>الأمراض المزمنة:</strong> ${conditionsList.length ? esc(conditionsList.join(' • ')) : 'لا يوجد مسجل'}</p>
         ${h.previousOcularSurgeries ? `<p><strong>عمليات عيون سابقة:</strong> ${esc(h.previousOcularSurgeries)}</p>` : ''}
+        ${h.previousOcularTrauma ? `<p><strong>إصابات عيون سابقة:</strong> ${esc(h.previousOcularTrauma)}</p>` : ''}
         ${h.chronicEyeConditions ? `<p><strong>أمراض عيون مزمنة:</strong> ${esc(h.chronicEyeConditions)}</p>` : ''}
-        ${h.currentSystemicMedications ? `<p><strong>أدوية جهازية حالية:</strong> ${esc(h.currentSystemicMedications)}</p>` : ''}
+        ${h.currentSystemicMedications ? `<p><strong>الأدوية الحالية والسابقة:</strong> ${esc(h.currentSystemicMedications)}</p>` : ''}
+        ${h.currentOcularMedications ? `<p><strong>أدوية عينية:</strong> ${esc(h.currentOcularMedications)}</p>` : ''}
       </div>`
     : '';
 
@@ -409,15 +416,27 @@ export function buildPrescriptionReportHtml(
   mrn: string,
   prescription: EmrPrescription,
 ): { title: string; html: string } {
+  const statusLabel =
+    prescription.status === 'cancelled'
+      ? 'ملغاة'
+      : prescription.status === 'issued' && prescription.doctorReviewed
+        ? 'معتمدة ومصدرة'
+        : 'مسودة';
   return {
     title: `روشتة طبية رقم ${prescription.prescriptionNumber}`,
     html: `
-      ${prescription.status === 'draft' || !prescription.doctorReviewed ? draftWarningBannerHtml(`الروشتة رقم ${prescription.prescriptionNumber} غير معتمدة بعد`) : ''}
+      ${
+        prescription.status === 'cancelled'
+          ? draftWarningBannerHtml(`الروشتة رقم ${prescription.prescriptionNumber} في حالة ملغاة`)
+          : prescription.status === 'draft' || !prescription.doctorReviewed
+            ? draftWarningBannerHtml(`الروشتة رقم ${prescription.prescriptionNumber} غير معتمدة بعد`)
+            : ''
+      }
       ${patientHeaderBlock(patient, mrn, [
         ['رقم الروشتة', prescription.prescriptionNumber],
         ['الطبيب', prescription.doctorName || '-'],
         ['تاريخ الإصدار', String(prescription.issuedAt).slice(0, 10)],
-        ['الحالة', prescription.status === 'issued' && prescription.doctorReviewed ? 'معتمدة ومصدرة' : 'مسودة'],
+        ['الحالة', statusLabel],
       ])}
       <h3>العلاج الموصوف (Rx)</h3>
       <table>
@@ -432,9 +451,9 @@ export function buildPrescriptionReportHtml(
                   <td>${idx + 1}</td>
                   <td><strong>${esc(it.medicationName)}</strong>${it.genericName ? `<br/><small>${esc(it.genericName)}</small>` : ''}${it.dosageForm ? `<br/><span>${esc(it.dosageForm)}</span>` : ''}${it.concentration ? ` • <span>${esc(it.concentration)}</span>` : ''}</td>
                   <td>${esc(ROUTE_LABELS[it.eyeRoute] || it.eyeRoute)}</td>
-                  <td>${esc(it.dosage)}</td>
-                  <td>${esc(it.frequency)}</td>
-                  <td>${esc(it.duration)}${it.quantity ? `<br/><small>الكمية: ${esc(it.quantity)}</small>` : ''}${it.startDate || it.endDate ? `<br/><small>${formatVal(it.startDate)} ← ${formatVal(it.endDate)}</small>` : ''}</td>
+                  <td>${formatVal(it.dosage)}</td>
+                  <td>${formatVal(it.frequency)}</td>
+                  <td>${formatVal(it.duration)}${it.quantity ? `<br/><small>الكمية: ${esc(it.quantity)}</small>` : ''}${it.startDate || it.endDate ? `<br/><small>${formatVal(it.startDate)} ← ${formatVal(it.endDate)}</small>` : ''}</td>
                   <td>${formatVal(it.instructions)}${it.taperingSchedule ? `<br/><small>التدريج: ${esc(it.taperingSchedule)}</small>` : ''}${it.physicianNotes ? `<br/><small>ملاحظة: ${esc(it.physicianNotes)}</small>` : ''}</td>
                 </tr>`,
             )

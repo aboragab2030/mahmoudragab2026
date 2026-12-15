@@ -324,7 +324,7 @@ describe('Bookings schedule print report source & payment status', () => {
     expect(label).toBe('تم الدفع (بطاقة بنكية)');
   });
 
-  it('builds complete bookings schedule HTML table with source, payment status, and safe HTML escaping', () => {
+  it('builds complete bookings schedule HTML table with age, source, payment status, and safe HTML escaping', () => {
     const html = buildBookingsScheduleReportHtml(
       [
         {
@@ -333,6 +333,7 @@ describe('Bookings schedule print report source & payment status', () => {
           phone: '01012345678',
           phone2: '01111111111',
           address: 'القاهرة & الجيزة',
+          age: 34,
           doctorName: 'محمد برادة',
           service: 'كشف عيون',
           contractingCompanyId: 10,
@@ -368,6 +369,9 @@ describe('Bookings schedule print report source & payment status', () => {
       ],
     );
 
+    expect(html).toContain('<th>السن</th>');
+    expect(html).toContain('<td>34 سنة</td>');
+    expect(html).toContain('<td>-</td>');
     expect(html).toContain('<th>مصدر الحجز</th>');
     expect(html).toContain('<th>حالة الدفع</th>');
     expect(html).toContain('<td>حجز موظف</td>');

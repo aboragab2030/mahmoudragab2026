@@ -58,6 +58,65 @@ export const ALLOWED_EMR_ATTACHMENT_MIMES = [
 
 export const MAX_EMR_ATTACHMENT_BYTES = 15 * 1024 * 1024; // 15 MB
 
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+export function resolveAttachmentMimeType(
+  rawMimeType?: string | null,
+  fileName?: string | null,
+): string {
+  const cleaned = String(rawMimeType || '')
+    .trim()
+    .toLowerCase()
+    .split(';')[0];
+  if (cleaned === 'image/jpg') return 'image/jpeg';
+  if (cleaned === 'application/x-pdf') return 'application/pdf';
+  if (
+    ALLOWED_EMR_ATTACHMENT_MIMES.includes(
+      cleaned as (typeof ALLOWED_EMR_ATTACHMENT_MIMES)[number],
+    )
+  ) {
+    return cleaned;
+  }
+  const cleanName = String(fileName || '').trim().toLowerCase();
+  const dotIdx = cleanName.lastIndexOf('.');
+  if (dotIdx >= 0) {
+    const ext = cleanName.slice(dotIdx + 1);
+    if (EXTENSION_MIME_MAP[ext]) return EXTENSION_MIME_MAP[ext];
+  }
+  return cleaned || 'application/octet-stream';
+}
+
+export function isImageAttachment(
+  attachment: Pick<EmrAttachment, 'mimeType' | 'fileName'>,
+): boolean {
+  return resolveAttachmentMimeType(attachment.mimeType, attachment.fileName).startsWith('image/');
+}
+
+export function isPdfAttachment(
+  attachment: Pick<EmrAttachment, 'mimeType' | 'fileName'>,
+): boolean {
+  return resolveAttachmentMimeType(attachment.mimeType, attachment.fileName) === 'application/pdf';
+}
+
+export function normalizeAttachmentStoragePath(
+  rawPath: string,
+  bucket = 'emr-attachments',
+): string {
+  const cleanBucket = String(bucket || 'emr-attachments').trim().replace(/^\/+|\/+$/g, '');
+  let cleanPath = String(rawPath || '').trim().replace(/^\/+/, '');
+  if (cleanBucket && cleanPath.startsWith(`${cleanBucket}/`)) {
+    cleanPath = cleanPath.slice(cleanBucket.length + 1);
+  }
+  return cleanPath;
+}
+
 export function calculateSphericalEquivalent(
   sph: number | null | undefined,
   cyl: number | null | undefined,
@@ -654,7 +713,12 @@ export async function loadPatientEmrBundle(
     supabase.from('emr_encounter_procedures' as any).select('*').eq('patient_id', patientId).order('created_at', { ascending: false }),
     supabase.from('emr_followups' as any).select('*').eq('patient_id', patientId).order('scheduled_date', { ascending: false }),
     supabase.from('emr_clinical_note_amendments' as any).select('*').eq('patient_id', patientId).order('amended_at', { ascending: false }),
-    supabase.from('emr_attachments' as any).select('*').eq('patient_id', patientId).eq('is_archived', false).order('created_at', { ascending: false }),
+    supabase
+      .from('emr_attachments' as any)
+      .select('*')
+      .or(`patient_id.eq.${patientId},medical_record_id.eq.${record.id}`)
+      .neq('is_archived', true)
+      .order('created_at', { ascending: false }),
     supabase.from('emr_audit_logs' as any).select('*').eq('patient_id', patientId).order('created_at', { ascending: false }).limit(200),
   ]);
 
@@ -1900,6 +1964,124 @@ export async function deleteDraftPrescription(existing: EmrPrescription, actor: 
   });
 }
 
+export async function updatePrescription(
+  existing: EmrPrescription,
+  input: {
+    doctorName?: string;
+    doctorReviewed?: boolean;
+    status?: EmrPrescription['status'];
+    allergyWarningsAcknowledged: string[];
+    notes?: string;
+    items: EmrPrescriptionItem[];
+  },
+  actor: StaffActor,
+): Promise<EmrPrescription> {
+  if (!input.items || input.items.length === 0) {
+    throw new Error('يجب أن تحتوي الروشتة على صنف دوائي واحد على الأقل');
+  }
+
+  const nextStatus: EmrPrescription['status'] = input.status || existing.status || 'issued';
+  const nextReviewed =
+    input.doctorReviewed !== undefined ? input.doctorReviewed : existing.doctorReviewed;
+  if (nextStatus === 'issued' && !nextReviewed) {
+    throw new Error('يجب تأكيد مراجعة واعتماد الطبيب قبل حفظ الروشتة المعتمدة');
+  }
+
+  const itemPayloads = buildPrescriptionItemPayloads(existing.id, input.items);
+  const { data, error } = await (supabase as any).rpc('update_emr_prescription', {
+    _prescription_id: existing.id,
+    _doctor_name: input.doctorName || existing.doctorName || actor.name || 'طبيب',
+    _doctor_reviewed: nextReviewed,
+    _status: nextStatus,
+    _allergy_warnings_acknowledged: input.allergyWarningsAcknowledged || [],
+    _notes: input.notes?.trim() || null,
+    _items: itemPayloads,
+    _actor_name: actor.name || 'طبيب / موظف',
+  });
+
+  if (error) {
+    const errMsg = String(error.message || '');
+    if (
+      (error.code === 'PGRST202' || error.code === '42883' || errMsg.includes('update_emr_prescription')) &&
+      existing.status === 'draft' &&
+      nextStatus === 'draft'
+    ) {
+      return updateDraftPrescription(
+        existing,
+        {
+          doctorName: input.doctorName,
+          allergyWarningsAcknowledged: input.allergyWarningsAcknowledged,
+          notes: input.notes,
+          items: input.items,
+        },
+        actor,
+      );
+    }
+    throw new Error(error.message || 'تعذر تعديل الروشتة الطبية');
+  }
+
+  const resObj = (data || {}) as { prescription?: Record<string, unknown>; items?: Record<string, unknown>[] };
+  const rxRow = resObj.prescription || {};
+  const mappedItems = Array.isArray(resObj.items)
+    ? resObj.items.map(mapPrescriptionItemRow)
+    : itemPayloads.map((p) => mapPrescriptionItemRow(p as unknown as Record<string, unknown>));
+
+  return {
+    ...existing,
+    prescriptionNumber: String(rxRow.prescription_number || existing.prescriptionNumber),
+    doctorName: rxRow.doctor_name ? String(rxRow.doctor_name) : input.doctorName || existing.doctorName,
+    doctorReviewed:
+      rxRow.doctor_reviewed !== undefined ? Boolean(rxRow.doctor_reviewed) : nextReviewed,
+    allergyWarningsAcknowledged: Array.isArray(rxRow.allergy_warnings_acknowledged)
+      ? (rxRow.allergy_warnings_acknowledged as string[])
+      : input.allergyWarningsAcknowledged,
+    status: (rxRow.status as EmrPrescription['status']) || nextStatus,
+    notes: rxRow.notes ? String(rxRow.notes) : input.notes?.trim() || undefined,
+    issuedAt: rxRow.issued_at ? String(rxRow.issued_at) : existing.issuedAt,
+    items: mappedItems,
+  };
+}
+
+export async function deletePrescription(existing: EmrPrescription, actor: StaffActor): Promise<void> {
+  const { error } = await (supabase as any).rpc('delete_emr_prescription', {
+    _prescription_id: existing.id,
+    _actor_name: actor.name || 'طبيب / موظف',
+  });
+
+  if (error) {
+    const errMsg = String(error.message || '');
+    if (
+      (error.code === 'PGRST202' || error.code === '42883' || errMsg.includes('delete_emr_prescription')) &&
+      existing.status !== 'issued'
+    ) {
+      const { error: itemsDelErr } = await supabase
+        .from('emr_prescription_items' as any)
+        .delete()
+        .eq('prescription_id', existing.id);
+      if (itemsDelErr) throw new Error(itemsDelErr.message || 'تعذر حذف بنود الروشتة');
+
+      const { error: rxDelErr } = await supabase
+        .from('emr_prescriptions' as any)
+        .delete()
+        .eq('id', existing.id);
+      if (rxDelErr) throw new Error(rxDelErr.message || 'تعذر حذف الروشتة');
+
+      await recordEmrAudit({
+        patientId: existing.patientId,
+        medicalRecordId: existing.medicalRecordId,
+        encounterId: existing.encounterId,
+        actor,
+        actionType: 'PRESCRIPTION_DELETED',
+        entityType: 'emr_prescription',
+        entityId: existing.id,
+        previousValues: { prescriptionNumber: existing.prescriptionNumber, status: existing.status },
+      });
+      return;
+    }
+    throw new Error(error.message || 'تعذر حذف الروشتة الطبية');
+  }
+}
+
 export async function finalizeDraftPrescription(
   existing: EmrPrescription,
   doctorReviewed: boolean,
@@ -2286,19 +2468,20 @@ export async function uploadEmrAttachment(
   },
   actor: StaffActor,
 ): Promise<EmrAttachment> {
-  if (!ALLOWED_EMR_ATTACHMENT_MIMES.includes(input.file.type as (typeof ALLOWED_EMR_ATTACHMENT_MIMES)[number])) {
+  const normalizedMime = resolveAttachmentMimeType(input.file.type, input.file.name);
+  if (!ALLOWED_EMR_ATTACHMENT_MIMES.includes(normalizedMime as (typeof ALLOWED_EMR_ATTACHMENT_MIMES)[number])) {
     throw new Error('نوع الملف غير مدعوم. الأنواع المسموحة: PDF, JPG, PNG, WEBP, GIF');
   }
   if (input.file.size <= 0 || input.file.size > MAX_EMR_ATTACHMENT_BYTES) {
     throw new Error('حجم الملف يجب أن يكون أكبر من 0 وألا يتجاوز 15 ميجابايت');
   }
 
-  const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]/g, '_') || `attachment_${Date.now()}`;
   const storagePath = `${input.patientId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
 
   const { error: uploadErr } = await supabase.storage
     .from('emr-attachments')
-    .upload(storagePath, input.file, { contentType: input.file.type, upsert: false });
+    .upload(storagePath, input.file, { contentType: normalizedMime, upsert: false });
   if (uploadErr) {
     throw new Error(uploadErr.message || 'تعذر رفع الملف الطبي إلى المخزن الخاص');
   }
@@ -2315,7 +2498,7 @@ export async function uploadEmrAttachment(
       storage_bucket: 'emr-attachments',
       storage_path: storagePath,
       file_name: input.file.name,
-      mime_type: input.file.type,
+      mime_type: normalizedMime,
       file_size: input.file.size,
       category: input.category,
       eye: input.eye,
@@ -2326,7 +2509,14 @@ export async function uploadEmrAttachment(
     } as any)
     .select()
     .single();
-  if (error || !data) throw new Error(error?.message || 'تعذر حفظ بيانات المرفق الطبي');
+  if (error || !data) {
+    try {
+      await supabase.storage.from('emr-attachments').remove([storagePath]);
+    } catch {
+      // Best-effort cleanup of orphan upload
+    }
+    throw new Error(error?.message || 'تعذر حفظ بيانات المرفق الطبي');
+  }
 
   const mapped = mapAttachmentRow(data as unknown as Record<string, unknown>);
   await recordEmrAudit({
@@ -2346,13 +2536,109 @@ export async function getEmrAttachmentSignedUrl(
   attachment: EmrAttachment,
   expiresInSeconds = 300,
 ): Promise<string> {
+  const bucket = attachment.storageBucket || 'emr-attachments';
+  const cleanPath = normalizeAttachmentStoragePath(attachment.storagePath, bucket);
+  if (!cleanPath || cleanPath.includes('..')) {
+    throw new Error('مسار المرفق الطبي غير صالح');
+  }
   const { data, error } = await supabase.storage
-    .from(attachment.storageBucket || 'emr-attachments')
-    .createSignedUrl(attachment.storagePath, expiresInSeconds);
+    .from(bucket)
+    .createSignedUrl(cleanPath, expiresInSeconds);
   if (error || !data?.signedUrl) {
     throw new Error(error?.message || 'تعذر إنشاء رابط مؤقت آمن لعرض المرفق الطبي');
   }
   return data.signedUrl;
+}
+
+export interface EmrAttachmentPreviewResult {
+  url: string;
+  downloadUrl: string;
+  isObjectUrl: boolean;
+  mimeType: string;
+}
+
+const isRenderableAttachmentUrl = (url?: string | null): url is string =>
+  typeof url === 'string' && /^(https?:\/\/|data:|blob:)/i.test(url.trim());
+
+export async function getEmrAttachmentPreview(
+  attachment: EmrAttachment,
+  expiresInSeconds = 300,
+): Promise<EmrAttachmentPreviewResult> {
+  const bucket = attachment.storageBucket || 'emr-attachments';
+  const cleanPath = normalizeAttachmentStoragePath(attachment.storagePath, bucket);
+  if (!cleanPath || cleanPath.includes('..')) {
+    throw new Error('مسار المرفق الطبي غير صالح');
+  }
+  const resolvedMime = resolveAttachmentMimeType(attachment.mimeType, attachment.fileName);
+  const canCreateObjectUrl =
+    typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
+
+  // Prefer authenticated storage download -> typed same-origin Blob URL
+  // so both images and PDFs render cleanly without iframe/CORS/Content-Disposition blocks.
+  const storageBucket = supabase.storage.from(bucket);
+  let lastErrorMsg = '';
+  if (typeof storageBucket?.download === 'function') {
+    const { data: dlBlob, error: dlErr } = await storageBucket.download(cleanPath);
+    if (!dlErr && dlBlob instanceof Blob) {
+      if (canCreateObjectUrl) {
+        const typedBlob =
+          resolvedMime && dlBlob.type !== resolvedMime
+            ? new Blob([dlBlob], { type: resolvedMime })
+            : dlBlob;
+        const objUrl = URL.createObjectURL(typedBlob);
+        return {
+          url: objUrl,
+          downloadUrl: objUrl,
+          isObjectUrl: true,
+          mimeType: resolvedMime,
+        };
+      }
+    } else if (dlErr?.message) {
+      lastErrorMsg = dlErr.message;
+    }
+  }
+
+  // Fallback to signed URL if download() was unavailable or returned an error
+  const { data: signedData, error: signedErr } = await storageBucket.createSignedUrl(
+    cleanPath,
+    expiresInSeconds,
+  );
+  if (!signedErr && isRenderableAttachmentUrl(signedData?.signedUrl)) {
+    const signedUrl = signedData!.signedUrl.trim();
+    if (/^https?:\/\//i.test(signedUrl) && typeof fetch === 'function' && canCreateObjectUrl) {
+      try {
+        const res = await fetch(signedUrl);
+        if (res.ok) {
+          const fetchedBlob = await res.blob();
+          const typedBlob =
+            resolvedMime && fetchedBlob.type !== resolvedMime
+              ? new Blob([fetchedBlob], { type: resolvedMime })
+              : fetchedBlob;
+          const objUrl = URL.createObjectURL(typedBlob);
+          return {
+            url: objUrl,
+            downloadUrl: objUrl,
+            isObjectUrl: true,
+            mimeType: resolvedMime,
+          };
+        }
+      } catch {
+        // Fall through to direct signedUrl if fetch CORS fails
+      }
+    }
+    return {
+      url: signedUrl,
+      downloadUrl: signedUrl,
+      isObjectUrl: false,
+      mimeType: resolvedMime,
+    };
+  }
+
+  throw new Error(
+    signedErr?.message ||
+      lastErrorMsg ||
+      'تعذر فتح المرفق الطبي أو تحميله من المخزن الخاص',
+  );
 }
 
 export async function archiveEmrAttachment(attachment: EmrAttachment, actor: StaffActor): Promise<void> {
