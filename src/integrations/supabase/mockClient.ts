@@ -477,6 +477,26 @@ const createInitialTables = (): Record<string, Row[]> => ({
   ],
   patient_queue_entries: [],
   patient_queue_journey_events: [],
+  marketing_settings: [
+    {
+      id: 1,
+      default_currency: "EGP",
+      auto_capture_utm: true,
+      default_attribution_window_days: 30,
+      custom_channels: [],
+      updated_by_staff_id: null,
+      updated_by_name: null,
+      updated_at: new Date().toISOString(),
+    },
+  ],
+  marketing_campaigns: [],
+  marketing_campaign_channels: [],
+  marketing_creatives: [],
+  marketing_leads: [],
+  marketing_lead_followups: [],
+  marketing_performance_logs: [],
+  marketing_booking_attributions: [],
+  marketing_audit_logs: [],
 });
 
 const GENERAL_EVALUATION_PERMS_LIST = [
@@ -495,7 +515,7 @@ const GENERAL_EVALUATION_PERMS_LIST = [
 
 function checkMockPermission(
   uid: string,
-  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "queue" | "settings",
+  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "queue" | "marketing" | "settings",
   perm: string,
 ): boolean {
   if (!uid) return false;
@@ -520,6 +540,12 @@ function checkMockPermission(
   if (domain === "queue") {
     if (perm === "*any*") {
       return perms.some((p) => p.startsWith("queue_"));
+    }
+    return perms.includes(perm);
+  }
+  if (domain === "marketing") {
+    if (perm === "*any*") {
+      return perms.some((p) => p.startsWith("marketing_"));
     }
     return perms.includes(perm);
   }
@@ -1175,6 +1201,44 @@ function findMatchingRestoreRowIndex(tableName: string, existingRows: Row[], inc
       const bid = String(incoming.booking_id || "").trim();
       return bid ? existingRows.findIndex((r) => String(r.booking_id || "").trim() === bid) : -1;
     }
+    case "marketing_settings": {
+      return existingRows.findIndex((r) => Number(r.id) === 1 || r.id === incoming.id);
+    }
+    case "marketing_campaigns": {
+      const code = String(incoming.campaign_code || "").trim().toUpperCase();
+      return code ? existingRows.findIndex((r) => String(r.campaign_code || "").trim().toUpperCase() === code) : -1;
+    }
+    case "marketing_campaign_channels": {
+      const cid = String(incoming.campaign_id || "").trim();
+      const ch = String(incoming.channel_key || "").trim();
+      return cid && ch
+        ? existingRows.findIndex((r) => String(r.campaign_id || "").trim() === cid && String(r.channel_key || "").trim() === ch)
+        : -1;
+    }
+    case "marketing_leads": {
+      const cid = String(incoming.campaign_id || "").trim();
+      const np = String(incoming.normalized_phone || "").trim();
+      return cid && np
+        ? existingRows.findIndex((r) => String(r.campaign_id || "").trim() === cid && String(r.normalized_phone || "").trim() === np)
+        : -1;
+    }
+    case "marketing_performance_logs": {
+      const cid = String(incoming.campaign_id || "").trim();
+      const rd = String(incoming.record_date || "").trim();
+      const ch = String(incoming.channel_key || "").trim();
+      return cid && rd && ch
+        ? existingRows.findIndex(
+            (r) =>
+              String(r.campaign_id || "").trim() === cid &&
+              String(r.record_date || "").trim() === rd &&
+              String(r.channel_key || "").trim() === ch,
+          )
+        : -1;
+    }
+    case "marketing_booking_attributions": {
+      const bid = String(incoming.booking_id || "").trim();
+      return bid ? existingRows.findIndex((r) => String(r.booking_id || "").trim() === bid) : -1;
+    }
     default:
       return -1;
   }
@@ -1210,6 +1274,28 @@ function makeQueryBuilder(tableName: string) {
     const rows = getTable(tableName);
 
     if (op === "select") {
+      if (tableName.startsWith("marketing_")) {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid) {
+          return { data: null, error: { code: "42501", message: "permission denied: authentication required" } };
+        }
+        const canSelect =
+          tableName === "marketing_booking_attributions"
+            ? checkMockPermission(uid, "marketing", "*any*") ||
+              tables.user_roles.some((r) => r.user_id === uid && (r.role === "admin" || r.role === "staff"))
+            : tableName === "marketing_leads" || tableName === "marketing_lead_followups"
+              ? checkMockPermission(uid, "marketing", "marketing_view_leads") ||
+                checkMockPermission(uid, "marketing", "marketing_manage_leads") ||
+                checkMockPermission(uid, "marketing", "marketing_manage_lead_followups")
+              : tableName === "marketing_creatives"
+                ? checkMockPermission(uid, "marketing", "marketing_manage_creatives") ||
+                  checkMockPermission(uid, "marketing", "marketing_view_campaigns") ||
+                  checkMockPermission(uid, "marketing", "marketing_view_reports")
+                : checkMockPermission(uid, "marketing", "*any*");
+        if (!canSelect) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية عرض بيانات التسويق" } };
+        }
+      }
       let result = rows.filter((r) => filters.every((fn) => fn(r)));
       const total = result.length;
       if (orderBys.length > 0) {
@@ -1406,6 +1492,125 @@ function makeQueryBuilder(tableName: string) {
         const uid = getActiveMockSession()?.user?.id || "";
         if (uid && !checkMockPermission(uid, "queue", "*any*")) {
           return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل رحلة المريض" } };
+        }
+      }
+
+      if (tableName === "marketing_settings") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_settings")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إدارة إعدادات التسويق" } };
+        }
+      }
+
+      if (tableName === "marketing_campaigns") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "marketing", "marketing_create_campaigns")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنشاء الحملات التسويقية" } };
+        }
+        for (const item of items) {
+          const code = String(item.campaign_code || "").trim().toUpperCase();
+          if (!code) return { data: null, error: { code: "23514", message: "رمز الحملة مطلوب" } };
+          if (rows.some((r) => String(r.campaign_code || "").trim().toUpperCase() === code)) {
+            return { data: null, error: { code: "23505", message: "يوجد حملة مسجلة مسبقاً بنفس الرمز المرجعي" } };
+          }
+        }
+      }
+
+      if (tableName === "marketing_campaign_channels") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (
+          !uid ||
+          (!checkMockPermission(uid, "marketing", "marketing_create_campaigns") &&
+            !checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+            !checkMockPermission(uid, "marketing", "marketing_manage_budgets"))
+        ) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل قنوات الحملة" } };
+        }
+        for (const item of items) {
+          if (
+            rows.some(
+              (r) =>
+                String(r.campaign_id || "") === String(item.campaign_id || "") &&
+                String(r.channel_key || "") === String(item.channel_key || ""),
+            )
+          ) {
+            return { data: null, error: { code: "23505", message: "القناة مضافة مسبقاً لهذه الحملة" } };
+          }
+        }
+      }
+
+      if (tableName === "marketing_creatives") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_creatives")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إدارة المحتوى الإعلاني" } };
+        }
+      }
+
+      if (tableName === "marketing_leads") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_leads")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إضافة أو إدارة العملاء المحتملين" } };
+        }
+        for (const item of items) {
+          const cid = String(item.campaign_id || "").trim();
+          const np = String(item.normalized_phone || "").trim();
+          if (cid && np && rows.some((r) => String(r.campaign_id || "") === cid && String(r.normalized_phone || "") === np)) {
+            return { data: null, error: { code: "23505", message: "العميل المحتمل مسجل مسبقاً في نفس الحملة بنفس رقم الهاتف" } };
+          }
+        }
+      }
+
+      if (tableName === "marketing_lead_followups") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (
+          !uid ||
+          (!checkMockPermission(uid, "marketing", "marketing_manage_leads") &&
+            !checkMockPermission(uid, "marketing", "marketing_manage_lead_followups"))
+        ) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل متابعات العملاء المحتملين" } };
+        }
+      }
+
+      if (tableName === "marketing_performance_logs") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (
+          !uid ||
+          (!checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+            !checkMockPermission(uid, "marketing", "marketing_manage_budgets") &&
+            !checkMockPermission(uid, "marketing", "marketing_view_reports"))
+        ) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل نتائج الحملة" } };
+        }
+        for (const item of items) {
+          if (
+            rows.some(
+              (r) =>
+                String(r.campaign_id || "") === String(item.campaign_id || "") &&
+                String(r.record_date || "") === String(item.record_date || "") &&
+                String(r.channel_key || "") === String(item.channel_key || ""),
+            )
+          ) {
+            return { data: null, error: { code: "23505", message: "يوجد سجل نتائج مسبق لنفس الحملة والتاريخ والقناة" } };
+          }
+        }
+      }
+
+      if (tableName === "marketing_booking_attributions") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid) {
+          return { data: null, error: { code: "42501", message: "permission denied" } };
+        }
+        for (const item of items) {
+          if (item.booking_id && rows.some((r) => String(r.booking_id || "") === String(item.booking_id))) {
+            return { data: null, error: { code: "23505", message: "تم ربط هذا الحجز بحملة تسويقية مسبقاً" } };
+          }
+        }
+      }
+
+      if (tableName === "marketing_audit_logs") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid || !checkMockPermission(uid, "marketing", "*any*")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل سجل التدقيق التسويقي" } };
         }
       }
 
@@ -1611,6 +1816,61 @@ function makeQueryBuilder(tableName: string) {
               }
             }
           }
+          if (tableName === "marketing_audit_logs") {
+            return { data: null, error: { code: "P0001", message: "سجل التدقيق التسويقي غير قابل للتعديل أو الحذف" } };
+          }
+          if (tableName === "marketing_settings") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_settings")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل إعدادات التسويق" } };
+            }
+          }
+          if (tableName === "marketing_campaigns") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_manage_budgets") &&
+                !checkMockPermission(uid, "marketing", "marketing_delete_archive_campaigns"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل الحملات التسويقية" } };
+            }
+            const code = String(nextRow.campaign_code || "").trim().toUpperCase();
+            if (rows.some((r, idx) => idx !== i && String(r.campaign_code || "").trim().toUpperCase() === code)) {
+              return { data: null, error: { code: "23505", message: "يوجد حملة مسجلة مسبقاً بنفس الرمز المرجعي" } };
+            }
+          }
+          if (tableName === "marketing_creatives") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_creatives")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل المحتوى الإعلاني" } };
+            }
+          }
+          if (tableName === "marketing_leads") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_manage_leads") &&
+                !checkMockPermission(uid, "marketing", "marketing_manage_lead_followups"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل بيانات العملاء المحتملين" } };
+            }
+            const cid = String(nextRow.campaign_id || "").trim();
+            const np = String(nextRow.normalized_phone || "").trim();
+            if (cid && np && rows.some((r, idx) => idx !== i && String(r.campaign_id || "") === cid && String(r.normalized_phone || "") === np)) {
+              return { data: null, error: { code: "23505", message: "العميل المحتمل مسجل مسبقاً في نفس الحملة بنفس رقم الهاتف" } };
+            }
+          }
+          if (tableName === "marketing_performance_logs") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_manage_budgets"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل نتائج الحملة" } };
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
           if (tableName === "bookings") {
@@ -1674,6 +1934,32 @@ function makeQueryBuilder(tableName: string) {
           }
           if (tableName === "patient_queue_journey_events" || tableName === "patient_queue_entries") {
             return { data: null, error: { code: "42501", message: "حذف سجلات انتظار المرضى أو الرحلة غير مسموح حفاظاً على سلامة التوثيق" } };
+          }
+          if (tableName === "marketing_audit_logs") {
+            return { data: null, error: { code: "P0001", message: "سجل التدقيق التسويقي غير قابل للتعديل أو الحذف" } };
+          }
+          if (tableName === "marketing_campaigns" || tableName === "marketing_leads") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "marketing", "marketing_delete_archive_campaigns")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية الحذف في قسم التسويق" } };
+            }
+          }
+          if (tableName === "marketing_creatives") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_creatives")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف المحتوى الإعلاني" } };
+            }
+          }
+          if (tableName === "marketing_campaign_channels") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_create_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_manage_budgets"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل قنوات الحملة" } };
+            }
           }
           removed.push(r);
         } else {
@@ -4231,6 +4517,79 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           persistMockTables();
           return { data: updated, error: null };
         }
+        case "resolve_public_campaign_attribution": {
+          const rawRef = String(params._campaign_ref || "").trim();
+          if (!rawRef) return { data: [], error: null };
+          const matched = tables.marketing_campaigns.find(
+            (mc) =>
+              mc.is_archived !== true &&
+              (mc.status === "مخططة" || mc.status === "نشطة") &&
+              (String(mc.campaign_code || "").trim().toUpperCase() === rawRef.toUpperCase() ||
+                String(mc.tracking_slug || "").trim().toLowerCase() === rawRef.toLowerCase()),
+          );
+          if (!matched) return { data: [], error: null };
+          return {
+            data: [
+              {
+                id: matched.id,
+                campaign_name: matched.campaign_name,
+                campaign_code: matched.campaign_code,
+              },
+            ],
+            error: null,
+          };
+        }
+        case "record_booking_marketing_attribution": {
+          const bookingId = String(params._booking_id || "").trim();
+          if (!bookingId) return { data: null, error: null };
+          if (!tables.bookings.some((b) => String(b.id) === bookingId)) {
+            return { data: null, error: null };
+          }
+          if (tables.marketing_booking_attributions.some((a) => String(a.booking_id) === bookingId)) {
+            return { data: null, error: null };
+          }
+          let campaignId = params._campaign_id ? String(params._campaign_id) : null;
+          const ref = String(params._campaign_ref || params._utm_campaign || "").trim() || null;
+          if (!campaignId && ref) {
+            const matched = tables.marketing_campaigns.find(
+              (mc) =>
+                String(mc.campaign_code || "").trim().toUpperCase() === ref.toUpperCase() ||
+                String(mc.tracking_slug || "").trim().toLowerCase() === ref.toLowerCase(),
+            );
+            if (matched) campaignId = String(matched.id);
+          }
+          const channel = String(params._marketing_channel || params._utm_source || "").trim() || null;
+          const utmSource = String(params._utm_source || "").trim() || null;
+          if (!campaignId && !ref && !utmSource && !channel) {
+            return { data: null, error: null };
+          }
+          const uid = getActiveMockSession()?.user?.id || null;
+          const actorProfile = uid ? tables.profiles.find((p) => p.user_id === uid) : null;
+          const attrId = crypto.randomUUID();
+          const sourceVal = String(params._attribution_source || "utm_link");
+          const validSource = ["utm_link", "campaign_ref", "manual_staff", "lead_conversion"].includes(sourceVal)
+            ? sourceVal
+            : "utm_link";
+          tables.marketing_booking_attributions.push({
+            id: attrId,
+            booking_id: bookingId,
+            campaign_id: campaignId,
+            lead_id: params._lead_id ? String(params._lead_id) : null,
+            campaign_ref: ref,
+            marketing_channel: channel,
+            utm_source: utmSource,
+            utm_medium: String(params._utm_medium || "").trim() || null,
+            utm_campaign: String(params._utm_campaign || "").trim() || null,
+            utm_content: String(params._utm_content || "").trim() || null,
+            utm_term: String(params._utm_term || "").trim() || null,
+            attribution_source: validSource,
+            attributed_by_staff_id: uid,
+            attributed_by_name: actorProfile ? String(actorProfile.name || "") : null,
+            created_at: new Date().toISOString(),
+          });
+          persistMockTables();
+          return { data: attrId, error: null };
+        }
         case "backup_export": {
           const exportedTables: Record<string, Row[]> = {};
           for (const [tableName, rows] of Object.entries(tables)) {
@@ -4602,6 +4961,12 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             if (bucketId === "emr-attachments") {
               const uid = getActiveMockSession()?.user?.id || "";
               if (uid && !checkMockPermission(uid, "emr", "emr_manage_attachments")) {
+                return { data: null, error: { message: "Permission denied" } };
+              }
+            }
+            if (bucketId === "marketing-assets") {
+              const uid = getActiveMockSession()?.user?.id || "";
+              if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_creatives")) {
                 return { data: null, error: { message: "Permission denied" } };
               }
             }

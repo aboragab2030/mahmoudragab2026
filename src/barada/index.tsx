@@ -90,6 +90,13 @@ import { PublicEvaluationView } from './PublicEvaluationView';
 import { GeneralEvaluationHub } from './GeneralEvaluationHub';
 import { EmrHub, type EmrDeepLinkContext } from './EmrHub';
 import { PatientQueueHub } from './PatientQueueHub';
+import { MarketingHub } from './MarketingHub';
+import {
+  linkMarketingLeadToBookingAndPatient,
+  parseAttributionFromSearchParams,
+  recordBookingMarketingAttribution,
+} from './marketingService';
+import type { MarketingCampaignRecord, MarketingLeadRecord } from './marketingTypes';
 import { ClinicGoogleMapModal } from '@/components/ClinicGoogleMapModal';
 import { LocationsSettingsPanel } from './LocationsSettingsPanel';
 import {
@@ -2495,6 +2502,8 @@ const AdminPanel = ({
   const [bookingStaffFilter, setBookingStaffFilter] = useState<string>('');
   const [isStaffBookingOpen, setIsStaffBookingOpen] = useState(false);
   const [staffBookingPrefillPatient, setStaffBookingPrefillPatient] = useState<PatientRecord | null>(null);
+  const [staffBookingPrefillLead, setStaffBookingPrefillLead] = useState<MarketingLeadRecord | null>(null);
+  const [marketingCampaignsCache, setMarketingCampaignsCache] = useState<MarketingCampaignRecord[]>([]);
   const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
   const [patientModalMode, setPatientModalMode] = useState<'list' | 'profile'>('list');
   const [selectedPatientForProfile, setSelectedPatientForProfile] = useState<PatientRecord | null>(null);
@@ -3460,6 +3469,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     {canAccessSection(currentUser, 'contact-logs') && (<button onClick={() => { setActiveTab('contact-logs'); if (contactLogs.length === 0) fetchContactLogs(); }} className={tabClass('contact-logs')}><History size={18} /> سجل الاتصالات</button>)}
                     <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
                     {canAccessSection(currentUser, 'partners') && (<button onClick={() => setActiveTab('partners')} className={tabClass('partners')}><Building2 size={18} /> {settings.language === 'ar' ? 'شركاء النجاح' : 'Partners of Success'}</button>)}
+                    {canAccessSection(currentUser, 'marketing') && (<button onClick={() => setActiveTab('marketing')} className={tabClass('marketing')}><Megaphone size={18} /><span>التسويق وإدارة الحملات التسويقية</span></button>)}
                     {canAccessSection(currentUser, 'services') && (<button onClick={() => setActiveTab('services')} className={tabClass('services')}><LayoutTemplate size={18} /> {t.services}</button>)}
                     {canAccessSection(currentUser, 'offers') && (<button onClick={() => setActiveTab('offers')} className={tabClass('offers')}><Tag size={18} /> إدارة العروض</button>)}
                     {canAccessSection(currentUser, 'medical-videos') && (<button onClick={() => setActiveTab('medical-videos')} className={tabClass('medical-videos')}><Video size={18} /> مكتبة الفيديوهات الطبية</button>)}
@@ -3610,25 +3620,31 @@ const handlePrint = (title: string, contentHtml: string) => {
                         )}
                         {hasStaffBookingPermission(currentUser, 'staff_bookings_delete') && (<button onClick={() => setDeletingBookingId(booking.id)} className="p-2 bg-[#F5FAFC] text-[#718394] rounded-lg hover:bg-red-600 hover:text-white transition-all" title="حذف الحجز نهائياً"><Trash2 size={15}/></button>)}</div></td></tr>); })}</tbody></table></div>
 
-                        <StaffBookingModal
-                          isOpen={isStaffBookingOpen}
-                          onClose={() => { setIsStaffBookingOpen(false); setStaffBookingPrefillPatient(null); }}
-                          doctors={doctors}
-                          services={services}
-                          bookings={allBookings}
-                          contractingList={contractingList}
-                          staffMembers={realtimeData.staffMembers}
-                          locations={(realtimeData.locations || []).map(rowToClinicLocation)}
-                          workingHours={settings.workingHours}
-                          currentUser={currentUser}
-                          actor={{ userId: currentUserUuid, name: currentUser.name }}
-                          prefilledPatient={staffBookingPrefillPatient}
-                          inputClass={inputClass}
-                          onSubmitBooking={onCreateStaffBooking}
-                        />
-
+                        <div className="hidden" />
                     </div>
                 )}
+                <StaffBookingModal
+                  isOpen={isStaffBookingOpen}
+                  onClose={() => {
+                    setIsStaffBookingOpen(false);
+                    setStaffBookingPrefillPatient(null);
+                    setStaffBookingPrefillLead(null);
+                  }}
+                  doctors={doctors}
+                  services={services}
+                  bookings={allBookings}
+                  contractingList={contractingList}
+                  staffMembers={realtimeData.staffMembers}
+                  locations={(realtimeData.locations || []).map(rowToClinicLocation)}
+                  workingHours={settings.workingHours}
+                  currentUser={currentUser}
+                  actor={{ userId: currentUserUuid, name: currentUser.name }}
+                  prefilledPatient={staffBookingPrefillPatient}
+                  prefilledLead={staffBookingPrefillLead}
+                  marketingCampaigns={marketingCampaignsCache}
+                  inputClass={inputClass}
+                  onSubmitBooking={onCreateStaffBooking}
+                />
                 <PatientManagementModal
                   isOpen={isPatientModalOpen}
                   initialMode={patientModalMode}
@@ -3682,6 +3698,28 @@ const handlePrint = (title: string, contentHtml: string) => {
                         <div className={cardClass}><h3 className="text-lg font-black text-[#172B3A] mb-5">إدارة صور الواجهة (Slider)</h3><div className="flex flex-col md:flex-row gap-4"><div className="flex-1"><label className="text-xs font-bold text-[#718394] mb-1.5 block">رابط الصورة (URL) أو ارفع من الجهاز</label><div className="flex gap-2"><input type="text" value={newHeroImageUrl} onChange={e => setNewHeroImageUrl(e.target.value)} className={inputClass} placeholder="https://..." /><label className="bg-[#F5FAFC] text-[#172B3A] px-5 py-2 rounded-xl font-bold cursor-pointer hover:bg-white flex items-center gap-2 border border-[#DFEAF0]"><Upload size={18} className="text-[#087F8C]"/><input type="file" onChange={e => handleFileUpload(e, (val) => setNewHeroImageUrl(val))} className="hidden" /></label></div></div><div className="flex items-end"><button onClick={handleAddHeroImage} className="fv-btn-primary px-7 py-3 rounded-xl font-bold">إضافة للواجهة</button></div></div></div>
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">{heroImages.map(img => (<div key={img.id} className="relative group rounded-2xl overflow-hidden shadow-xs h-48 border border-[#DFEAF0]"><img src={img.url} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-[#0B1F35]/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><button onClick={() => handleDeleteHeroImage(img.id)} className="bg-red-600 text-white p-3 rounded-xl hover:scale-110 transition-transform shadow-lg"><Trash2 size={22}/></button></div></div>))}</div>
                     </div>
+                )}
+                {activeTab === 'marketing' && (
+                  <MarketingHub
+                    currentUser={currentUser}
+                    currentUserUuid={currentUserUuid || ''}
+                    currentUserName={currentUser.name}
+                    doctors={doctors.map((d) => ({ id: d.id, name: d.name }))}
+                    services={services.map((s) => ({ id: s.id, title: s.title }))}
+                    locations={(realtimeData.locations || []).map(rowToClinicLocation)}
+                    staffMembers={realtimeData.staffMembers}
+                    allBookings={allBookings}
+                    payments={realtimeData.payments}
+                    cardClass={cardClass}
+                    inputClass={inputClass}
+                    onPrintReport={handlePrint}
+                    onCampaignsUpdated={setMarketingCampaignsCache}
+                    onCreateBookingForLead={({ lead, existingPatient }) => {
+                      setStaffBookingPrefillPatient(existingPatient);
+                      setStaffBookingPrefillLead(lead);
+                      setIsStaffBookingOpen(true);
+                    }}
+                  />
                 )}
                 {activeTab === 'partners' && (
                     <div className="space-y-6 animate-in fade-in duration-300">
@@ -5248,6 +5286,10 @@ const App = () => {
     };
   });
 
+  const marketingAttributionRef = useRef(
+    typeof window !== 'undefined' ? parseAttributionFromSearchParams(window.location.search) : null,
+  );
+
   const [activeSection, setActiveSection] = useState<string>(() => {
     if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
@@ -5652,6 +5694,12 @@ const handleNavigate = (sectionId: string) => {
           .insert([{ ...bookingData, id: newBookingId, cancellation_token: cancellationToken, payment_status: 'pending' } as any]);
           
         if (error) throw error;
+        if (marketingAttributionRef.current) {
+          void recordBookingMarketingAttribution({
+            bookingId: newBookingId,
+            ...marketingAttributionRef.current,
+          });
+        }
         let createdInstapayMeta: Partial<Booking> = {};
         if (data.instapay) {
           const res = await submitInstapay(newBookingId, data.phone, data.instapay);
@@ -5750,6 +5798,24 @@ const handleNavigate = (sectionId: string) => {
         throw new Error('يجب كتابة سبب موثق عند استثناء قيود الحجز.');
       }
       throw new Error(msg || 'تعذر حفظ حجز الموظف');
+    }
+
+    if (payload.marketingCampaignId || payload.marketingChannel || payload.marketingLeadId) {
+      await recordBookingMarketingAttribution({
+        bookingId: newBookingId,
+        campaignId: payload.marketingCampaignId || null,
+        marketingChannel: payload.marketingChannel || null,
+        attributionSource: payload.marketingLeadId ? 'lead_conversion' : 'manual_staff',
+        leadId: payload.marketingLeadId || null,
+      });
+    }
+    if (payload.marketingLeadId) {
+      await linkMarketingLeadToBookingAndPatient(
+        payload.marketingLeadId,
+        newBookingId,
+        payload.patientId || null,
+        { userId: baradaUser?.id || undefined, name: baradaUser?.name || currentUser?.name || 'موظف' },
+      );
     }
 
     if (payload.overrideReason) {

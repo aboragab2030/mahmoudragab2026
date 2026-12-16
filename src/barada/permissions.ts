@@ -4,7 +4,7 @@
 
 export type DashboardSection =
   | 'overview' | 'doctors' | 'bookings' | 'patient-queue' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
-  | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
+  | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'marketing' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
   | 'complaints' | 'general-evaluation' | 'settings' | 'backup' | 'reports' | 'users' | 'paymob-settings';
 
 export const PATIENT_PERMISSIONS: { id: string; label: string; group: string }[] = [
@@ -174,6 +174,22 @@ export const QUEUE_PERMISSIONS: { id: string; label: string; group: string }[] =
   { id: 'queue_manage_settings', label: 'إدارة إعدادات انتظار المرضى', group: 'إدارة انتظار المرضى' },
 ];
 
+export const MARKETING_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'marketing_view_dashboard', label: 'عرض لوحة مؤشرات التسويق', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_view_campaigns', label: 'عرض الحملات التسويقية', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_create_campaigns', label: 'إنشاء حملات تسويقية جديدة', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_edit_campaigns', label: 'تعديل الحملات وحالتها وتسجيل النتائج', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_delete_archive_campaigns', label: 'أرشفة أو حذف الحملات التسويقية', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_manage_budgets', label: 'إدارة الميزانيات والإنفاق الفعلي', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_manage_creatives', label: 'إدارة المحتوى الإعلاني والمرفقات', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_view_leads', label: 'عرض العملاء المحتملين والاستفسارات', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_manage_leads', label: 'إضافة وتعديل العملاء المحتملين وربطهم', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_manage_lead_followups', label: 'تسجيل متابعات العملاء المحتملين', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_view_reports', label: 'عرض تقارير وتحليلات التسويق', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_export_reports', label: 'تصدير وطباعة تقارير التسويق', group: 'إدارة التسويق والحملات التسويقية' },
+  { id: 'marketing_manage_settings', label: 'إدارة إعدادات وقنوات التسويق', group: 'إدارة التسويق والحملات التسويقية' },
+];
+
 export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string }[] = [
   { id: 'view_overview', label: 'نظرة عامة' },
   { id: 'manage_doctors', label: 'إدارة الأطباء' },
@@ -192,6 +208,7 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   ...PATIENT_BILLING_PAYMENT_PERMISSIONS,
   { id: 'view_contact_logs', label: 'سجل الاتصالات والتذكيرات' },
   ...PARTNER_PERMISSIONS,
+  ...MARKETING_PERMISSIONS,
   { id: 'manage_content', label: 'إدارة الخدمات' },
   ...OFFER_PERMISSIONS,
   ...MEDICAL_VIDEO_PERMISSIONS,
@@ -233,6 +250,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
   ],
   'contact-logs': ['view_contact_logs'],
   partners: PARTNER_PERMISSIONS.map(p => p.id),
+  marketing: MARKETING_PERMISSIONS.map(p => p.id),
   services: ['manage_content'],
   offers: OFFER_PERMISSIONS.map(p => p.id),
   'medical-videos': MEDICAL_VIDEO_PERMISSIONS.map(p => p.id),
@@ -248,7 +266,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
 // Side menu order, used to pick the first section a staff member may open.
 export const SECTION_ORDER: DashboardSection[] = [
   'overview', 'doctors', 'bookings', 'patient-queue', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
-  'payments', 'accounting', 'contact-logs', 'partners', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
+  'payments', 'accounting', 'contact-logs', 'partners', 'marketing', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
   'settings', 'backup', 'paymob-settings',
 ];
 
@@ -384,6 +402,25 @@ export function hasAnyQueuePermission(user: PermissionUser): boolean {
   const perms = user.permissions || [];
   return QUEUE_PERMISSIONS.some(p => perms.includes(p.id));
 }
+
+/**
+ * Strict permission check for Marketing & Campaigns Management (التسويق وإدارة الحملات التسويقية).
+ * Never auto-granted by existing permissions.
+ */
+export function hasMarketingPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return perms.includes(perm);
+}
+
+export function hasAnyMarketingPermission(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return MARKETING_PERMISSIONS.some(p => perms.includes(p.id));
+}
+
 
 
 

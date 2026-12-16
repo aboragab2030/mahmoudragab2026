@@ -45,6 +45,7 @@ import {
   type StaffActor,
 } from './patientsService';
 import { hasPatientPermission, hasStaffBookingPermission, type PermissionUser } from './permissions';
+import { MARKETING_CHANNELS_CATALOG, type MarketingCampaignRecord, type MarketingLeadRecord } from './marketingTypes';
 
 export interface StaffAssigneeOption {
   user_id: string;
@@ -81,6 +82,9 @@ export interface StaffBookingSubmitPayload {
   locationAddress?: string;
   locationGovernorate?: string;
   locationCity?: string;
+  marketingCampaignId?: string;
+  marketingChannel?: string;
+  marketingLeadId?: string;
 }
 
 interface StaffBookingModalProps {
@@ -96,6 +100,8 @@ interface StaffBookingModalProps {
   currentUser: PermissionUser;
   actor: StaffActor;
   prefilledPatient?: PatientRecord | null;
+  prefilledLead?: MarketingLeadRecord | null;
+  marketingCampaigns?: MarketingCampaignRecord[];
   inputClass: string;
   onSubmitBooking: (payload: StaffBookingSubmitPayload) => Promise<void>;
 }
@@ -115,6 +121,8 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   currentUser,
   actor,
   prefilledPatient = null,
+  prefilledLead = null,
+  marketingCampaigns = [],
   inputClass,
   onSubmitBooking,
 }) => {
@@ -153,6 +161,8 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
 
   const [allowOverride, setAllowOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const [marketingCampaignId, setMarketingCampaignId] = useState('');
+  const [marketingChannel, setMarketingChannel] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const activeLocations = useMemo(
@@ -180,6 +190,15 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
       setAge(prefilledPatient.age ? String(prefilledPatient.age) : '');
       setGovernorate(prefilledPatient.governorate || '');
       setCenter(prefilledPatient.center || '');
+    } else if (prefilledLead) {
+      setSelectedPatient(null);
+      setRegisterAsNewPatient(canCreatePatient);
+      setPatientName(prefilledLead.fullName || '');
+      setPhone(prefilledLead.phone || '');
+      setPhone2('');
+      setAge('');
+      setGovernorate('');
+      setCenter('');
     } else {
       setSelectedPatient(null);
       setRegisterAsNewPatient(canCreatePatient);
@@ -191,11 +210,14 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
       setCenter('');
     }
     setPatientSearch('');
-    setNotes('');
+    setNotes(prefilledLead?.notes || '');
     const initialLoc = activeLocations.length === 1 ? activeLocations[0] : (activeLocations[0] || null);
     setLocationId(initialLoc?.id || '');
     setDoctorId(doctors[0]?.id || 0);
-    setService(services[0]?.title || '');
+    const matchedSvc = prefilledLead?.interestedService
+      ? services.find((s) => s.title === prefilledLead.interestedService)
+      : undefined;
+    setService(matchedSvc?.title || services[0]?.title || '');
     const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr, true).filter(
       (d) => !initialLoc || isLocationOpenOnDate(initialLoc, d),
     );
@@ -208,7 +230,9 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setAssignedStaffId(actor.userId || '');
     setAllowOverride(false);
     setOverrideReason('');
-  }, [isOpen, prefilledPatient, doctors, services, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
+    setMarketingCampaignId(prefilledLead?.campaignId || '');
+    setMarketingChannel(prefilledLead?.marketingSource || '');
+  }, [isOpen, prefilledPatient, prefilledLead, doctors, services, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedDoctor = useMemo(
     () => doctors.find((d) => d.id === doctorId) || null,
@@ -456,6 +480,9 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         locationAddress: selectedLocation?.address,
         locationGovernorate: selectedLocation?.governorate,
         locationCity: selectedLocation?.city,
+        marketingCampaignId: marketingCampaignId || undefined,
+        marketingChannel: marketingChannel || undefined,
+        marketingLeadId: prefilledLead?.id || undefined,
       });
       onClose();
     } catch (err: unknown) {
@@ -840,6 +867,43 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
               <span className="text-sm font-black text-[#087F8C] fv-num">{expectedFee.toLocaleString()} ج.م</span>
             </div>
           </div>
+
+          {((marketingCampaigns && marketingCampaigns.length > 0) || prefilledLead) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-[#F5FAFC] p-3.5 rounded-2xl border border-[#DFEAF0]">
+              <div>
+                <label className="text-xs font-bold text-[#718394] mb-1 block">الربط بحملة تسويقية (اختياري)</label>
+                <select
+                  value={marketingCampaignId}
+                  onChange={(e) => setMarketingCampaignId(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">بدون حملة تسويقية</option>
+                  {marketingCampaigns
+                    .filter((c) => !c.isArchived)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.campaignName} ({c.campaignCode})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#718394] mb-1 block">المصدر / القناة التسويقية (اختياري)</label>
+                <select
+                  value={marketingChannel}
+                  onChange={(e) => setMarketingChannel(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">غير محدد</option>
+                  {MARKETING_CHANNELS_CATALOG.map((ch) => (
+                    <option key={ch.key} value={ch.key}>
+                      {ch.labelAr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="text-xs font-bold text-[#718394] mb-1 block">ملاحظات الحجز</label>
