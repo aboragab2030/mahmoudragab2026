@@ -23,6 +23,10 @@ import {
   type MarketingLeadRecord,
   type MarketingLeadStatus,
   type MarketingMediaAttachment,
+  type MarketingMessageDraftChannel,
+  type MarketingMessageDraftRecord,
+  type MarketingMessageDraftStatus,
+  type MarketingMessageSegment,
   type MarketingPaymentLike,
   type MarketingPerformanceLogRecord,
   type MarketingQueueEntryLike,
@@ -474,6 +478,30 @@ export async function loadEffectiveCurrency(): Promise<string> {
   return 'EGP';
 }
 
+export function mapMarketingMessageDraftRow(r: Record<string, unknown>): MarketingMessageDraftRecord {
+  return {
+    id: String(r.id || ''),
+    campaignId: r.campaign_id ? String(r.campaign_id) : null,
+    title: String(r.title || ''),
+    channel: (String(r.channel || 'WhatsApp') as MarketingMessageDraftChannel),
+    targetSegment: (String(r.target_segment || 'all_leads') as MarketingMessageSegment),
+    messageBody: String(r.message_body || ''),
+    scheduledAt: r.scheduled_at ? String(r.scheduled_at) : null,
+    status: (String(r.status || 'مسودة') as MarketingMessageDraftStatus),
+    recipientCountEstimate: Math.max(0, Number(r.recipient_count_estimate || 0)),
+    notes: r.notes ? String(r.notes) : null,
+    sentAt: r.sent_at ? String(r.sent_at) : null,
+    sentByStaffId: r.sent_by_staff_id ? String(r.sent_by_staff_id) : null,
+    sentByName: r.sent_by_name ? String(r.sent_by_name) : null,
+    createdByStaffId: r.created_by_staff_id ? String(r.created_by_staff_id) : null,
+    createdByName: r.created_by_name ? String(r.created_by_name) : null,
+    updatedByStaffId: r.updated_by_staff_id ? String(r.updated_by_staff_id) : null,
+    updatedByName: r.updated_by_name ? String(r.updated_by_name) : null,
+    createdAt: String(r.created_at || new Date().toISOString()),
+    updatedAt: String(r.updated_at || new Date().toISOString()),
+  };
+}
+
 export async function loadMarketingWorkspaceData(): Promise<{
   settings: MarketingSettingsRecord;
   campaigns: MarketingCampaignRecord[];
@@ -484,6 +512,7 @@ export async function loadMarketingWorkspaceData(): Promise<{
   performanceLogs: MarketingPerformanceLogRecord[];
   attributions: MarketingBookingAttributionRecord[];
   auditLogs: MarketingAuditLogRecord[];
+  messageDrafts: MarketingMessageDraftRecord[];
   queueEntries: MarketingQueueEntryLike[];
   billingRecords: MarketingBillingLike[];
   effectiveCurrency: string;
@@ -498,6 +527,7 @@ export async function loadMarketingWorkspaceData(): Promise<{
     perfRes,
     attrRes,
     auditRes,
+    draftsRes,
     queueRes,
     billingRes,
     effectiveCurrency,
@@ -511,6 +541,7 @@ export async function loadMarketingWorkspaceData(): Promise<{
     supabase.from('marketing_performance_logs' as never).select('*').order('record_date', { ascending: false }),
     supabase.from('marketing_booking_attributions' as never).select('*').order('created_at', { ascending: false }),
     supabase.from('marketing_audit_logs' as never).select('*').order('occurred_at', { ascending: false }).limit(250),
+    supabase.from('marketing_message_drafts' as never).select('*').order('created_at', { ascending: false }),
     supabase.from('patient_queue_entries' as never).select('booking_id, primary_status, patient_id'),
     supabase.from('patient_billing_records' as never).select('booking_id, paid_amount'),
     loadEffectiveCurrency(),
@@ -538,6 +569,7 @@ export async function loadMarketingWorkspaceData(): Promise<{
     performanceLogs: ((perfRes.data as Record<string, unknown>[] | null) || []).map(mapMarketingPerformanceLogRow),
     attributions: ((attrRes.data as Record<string, unknown>[] | null) || []).map(mapMarketingAttributionRow),
     auditLogs: ((auditRes.data as Record<string, unknown>[] | null) || []).map(mapMarketingAuditRow),
+    messageDrafts: ((draftsRes.data as Record<string, unknown>[] | null) || []).map(mapMarketingMessageDraftRow),
     queueEntries: (queueRes.data as MarketingQueueEntryLike[] | null) || [],
     billingRecords: (billingRes.data as MarketingBillingLike[] | null) || [],
     effectiveCurrency,
@@ -2194,3 +2226,188 @@ export function buildMarketingReportPrintHtml(report: MarketingReportOutput): st
     </div>
   `;
 }
+
+// ---------------------------------------------------------------------------
+// Scheduled Message Drafts (Strictly stored for staff dispatch & scheduling)
+// ---------------------------------------------------------------------------
+export function computeSegmentRecipientCount(
+  leads: MarketingLeadRecord[],
+  segment: MarketingMessageSegment | string,
+  campaignId?: string | null,
+): number {
+  const scoped = campaignId ? leads.filter((l) => l.campaignId === campaignId) : leads;
+  switch (segment) {
+    case 'new_inquiries':
+      return scoped.filter((l) => l.status === 'استفسار جديد' || l.status === 'تم التواصل').length;
+    case 'interested_leads':
+      return scoped.filter((l) => l.status === 'مهتم').length;
+    case 'booked_leads':
+      return scoped.filter(
+        (l) => l.status === 'تم إنشاء حجز' || l.status === 'تحول لمريض' || Boolean(l.linkedBookingId),
+      ).length;
+    case 'campaign_leads':
+      return campaignId ? leads.filter((l) => l.campaignId === campaignId).length : 0;
+    case 'all_leads':
+    default:
+      return scoped.length;
+  }
+}
+
+export function renderMarketingDraftPreview(
+  template: string,
+  context: {
+    patientName?: string;
+    campaignName?: string;
+    serviceName?: string;
+    bookingUrl?: string;
+  },
+): string {
+  return String(template || '')
+    .replace(/\{اسم_المريض\}/g, context.patientName || 'المريض')
+    .replace(/\{اسم_الحملة\}/g, context.campaignName || 'الحملة التسويقية')
+    .replace(/\{الخدمة\}/g, context.serviceName || 'فحص العيون')
+    .replace(/\{رابط_الحجز\}/g, context.bookingUrl || '');
+}
+
+export async function saveMarketingMessageDraft(
+  input: {
+    id?: string;
+    campaignId?: string | null;
+    title: string;
+    channel: MarketingMessageDraftChannel;
+    targetSegment: MarketingMessageSegment;
+    messageBody: string;
+    scheduledAt?: string | null;
+    status: MarketingMessageDraftStatus;
+    recipientCountEstimate?: number;
+    notes?: string | null;
+  },
+  actor: StaffActor,
+): Promise<MarketingMessageDraftRecord> {
+  const title = input.title.trim();
+  const messageBody = input.messageBody.trim();
+  if (!title) throw new Error('عنوان مسودة الرسالة مطلوب');
+  if (!messageBody) throw new Error('نص الرسالة مطلوب');
+  if (input.status === 'مجدولة' && !input.scheduledAt) {
+    throw new Error('يرجى تحديد تاريخ ووقت الجدولة عند اختيار حالة "مجدولة"');
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload = {
+    campaign_id: input.campaignId?.trim() || null,
+    title,
+    channel: input.channel || 'WhatsApp',
+    target_segment: input.targetSegment || 'all_leads',
+    message_body: messageBody,
+    scheduled_at: input.scheduledAt ? new Date(input.scheduledAt).toISOString() : null,
+    status: input.status || 'مسودة',
+    recipient_count_estimate: Math.max(0, Math.round(Number(input.recipientCountEstimate || 0))),
+    notes: input.notes?.trim() || null,
+    sent_at: input.status === 'تم الإرسال يدوياً' ? nowIso : null,
+    sent_by_staff_id: input.status === 'تم الإرسال يدوياً' && isUuidLike(actor.userId) ? actor.userId : null,
+    sent_by_name: input.status === 'تم الإرسال يدوياً' ? actor.name || 'موظف' : null,
+    updated_by_staff_id: isUuidLike(actor.userId) ? actor.userId : null,
+    updated_by_name: actor.name || 'موظف',
+    updated_at: nowIso,
+  };
+
+  const res = (input.id
+    ? await supabase
+        .from('marketing_message_drafts' as never)
+        .update(payload as never)
+        .eq('id', input.id)
+        .select('*')
+        .single()
+    : await supabase
+        .from('marketing_message_drafts' as never)
+        .insert({
+          ...payload,
+          created_by_staff_id: isUuidLike(actor.userId) ? actor.userId : null,
+          created_by_name: actor.name || 'موظف',
+        } as never)
+        .select('*')
+        .single()) as unknown as { data: Record<string, unknown> | null; error: { message?: string } | null };
+
+  if (res.error || !res.data) {
+    throw new Error(res.error?.message || 'تعذر حفظ مسودة الرسالة المجدولة');
+  }
+
+  const saved = mapMarketingMessageDraftRow(res.data);
+  await appendMarketingAuditLog({
+    campaignId: saved.campaignId,
+    entityType: 'marketing_message_draft',
+    entityId: saved.id,
+    actionType: input.id ? 'MESSAGE_DRAFT_UPDATED' : 'MESSAGE_DRAFT_CREATED',
+    summary: `${input.id ? 'تحديث' : 'إنشاء'} مسودة رسالة: ${saved.title} (${saved.channel} • ${saved.status})`,
+    newValues: { title: saved.title, channel: saved.channel, status: saved.status, scheduledAt: saved.scheduledAt },
+    actor,
+  });
+
+  return saved;
+}
+
+export async function updateMarketingMessageDraftStatus(
+  draft: MarketingMessageDraftRecord,
+  nextStatus: MarketingMessageDraftStatus,
+  actor: StaffActor,
+): Promise<MarketingMessageDraftRecord> {
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, unknown> = {
+    status: nextStatus,
+    updated_by_staff_id: isUuidLike(actor.userId) ? actor.userId : null,
+    updated_by_name: actor.name || 'موظف',
+    updated_at: nowIso,
+  };
+  if (nextStatus === 'تم الإرسال يدوياً') {
+    payload.sent_at = nowIso;
+    payload.sent_by_staff_id = isUuidLike(actor.userId) ? actor.userId : null;
+    payload.sent_by_name = actor.name || 'موظف';
+  }
+
+  const res = (await supabase
+    .from('marketing_message_drafts' as never)
+    .update(payload as never)
+    .eq('id', draft.id)
+    .select('*')
+    .single()) as unknown as { data: Record<string, unknown> | null; error: { message?: string } | null };
+  if (res.error || !res.data) {
+    throw new Error(res.error?.message || 'تعذر تحديث حالة مسودة الرسالة');
+  }
+
+  const updated = mapMarketingMessageDraftRow(res.data);
+  await appendMarketingAuditLog({
+    campaignId: draft.campaignId,
+    entityType: 'marketing_message_draft',
+    entityId: draft.id,
+    actionType: 'MESSAGE_DRAFT_STATUS_CHANGED',
+    summary: `تغيير حالة مسودة الرسالة (${draft.title}) من ${draft.status} إلى ${nextStatus}`,
+    previousValues: { status: draft.status },
+    newValues: { status: nextStatus },
+    actor,
+  });
+
+  return updated;
+}
+
+export async function deleteMarketingMessageDraft(
+  draft: MarketingMessageDraftRecord,
+  actor: StaffActor,
+): Promise<void> {
+  const { error } = await supabase
+    .from('marketing_message_drafts' as never)
+    .delete()
+    .eq('id', draft.id);
+  if (error) {
+    throw new Error(error.message || 'تعذر حذف مسودة الرسالة');
+  }
+  await appendMarketingAuditLog({
+    campaignId: draft.campaignId,
+    entityType: 'marketing_message_draft',
+    entityId: draft.id,
+    actionType: 'MESSAGE_DRAFT_DELETED',
+    summary: `حذف مسودة الرسالة: ${draft.title}`,
+    previousValues: { title: draft.title, status: draft.status, channel: draft.channel },
+    actor,
+  });
+}
+

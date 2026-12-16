@@ -65,12 +65,57 @@ export type QueueEventType =
   | 'correction'
   | 'note';
 
+export const QUEUE_PRIORITY_LEVELS = [
+  'normal',
+  'priority',
+  'urgent',
+  'emergency',
+] as const;
+
+export type QueuePriorityLevel = (typeof QUEUE_PRIORITY_LEVELS)[number];
+
+export const QUEUE_PRIORITY_LABELS: Record<QueuePriorityLevel, string> = {
+  normal: 'عادي',
+  priority: 'أولوية (كبار سن / احتياج)',
+  urgent: 'مستعجل',
+  emergency: 'طارئ',
+};
+
+export const QUEUE_PRIORITY_BADGES: Record<QueuePriorityLevel, string> = {
+  normal: 'bg-slate-50 text-slate-600 border-slate-200',
+  priority: 'bg-amber-50 text-amber-800 border-amber-200',
+  urgent: 'bg-orange-50 text-orange-800 border-orange-300',
+  emergency: 'bg-rose-100 text-rose-800 border-rose-300',
+};
+
+export const QUEUE_PRIORITY_WEIGHT: Record<QueuePriorityLevel, number> = {
+  emergency: 0,
+  urgent: 1,
+  priority: 2,
+  normal: 3,
+};
+
+export type QueueSortMode =
+  | 'priority_then_arrival'
+  | 'arrival_then_appointment'
+  | 'appointment_time'
+  | 'queue_number'
+  | 'longest_wait';
+
+export const QUEUE_SORT_LABELS: Record<QueueSortMode, string> = {
+  priority_then_arrival: 'الأولوية الطبية ثم ترتيب الوصول',
+  arrival_then_appointment: 'الحاضرون أولاً ثم ترتيب المواعيد',
+  longest_wait: 'الأطول انتظاراً ثم الأولوية',
+  appointment_time: 'حسب وقت الموعد',
+  queue_number: 'حسب رقم الدور',
+};
+
 export interface QueueSettingsRecord {
   id: number;
   autoSyncTodayBookings: boolean;
   delayThresholdMinutes: number;
   enableOperationalStages: boolean;
-  defaultQueueSort: 'arrival_then_appointment' | 'appointment_time' | 'queue_number';
+  defaultQueueSort: QueueSortMode;
   requireCancelReason: boolean;
   updatedByStaffId?: string;
   updatedByStaffName?: string;
@@ -98,6 +143,8 @@ export interface QueueEntryRecord {
   bookingStatusSnapshot: string;
   primaryStatus: QueuePrimaryStatus;
   currentStage: QueueJourneyStage;
+  priorityLevel?: QueuePriorityLevel;
+  priorityReason?: string;
   isCalled: boolean;
   calledAt?: string;
   calledByStaffId?: string;

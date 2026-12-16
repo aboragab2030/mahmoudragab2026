@@ -152,9 +152,21 @@ export function EmrHub({
   const [recentFollowups, setRecentFollowups] = useState<EmrFollowup[]>([]);
   const [recentInvestigations, setRecentInvestigations] = useState<EmrInvestigation[]>([]);
 
+  // Patients directory filters
+  const [patientGovFilter, setPatientGovFilter] = useState('');
+  const [patientActivityFilter, setPatientActivityFilter] = useState<
+    'all' | 'has_bookings' | 'has_operations' | 'has_national_id'
+  >('all');
+  const [patientSortBy, setPatientSortBy] = useState<'recent' | 'name_asc' | 'file_number'>('recent');
+
   // Worklist filters
+  const [worklistSearch, setWorklistSearch] = useState('');
   const [worklistDoctor, setWorklistDoctor] = useState('');
   const [worklistDate, setWorklistDate] = useState('');
+  const [worklistTypeFilter, setWorklistTypeFilter] = useState<'' | EncounterType>('');
+  const [worklistStatusFilter, setWorklistStatusFilter] = useState<'' | 'draft' | 'finalized' | 'released'>('');
+  const [worklistInvSearch, setWorklistInvSearch] = useState('');
+  const [worklistInvStatusFilter, setWorklistInvStatusFilter] = useState('');
 
   // Catalogs & settings
   const [diagnoses, setDiagnoses] = useState<EmrDiagnosisCatalogItem[]>([]);
@@ -288,17 +300,105 @@ export function EmrHub({
     return map;
   }, [patients]);
 
+  const patientGovernorateOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of patients) {
+      if (p.governorate?.trim()) set.add(p.governorate.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ar'));
+  }, [patients]);
+
   const filteredPatients = useMemo(() => {
-    return searchPatientsInMemory(patients, searchQuery);
-  }, [patients, searchQuery]);
+    let list = searchPatientsInMemory(patients, searchQuery);
+    if (patientGovFilter) {
+      list = list.filter((p) => (p.governorate || '').trim() === patientGovFilter);
+    }
+    if (patientActivityFilter !== 'all') {
+      list = list.filter((p) => {
+        if (patientActivityFilter === 'has_national_id') {
+          return Boolean(p.nationalId?.trim());
+        }
+        if (patientActivityFilter === 'has_bookings') {
+          const normP = normalizePhone(p.phone);
+          return allBookings.some(
+            (b) => b.patientId === p.id || (normP && normalizePhone(b.phone) === normP),
+          );
+        }
+        if (patientActivityFilter === 'has_operations') {
+          return operations.some((o) => operationBelongsToPatient(o, p));
+        }
+        return true;
+      });
+    }
+    if (patientSortBy === 'name_asc') {
+      list = [...list].sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'));
+    } else if (patientSortBy === 'file_number') {
+      list = [...list].sort((a, b) => (a.fileNumber || '').localeCompare(b.fileNumber || '', 'en'));
+    }
+    return list;
+  }, [patients, searchQuery, patientGovFilter, patientActivityFilter, patientSortBy, allBookings, operations]);
 
   const filteredWorklistEncounters = useMemo(() => {
+    const q = worklistSearch.trim().toLowerCase();
     return recentEncounters.filter((enc) => {
       if (worklistDoctor && enc.doctorName !== worklistDoctor) return false;
       if (worklistDate && enc.visitDate !== worklistDate) return false;
+      if (worklistTypeFilter && enc.encounterType !== worklistTypeFilter) return false;
+      if (worklistStatusFilter === 'released' && enc.releaseStatus !== 'released') return false;
+      if (
+        worklistStatusFilter === 'finalized' &&
+        (enc.clinicalNotesStatus !== 'finalized' || enc.releaseStatus === 'released')
+      ) {
+        return false;
+      }
+      if (worklistStatusFilter === 'draft' && enc.clinicalNotesStatus === 'finalized') return false;
+      if (q) {
+        const pat = patientMap.get(enc.patientId);
+        const haystack = [
+          pat?.fullName || '',
+          pat?.fileNumber || '',
+          pat?.phone || '',
+          enc.doctorName || '',
+          enc.chiefComplaint || '',
+          enc.clinicalAssessment || '',
+          ENCOUNTER_TYPE_LABELS[enc.encounterType] || enc.encounterType,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
       return true;
     });
-  }, [recentEncounters, worklistDoctor, worklistDate]);
+  }, [
+    recentEncounters,
+    worklistSearch,
+    worklistDoctor,
+    worklistDate,
+    worklistTypeFilter,
+    worklistStatusFilter,
+    patientMap,
+  ]);
+
+  const filteredWorklistInvestigations = useMemo(() => {
+    const q = worklistInvSearch.trim().toLowerCase();
+    return recentInvestigations.filter((inv) => {
+      if (worklistInvStatusFilter && inv.status !== worklistInvStatusFilter) return false;
+      if (q) {
+        const pat = patientMap.get(inv.patientId);
+        const haystack = [
+          pat?.fullName || '',
+          pat?.fileNumber || '',
+          inv.testName || '',
+          inv.resultText || '',
+          inv.interpretationNotes || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [recentInvestigations, worklistInvSearch, worklistInvStatusFilter, patientMap]);
 
   const openPatientEmr = (patient: PatientRecord, ctx: EmrDeepLinkContext | null = null) => {
     setSelectedPatient(patient);
@@ -801,20 +901,74 @@ export function EmrHub({
         <div className={cardClass}>
           <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
             <div>
-              <h3 className="text-lg font-black text-[#172B3A]">سجل ملفات المرضى الطبية الموحد</h3>
+              <h3 className="text-lg font-black text-[#172B3A]">
+                سجل ملفات المرضى الطبية الموحد ({filteredPatients.length})
+              </h3>
               <p className="text-xs text-[#718394] font-semibold">
                 يتم ربط كل مريض بملف طبي إلكتروني واحد (1:1) يجمع كافة الكشوفات والفحوصات والعمليات.
               </p>
             </div>
-            <div className="relative w-full md:w-80">
-              <Search className="absolute right-3.5 top-3 text-[#718394]" size={18} />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="بحث بالاسم، الهاتف، رقم الملف، الرقم القومي..."
-                className={`${inputClass} pr-10`}
-              />
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative w-full md:w-72">
+                <Search className="absolute right-3.5 top-3 text-[#718394]" size={18} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="بحث بالاسم، الهاتف، رقم الملف، الرقم القومي..."
+                  className={`${inputClass} pr-10`}
+                />
+              </div>
+              {patientGovernorateOptions.length > 0 && (
+                <select
+                  aria-label="تصفية بالمحافظة"
+                  value={patientGovFilter}
+                  onChange={(e) => setPatientGovFilter(e.target.value)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2.5 text-xs font-bold text-[#172B3A]"
+                >
+                  <option value="">كل المحافظات</option>
+                  {patientGovernorateOptions.map((gov) => (
+                    <option key={gov} value={gov}>
+                      {gov}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                aria-label="تصفية بسجل المريض"
+                value={patientActivityFilter}
+                onChange={(e) => setPatientActivityFilter(e.target.value as any)}
+                className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2.5 text-xs font-bold text-[#172B3A]"
+              >
+                <option value="all">جميع المرضى</option>
+                <option value="has_bookings">لديهم حجوزات</option>
+                <option value="has_operations">لديهم عمليات</option>
+                <option value="has_national_id">لديهم رقم قومي</option>
+              </select>
+              <select
+                aria-label="ترتيب المرضى"
+                value={patientSortBy}
+                onChange={(e) => setPatientSortBy(e.target.value as any)}
+                className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2.5 text-xs font-bold text-[#172B3A]"
+              >
+                <option value="recent">الترتيب الافتراضي (الأحدث)</option>
+                <option value="name_asc">الاسم (أ ← ي)</option>
+                <option value="file_number">رقم الملف الطبي</option>
+              </select>
+              {(searchQuery || patientGovFilter || patientActivityFilter !== 'all' || patientSortBy !== 'recent') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPatientGovFilter('');
+                    setPatientActivityFilter('all');
+                    setPatientSortBy('recent');
+                  }}
+                  className="text-xs font-bold text-red-600 px-2 hover:underline cursor-pointer"
+                >
+                  مسح الفلاتر
+                </button>
+              )}
             </div>
           </div>
 
@@ -909,9 +1063,22 @@ export function EmrHub({
         <div className="space-y-6">
           <div className={cardClass}>
             <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-              <h3 className="text-lg font-black text-[#172B3A]">سجل الزيارات السريرية والفحوصات</h3>
-              <div className="flex flex-wrap gap-2">
+              <h3 className="text-lg font-black text-[#172B3A]">
+                سجل الزيارات السريرية والفحوصات ({filteredWorklistEncounters.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px]">
+                  <Search className="absolute right-3 top-2.5 text-[#718394]" size={15} />
+                  <input
+                    type="text"
+                    value={worklistSearch}
+                    onChange={(e) => setWorklistSearch(e.target.value)}
+                    placeholder="بحث بالمريض، الطبيب، الشكوى..."
+                    className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl pr-8 pl-3 py-2 text-xs font-bold text-[#172B3A] w-full"
+                  />
+                </div>
                 <select
+                  aria-label="تصفية بالطبيب"
                   value={worklistDoctor}
                   onChange={(e) => setWorklistDoctor(e.target.value)}
                   className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A]"
@@ -923,18 +1090,46 @@ export function EmrHub({
                     </option>
                   ))}
                 </select>
+                <select
+                  aria-label="تصفية بنوع الزيارة"
+                  value={worklistTypeFilter}
+                  onChange={(e) => setWorklistTypeFilter(e.target.value as '' | EncounterType)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A]"
+                >
+                  <option value="">كل أنواع الزيارات</option>
+                  {Object.entries(ENCOUNTER_TYPE_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="تصفية بحالة التوثيق"
+                  value={worklistStatusFilter}
+                  onChange={(e) => setWorklistStatusFilter(e.target.value as any)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A]"
+                >
+                  <option value="">كل حالات التوثيق</option>
+                  <option value="draft">مسودة</option>
+                  <option value="finalized">معتمد ومغلق</option>
+                  <option value="released">مُفرَج</option>
+                </select>
                 <input
                   type="date"
+                  aria-label="تصفية بتاريخ الزيارة"
                   value={worklistDate}
                   onChange={(e) => setWorklistDate(e.target.value)}
                   className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A] fv-num"
                 />
-                {(worklistDoctor || worklistDate) && (
+                {(worklistSearch || worklistDoctor || worklistDate || worklistTypeFilter || worklistStatusFilter) && (
                   <button
                     type="button"
                     onClick={() => {
+                      setWorklistSearch('');
                       setWorklistDoctor('');
                       setWorklistDate('');
+                      setWorklistTypeFilter('');
+                      setWorklistStatusFilter('');
                     }}
                     className="text-xs font-bold text-red-600 px-2 hover:underline cursor-pointer"
                   >
@@ -1009,7 +1204,48 @@ export function EmrHub({
           </div>
 
           <div className={cardClass}>
-            <h3 className="text-base font-black text-[#172B3A] mb-4">طلبات الفحوصات والتصوير الأخيرة</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-base font-black text-[#172B3A]">
+                طلبات الفحوصات والتصوير الأخيرة ({filteredWorklistInvestigations.length})
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px]">
+                  <Search className="absolute right-3 top-2.5 text-[#718394]" size={15} />
+                  <input
+                    type="text"
+                    value={worklistInvSearch}
+                    onChange={(e) => setWorklistInvSearch(e.target.value)}
+                    placeholder="بحث باسم المريض أو الفحص أو النتيجة..."
+                    className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl pr-8 pl-3 py-2 text-xs font-bold text-[#172B3A] w-full"
+                  />
+                </div>
+                <select
+                  aria-label="تصفية بحالة الفحص"
+                  value={worklistInvStatusFilter}
+                  onChange={(e) => setWorklistInvStatusFilter(e.target.value)}
+                  className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A]"
+                >
+                  <option value="">كل حالات الفحص</option>
+                  {Object.entries(INVESTIGATION_STATUS_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                {(worklistInvSearch || worklistInvStatusFilter) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorklistInvSearch('');
+                      setWorklistInvStatusFilter('');
+                    }}
+                    className="text-xs font-bold text-red-600 px-2 hover:underline cursor-pointer"
+                  >
+                    مسح
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="overflow-x-auto rounded-2xl border border-[#DFEAF0]">
               <table className="w-full text-right text-xs">
                 <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
@@ -1022,14 +1258,14 @@ export function EmrHub({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DFEAF0]">
-                  {recentInvestigations.length === 0 ? (
+                  {filteredWorklistInvestigations.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-6 text-center text-[#718394] font-bold">
-                        لا توجد فحوصات مسجلة.
+                        لا توجد فحوصات مطابقة.
                       </td>
                     </tr>
                   ) : (
-                    recentInvestigations.map((inv) => {
+                    filteredWorklistInvestigations.map((inv) => {
                       const pat = patientMap.get(inv.patientId);
                       return (
                         <tr key={inv.id} className="hover:bg-[#F5FAFC]">

@@ -16,6 +16,9 @@ import {
   IN_EXAM_STAGES,
   PRIMARY_VISIT_STATUSES,
   QUEUE_JOURNEY_STAGES,
+  QUEUE_PRIORITY_LABELS,
+  QUEUE_PRIORITY_LEVELS,
+  QUEUE_PRIORITY_WEIGHT,
   TERMINAL_PRIMARY_STATUSES,
   WAITING_QUEUE_STAGES,
   type QueueBookingInput,
@@ -25,7 +28,9 @@ import {
   type QueueJourneyEventRecord,
   type QueueJourneyStage,
   type QueuePrimaryStatus,
+  type QueuePriorityLevel,
   type QueueSettingsRecord,
+  type QueueSortMode,
   type QueueStatisticsSummary,
 } from './patientQueueTypes';
 
@@ -74,17 +79,79 @@ export function buildAppointmentDisplayNumber(booking: {
   return booking.id ? `BK-${String(booking.id)}` : '—';
 }
 
+const VALID_SORT_MODES: ReadonlySet<QueueSortMode> = new Set([
+  'priority_then_arrival',
+  'arrival_then_appointment',
+  'appointment_time',
+  'queue_number',
+  'longest_wait',
+]);
+
+const normalizePriorityLevel = (value: unknown): QueuePriorityLevel => {
+  const s = String(value || 'normal') as QueuePriorityLevel;
+  return (QUEUE_PRIORITY_LEVELS as readonly string[]).includes(s) ? s : 'normal';
+};
+
+export function getQueuePriorityWeight(priorityLevel?: QueuePriorityLevel): number {
+  return QUEUE_PRIORITY_WEIGHT[priorityLevel || 'normal'] ?? QUEUE_PRIORITY_WEIGHT.normal;
+}
+
+export function sortQueueEntries(
+  entries: QueueEntryRecord[],
+  sortMode: QueueSortMode = 'arrival_then_appointment',
+  nowMs: number = Date.now(),
+): QueueEntryRecord[] {
+  const list = [...entries];
+  const statusRank = (entry: QueueEntryRecord) => {
+    if (entry.primaryStatus === 'وصل المريض') return 0;
+    if (entry.primaryStatus === 'تم الحجز') return 1;
+    return 2;
+  };
+  list.sort((a, b) => {
+    if (sortMode === 'queue_number') {
+      return a.queueNumber - b.queueNumber;
+    }
+    if (sortMode === 'appointment_time') {
+      const am = parseFlexibleTimeToMinutes(a.appointmentTime || '') ?? 9999;
+      const bm = parseFlexibleTimeToMinutes(b.appointmentTime || '') ?? 9999;
+      if (am !== bm) return am - bm;
+      return a.queueNumber - b.queueNumber;
+    }
+
+    const ra = statusRank(a);
+    const rb = statusRank(b);
+    if (ra !== rb) return ra - rb;
+
+    if (sortMode === 'priority_then_arrival') {
+      const pa = getQueuePriorityWeight(a.priorityLevel);
+      const pb = getQueuePriorityWeight(b.priorityLevel);
+      if (pa !== pb) return pa - pb;
+    }
+
+    if (sortMode === 'longest_wait') {
+      const wa = a.arrivedAt ? Math.max(0, nowMs - new Date(a.arrivedAt).getTime()) : -1;
+      const wb = b.arrivedAt ? Math.max(0, nowMs - new Date(b.arrivedAt).getTime()) : -1;
+      if (wa !== wb) return wb - wa;
+      const pa = getQueuePriorityWeight(a.priorityLevel);
+      const pb = getQueuePriorityWeight(b.priorityLevel);
+      if (pa !== pb) return pa - pb;
+    }
+
+    if (a.callOrder !== b.callOrder) return a.callOrder - b.callOrder;
+    return a.queueNumber - b.queueNumber;
+  });
+  return list;
+}
+
 const mapSettingsRow = (r: Record<string, unknown> | null | undefined): QueueSettingsRecord => {
   if (!r) return { ...DEFAULT_QUEUE_SETTINGS };
+  const rawSort = String(r.default_queue_sort || '') as QueueSortMode;
   return {
     id: Number(r.id || 1),
     autoSyncTodayBookings: r.auto_sync_today_bookings !== false,
     delayThresholdMinutes: Math.min(Math.max(Number(r.delay_threshold_minutes || 30), 5), 480),
     enableOperationalStages: r.enable_operational_stages !== false,
-    defaultQueueSort:
-      r.default_queue_sort === 'appointment_time' || r.default_queue_sort === 'queue_number'
-        ? r.default_queue_sort
-        : 'arrival_then_appointment',
+    defaultQueueSort: VALID_SORT_MODES.has(rawSort) ? rawSort : 'arrival_then_appointment',
     requireCancelReason: Boolean(r.require_cancel_reason),
     updatedByStaffId: r.updated_by_staff_id ? String(r.updated_by_staff_id) : undefined,
     updatedByStaffName: r.updated_by_staff_name ? String(r.updated_by_staff_name) : undefined,
@@ -118,6 +185,8 @@ export const mapQueueEntryRow = (r: Record<string, unknown>): QueueEntryRecord =
   bookingStatusSnapshot: String(r.booking_status_snapshot || 'confirmed'),
   primaryStatus: (r.primary_status as QueuePrimaryStatus) || 'تم الحجز',
   currentStage: (r.current_stage as QueueJourneyStage) || 'تم الحجز',
+  priorityLevel: normalizePriorityLevel(r.priority_level),
+  priorityReason: r.priority_reason ? String(r.priority_reason) : undefined,
   isCalled: Boolean(r.is_called),
   calledAt: r.called_at ? String(r.called_at) : undefined,
   calledByStaffId: r.called_by_staff_id ? String(r.called_by_staff_id) : undefined,
@@ -485,6 +554,7 @@ export async function syncBookingsToQueue(
         booking_status_snapshot: b.status || 'confirmed',
         primary_status: 'تم الحجز',
         current_stage: 'تم الحجز',
+        priority_level: 'normal',
         is_called: false,
         last_updated_by_staff_id: actor.userId || null,
         last_updated_by_name: actor.name || 'موظف',
@@ -533,6 +603,8 @@ export async function createOrGetQueueEntryFromBookingOrPatient(
     serviceName?: string;
     appointmentTime?: string;
     initialStatus?: QueuePrimaryStatus;
+    priorityLevel?: QueuePriorityLevel;
+    priorityReason?: string;
     notes?: string;
   },
   actor: StaffActor,
@@ -607,6 +679,8 @@ export async function createOrGetQueueEntryFromBookingOrPatient(
     booking_status_snapshot: booking?.status || 'confirmed',
     primary_status: targetStatus,
     current_stage: targetStatus,
+    priority_level: normalizePriorityLevel(input.priorityLevel),
+    priority_reason: input.priorityReason?.trim() || null,
     is_called: false,
     arrived_at: isArrived ? nowIso : null,
     arrived_by_staff_id: isArrived ? actor.userId || null : null,
@@ -858,26 +932,81 @@ export async function updateQueueOperationalStage(
   return updated;
 }
 
+export async function updateQueueEntryPriority(
+  user: PermissionUser,
+  entry: QueueEntryRecord,
+  priorityLevel: QueuePriorityLevel,
+  actor: StaffActor,
+  priorityReason?: string,
+): Promise<QueueEntryRecord> {
+  if (
+    !hasQueuePermission(user, 'queue_manage_ordering') &&
+    !hasQueuePermission(user, 'queue_correct_status') &&
+    !hasQueuePermission(user, 'queue_mark_arrived')
+  ) {
+    throw new Error('ليس لديك صلاحية تعديل أولوية المريض في قائمة الانتظار');
+  }
+  const normalized = normalizePriorityLevel(priorityLevel);
+  const nowIso = new Date().toISOString();
+  const cleanReason = priorityReason?.trim() || null;
+
+  const { data, error } = await supabase
+    .from('patient_queue_entries' as any)
+    .update({
+      priority_level: normalized,
+      priority_reason: cleanReason,
+      last_updated_by_staff_id: actor.userId || null,
+      last_updated_by_name: actor.name || 'موظف',
+      last_updated_at: nowIso,
+      updated_at: nowIso,
+    } as any)
+    .eq('id', entry.id)
+    .select()
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'تعذر تحديث أولوية المريض');
+  }
+
+  const updated = mapQueueEntryRow(data as unknown as Record<string, unknown>);
+  await appendJourneyEvent({
+    queueEntryId: entry.id,
+    bookingId: entry.bookingId,
+    patientId: entry.patientId,
+    eventType: 'note',
+    fromPrimaryStatus: entry.primaryStatus,
+    toPrimaryStatus: entry.primaryStatus,
+    fromStage: entry.currentStage,
+    toStage: entry.currentStage,
+    actor,
+    reason: cleanReason || undefined,
+    notes: `تعديل أولوية الدور إلى: ${QUEUE_PRIORITY_LABELS[normalized]}`,
+    occurredAt: nowIso,
+  }).catch(() => undefined);
+
+  return updated;
+}
+
 export async function callNextPatientInQueue(
   user: PermissionUser,
   entries: QueueEntryRecord[],
   actor: StaffActor,
   doctorFilter?: string,
+  sortMode: QueueSortMode = 'priority_then_arrival',
 ): Promise<QueueEntryRecord | null> {
   if (!hasQueuePermission(user, 'queue_manage_ordering')) {
     throw new Error('ليس لديك صلاحية مناداة المريض التالي أو تعديل الترتيب');
   }
-  const waitingCandidates = entries
-    .filter(
+  const waitingCandidates = sortQueueEntries(
+    entries.filter(
       (e) =>
         e.primaryStatus === 'وصل المريض' &&
         WAITING_QUEUE_STAGES.has(e.currentStage) &&
         (!doctorFilter || e.doctorName === doctorFilter),
-    )
-    .sort((a, b) => {
-      if (a.callOrder !== b.callOrder) return a.callOrder - b.callOrder;
-      return a.queueNumber - b.queueNumber;
-    });
+    ),
+    sortMode === 'appointment_time' || sortMode === 'queue_number'
+      ? 'priority_then_arrival'
+      : sortMode,
+  );
 
   const nextCandidate = waitingCandidates[0];
   if (!nextCandidate) return null;

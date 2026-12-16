@@ -456,3 +456,62 @@ export interface MarketingReportOutput {
   rows: (string | number)[][];
   summaryCards: { label: string; value: string }[];
 }
+
+export type MarketingMessageDraftChannel = 'WhatsApp' | 'SMS' | 'Email';
+export type MarketingMessageDraftStatus =
+  | 'مسودة'
+  | 'مجدولة'
+  | 'جاهزة للإرسال'
+  | 'تم الإرسال يدوياً'
+  | 'ملغاة';
+export type MarketingMessageSegment =
+  | 'all_leads'
+  | 'new_inquiries'
+  | 'interested_leads'
+  | 'booked_leads'
+  | 'campaign_leads';
+
+export const MARKETING_MESSAGE_DRAFT_CHANNELS: MarketingMessageDraftChannel[] = [
+  'WhatsApp',
+  'SMS',
+  'Email',
+];
+
+export const MARKETING_MESSAGE_DRAFT_STATUSES: MarketingMessageDraftStatus[] = [
+  'مسودة',
+  'مجدولة',
+  'جاهزة للإرسال',
+  'تم الإرسال يدوياً',
+  'ملغاة',
+];
+
+export const MARKETING_MESSAGE_SEGMENTS: { id: MarketingMessageSegment; label: string }[] = [
+  { id: 'all_leads', label: 'جميع العملاء المحتملين المسجلين' },
+  { id: 'new_inquiries', label: 'الاستفسارات الجديدة وبانتظار التواصل' },
+  { id: 'interested_leads', label: 'العملاء المهتمون' },
+  { id: 'booked_leads', label: 'العملاء المرتبطون بحجوزات' },
+  { id: 'campaign_leads', label: 'عملاء الحملة المحددة فقط' },
+];
+
+export interface MarketingMessageDraftRecord {
+  id: string;
+  campaignId?: string | null;
+  title: string;
+  channel: MarketingMessageDraftChannel;
+  targetSegment: MarketingMessageSegment;
+  messageBody: string;
+  scheduledAt?: string | null;
+  status: MarketingMessageDraftStatus;
+  recipientCountEstimate: number;
+  notes?: string | null;
+  sentAt?: string | null;
+  sentByStaffId?: string | null;
+  sentByName?: string | null;
+  createdByStaffId?: string | null;
+  createdByName?: string | null;
+  updatedByStaffId?: string | null;
+  updatedByName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

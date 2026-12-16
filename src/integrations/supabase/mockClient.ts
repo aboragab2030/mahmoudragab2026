@@ -496,6 +496,7 @@ const createInitialTables = (): Record<string, Row[]> => ({
   marketing_lead_followups: [],
   marketing_performance_logs: [],
   marketing_booking_attributions: [],
+  marketing_message_drafts: [],
   marketing_audit_logs: [],
 });
 
@@ -1239,9 +1240,55 @@ function findMatchingRestoreRowIndex(tableName: string, existingRows: Row[], inc
       const bid = String(incoming.booking_id || "").trim();
       return bid ? existingRows.findIndex((r) => String(r.booking_id || "").trim() === bid) : -1;
     }
+    case "marketing_message_drafts": {
+      const did = String(incoming.id || "").trim();
+      return did ? existingRows.findIndex((r) => String(r.id || "").trim() === did) : -1;
+    }
     default:
       return -1;
   }
+}
+
+type MockRealtimeListener = {
+  table?: string;
+  event?: string;
+  callback: (payload: {
+    eventType: "INSERT" | "UPDATE" | "DELETE";
+    table: string;
+    schema: string;
+    new: Row;
+    old: Row;
+  }) => void;
+};
+
+const mockRealtimeListeners = new Set<MockRealtimeListener>();
+
+function emitMockRealtime(
+  tableName: string,
+  eventType: "INSERT" | "UPDATE" | "DELETE",
+  newRow: Row = {},
+  oldRow: Row = {},
+) {
+  if (mockRealtimeListeners.size === 0) return;
+  const snapshot = Array.from(mockRealtimeListeners);
+  setTimeout(() => {
+    for (const listener of snapshot) {
+      if (!mockRealtimeListeners.has(listener)) continue;
+      if (listener.table && listener.table !== "*" && listener.table !== tableName) continue;
+      if (listener.event && listener.event !== "*" && listener.event.toUpperCase() !== eventType) continue;
+      try {
+        listener.callback({
+          eventType,
+          table: tableName,
+          schema: "public",
+          new: newRow,
+          old: oldRow,
+        });
+      } catch {
+        // Ignore callback errors in listeners
+      }
+    }
+  }, 0);
 }
 
 const tables: Record<string, Row[]> = hydrateMockTables();
@@ -1485,6 +1532,9 @@ function makeQueryBuilder(tableName: string) {
           if (item.booking_id && rows.some((r) => String(r.booking_id || "") === String(item.booking_id))) {
             return { data: null, error: { code: "23505", message: "تم تسجيل هذا الموعد مسبقاً في قائمة الانتظار" } };
           }
+          if (!item.priority_level) {
+            item.priority_level = "normal";
+          }
         }
       }
 
@@ -1614,6 +1664,19 @@ function makeQueryBuilder(tableName: string) {
         }
       }
 
+      if (tableName === "marketing_message_drafts") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (
+          !uid ||
+          (!checkMockPermission(uid, "marketing", "marketing_manage_creatives") &&
+            !checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+            !checkMockPermission(uid, "marketing", "marketing_create_campaigns") &&
+            !checkMockPermission(uid, "marketing", "marketing_manage_leads"))
+        ) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنشاء مسودات الرسائل" } };
+        }
+      }
+
       rows.push(...items);
       if (tableName === "profiles") syncProfilesToMockAuth(items);
       if (tableName === "patients") {
@@ -1644,6 +1707,9 @@ function makeQueryBuilder(tableName: string) {
         for (const item of items) syncPaidPaymentToMockBillingAndAccounting(item);
       }
       persistMockTables();
+      for (const item of items) {
+        emitMockRealtime(tableName, "INSERT", item, {});
+      }
       if (singleMode) return { data: items[0] ?? null, error: null };
       return { data: items, error: null };
     }
@@ -1804,14 +1870,16 @@ function makeQueryBuilder(tableName: string) {
               } else if (
                 nextRow.current_stage !== rows[i].current_stage ||
                 nextRow.call_order !== rows[i].call_order ||
-                nextRow.is_called !== rows[i].is_called
+                nextRow.is_called !== rows[i].is_called ||
+                nextRow.priority_level !== rows[i].priority_level ||
+                nextRow.priority_reason !== rows[i].priority_reason
               ) {
                 const canOrder =
                   checkMockPermission(uid, "queue", "queue_manage_ordering") ||
                   checkMockPermission(uid, "queue", "queue_correct_status") ||
                   checkMockPermission(uid, "queue", "queue_mark_arrived");
                 if (!canOrder) {
-                  return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مرحلة أو ترتيب الانتظار" } };
+                  return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مرحلة أو ترتيب أو أولوية الانتظار" } };
                 }
               }
             }
@@ -1871,6 +1939,18 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل نتائج الحملة" } };
             }
           }
+          if (tableName === "marketing_message_drafts") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_manage_creatives") &&
+                !checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_create_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_manage_leads"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مسودات الرسائل" } };
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
           if (tableName === "bookings") {
@@ -1892,7 +1972,12 @@ function makeQueryBuilder(tableName: string) {
       if (tableName === "payments") {
         for (const row of updated) syncPaidPaymentToMockBillingAndAccounting(row);
       }
-      if (updated.length > 0) persistMockTables();
+      if (updated.length > 0) {
+        persistMockTables();
+        for (const row of updated) {
+          emitMockRealtime(tableName, "UPDATE", row, {});
+        }
+      }
       if (singleMode) return { data: updated[0] ?? null, error: null };
       return { data: updated, error: null };
     }
@@ -1961,13 +2046,29 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل قنوات الحملة" } };
             }
           }
+          if (tableName === "marketing_message_drafts") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "marketing", "marketing_manage_creatives") &&
+                !checkMockPermission(uid, "marketing", "marketing_edit_campaigns") &&
+                !checkMockPermission(uid, "marketing", "marketing_delete_archive_campaigns"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف مسودات الرسائل" } };
+            }
+          }
           removed.push(r);
         } else {
           kept.push(r);
         }
       }
       tables[tableName] = kept;
-      if (removed.length > 0) persistMockTables();
+      if (removed.length > 0) {
+        persistMockTables();
+        for (const row of removed) {
+          emitMockRealtime(tableName, "DELETE", {}, row);
+        }
+      }
       if (singleMode) return { data: removed[0] ?? null, error: null };
       return { data: removed, error: null };
     }
@@ -2258,8 +2359,24 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
   hydrateMockAuth();
 
   const channelMock = () => {
+    const channelListeners: MockRealtimeListener[] = [];
     const ch = {
-      on() {
+      on(
+        _eventType: string,
+        filterOrCb: { table?: string; event?: string } | ((payload: unknown) => void),
+        maybeCb?: (payload: unknown) => void,
+      ) {
+        const cb = typeof filterOrCb === "function" ? filterOrCb : maybeCb;
+        const filter = typeof filterOrCb === "object" && filterOrCb ? filterOrCb : {};
+        if (cb) {
+          const entry: MockRealtimeListener = {
+            table: filter.table,
+            event: filter.event,
+            callback: cb as MockRealtimeListener["callback"],
+          };
+          channelListeners.push(entry);
+          mockRealtimeListeners.add(entry);
+        }
         return ch;
       },
       subscribe(cb?: (status: string) => void) {
@@ -2267,6 +2384,9 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         return ch;
       },
       unsubscribe() {
+        for (const l of channelListeners) {
+          mockRealtimeListeners.delete(l);
+        }
         return Promise.resolve("ok");
       },
     };
@@ -4838,8 +4958,14 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
       },
     },
     channel: () => channelMock(),
-    removeChannel: async () => "ok",
-    removeAllChannels: async () => [],
+    removeChannel: async (ch?: { unsubscribe?: () => Promise<unknown> }) => {
+      if (ch?.unsubscribe) await ch.unsubscribe();
+      return "ok";
+    },
+    removeAllChannels: async () => {
+      mockRealtimeListeners.clear();
+      return [];
+    },
     storage: (() => {
       const MOCK_STORAGE_KEY = "barada_mock_storage_v1";
       const mockStorageFiles = new Map<string, { dataUrl: string | null; blob?: Blob }>();

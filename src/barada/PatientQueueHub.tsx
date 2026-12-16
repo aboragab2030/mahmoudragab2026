@@ -55,7 +55,9 @@ import {
   lookupQueuePatientByCode,
   reorderQueueEntry,
   saveQueueSettings,
+  sortQueueEntries,
   syncBookingsToQueue,
+  updateQueueEntryPriority,
   updateQueueOperationalStage,
   updateQueuePrimaryStatus,
 } from './patientQueueService';
@@ -63,13 +65,19 @@ import {
   IN_EXAM_STAGES,
   JOURNEY_STAGE_BADGES,
   PRIMARY_STATUS_BADGES,
+  QUEUE_PRIORITY_BADGES,
+  QUEUE_PRIORITY_LABELS,
+  QUEUE_PRIORITY_LEVELS,
+  QUEUE_SORT_LABELS,
   TERMINAL_PRIMARY_STATUSES,
   type QueueBookingInput,
   type QueueEntryRecord,
   type QueueJourneyEventRecord,
   type QueueJourneyStage,
   type QueuePrimaryStatus,
+  type QueuePriorityLevel,
   type QueueSettingsRecord,
+  type QueueSortMode,
 } from './patientQueueTypes';
 
 interface PatientQueueHubProps {
@@ -92,7 +100,8 @@ type QueueFilterChip =
   | 'completed'
   | 'no_show'
   | 'cancelled'
-  | 'delayed';
+  | 'delayed'
+  | 'priority_only';
 
 export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   currentUser,
@@ -139,6 +148,9 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [realtimeStatus, setRealtimeStatus] = useState<'CONNECTING' | 'SUBSCRIBED' | 'POLLING'>('CONNECTING');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [runtimeQueueSort, setRuntimeQueueSort] = useState<QueueSortMode>('arrival_then_appointment');
 
   // Queue Filters
   const [filterChip, setFilterChip] = useState<QueueFilterChip>('all');
@@ -155,6 +167,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   const [lookupNotFound, setLookupNotFound] = useState(false);
   const [selectedBookingDbId, setSelectedBookingDbId] = useState('');
   const [manualDoctorName, setManualDoctorName] = useState('');
+  const [manualPriorityLevel, setManualPriorityLevel] = useState<QueuePriorityLevel>('normal');
   const [manualNotes, setManualNotes] = useState('');
   const [submittingLookup, setSubmittingLookup] = useState(false);
 
@@ -194,14 +207,17 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   }, []);
 
   const fetchQueueData = useCallback(
-    async (withSync = false, manualSpin = false) => {
+    async (withSync = false, manualSpin = false, silent = false) => {
       if (!canAccess) return;
       if (manualSpin) setRefreshing(true);
-      else setLoading(true);
+      else if (!silent) setLoading(true);
       const run = async () => {
         const cfg = await loadQueueSettings();
         setSettings(cfg);
         setSettingsDraft(cfg);
+        if (!silent) {
+          setRuntimeQueueSort(cfg.defaultQueueSort);
+        }
 
         const loadedEntries =
           withSync && cfg.autoSyncTodayBookings
@@ -217,15 +233,18 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
         } else {
           setJourneyEvents([]);
         }
+        setLastSyncedAt(new Date().toISOString());
       };
 
       try {
         if (manualSpin) await withMinSpin(run);
         else await run();
       } catch (err: any) {
-        toast.error(err?.message || 'تعذر تحميل بيانات قائمة الانتظار');
+        if (!silent) {
+          toast.error(err?.message || 'تعذر تحميل بيانات قائمة الانتظار');
+        }
       } finally {
-        setLoading(false);
+        if (!silent) setLoading(false);
         setRefreshing(false);
       }
     },
@@ -261,32 +280,50 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     }
   }, [subTab, fetchReportsData]);
 
-  // Realtime sync across authorized employees + backup restore refresh
+  // Realtime sync across authorized employees + periodic fallback + backup restore refresh
   useEffect(() => {
     if (!canAccess) return;
+    setRealtimeStatus('CONNECTING');
     const channel = supabase
       .channel(`patient-queue-sync-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'patient_queue_entries' }, () => {
-        void fetchQueueData(false, false);
+        void fetchQueueData(false, false, true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'patient_queue_journey_events' }, () => {
-        void fetchQueueData(false, false);
+        void fetchQueueData(false, false, true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'patient_queue_settings' }, () => {
-        void fetchQueueData(false, false);
+        void fetchQueueData(false, false, true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        void fetchQueueData(false, false);
+        void fetchQueueData(false, false, true);
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') setRealtimeStatus('SUBSCRIBED');
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          setRealtimeStatus('POLLING');
+        }
+      });
 
     const onRestored = () => {
-      void fetchQueueData(false, false);
+      void fetchQueueData(false, false, true);
     };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void fetchQueueData(false, false, true);
+      }
+    };
+    const pollId = window.setInterval(() => {
+      void fetchQueueData(false, false, true);
+    }, 30000);
+
     window.addEventListener(DATA_RESTORED_EVENT, onRestored);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      window.clearInterval(pollId);
       window.removeEventListener(DATA_RESTORED_EVENT, onRestored);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       void supabase.removeChannel(channel);
     };
   }, [canAccess, fetchQueueData]);
@@ -308,32 +345,10 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     }));
   }, [entries, bookingStatusById]);
 
-  const sortedEntries = useMemo(() => {
-    const list = [...enrichedEntries];
-    list.sort((a, b) => {
-      if (settings.defaultQueueSort === 'queue_number') {
-        return a.queueNumber - b.queueNumber;
-      }
-      if (settings.defaultQueueSort === 'appointment_time') {
-        const am = parseFlexibleTimeToMinutes(a.appointmentTime || '') ?? 9999;
-        const bm = parseFlexibleTimeToMinutes(b.appointmentTime || '') ?? 9999;
-        if (am !== bm) return am - bm;
-        return a.queueNumber - b.queueNumber;
-      }
-      // arrival_then_appointment: active waiting patients first by callOrder, then scheduled, then terminal
-      const rank = (entry: QueueEntryRecord) => {
-        if (entry.primaryStatus === 'وصل المريض') return 0;
-        if (entry.primaryStatus === 'تم الحجز') return 1;
-        return 2;
-      };
-      const ra = rank(a);
-      const rb = rank(b);
-      if (ra !== rb) return ra - rb;
-      if (a.callOrder !== b.callOrder) return a.callOrder - b.callOrder;
-      return a.queueNumber - b.queueNumber;
-    });
-    return list;
-  }, [enrichedEntries, settings.defaultQueueSort]);
+  const sortedEntries = useMemo(
+    () => sortQueueEntries(enrichedEntries, runtimeQueueSort, nowTick),
+    [enrichedEntries, runtimeQueueSort, nowTick],
+  );
 
   const nowDateObj = useMemo(() => new Date(nowTick), [nowTick]);
 
@@ -345,6 +360,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     let noShow = 0;
     let cancelled = 0;
     let delayed = 0;
+    let priority = 0;
     for (const e of sortedEntries) {
       if (e.primaryStatus === 'وصل المريض') {
         arrived += 1;
@@ -360,6 +376,9 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       if (isQueueEntryDelayed(e, settings.delayThresholdMinutes, todayStr, nowDateObj)) {
         delayed += 1;
       }
+      if (e.priorityLevel && e.priorityLevel !== 'normal' && !TERMINAL_PRIMARY_STATUSES.has(e.primaryStatus)) {
+        priority += 1;
+      }
     }
     return {
       all: sortedEntries.length,
@@ -370,6 +389,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       noShow,
       cancelled,
       delayed,
+      priority,
     };
   }, [sortedEntries, settings.delayThresholdMinutes, todayStr, nowDateObj]);
 
@@ -397,6 +417,12 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       if (
         filterChip === 'delayed' &&
         !isQueueEntryDelayed(e, settings.delayThresholdMinutes, todayStr, nowDateObj)
+      ) {
+        return false;
+      }
+      if (
+        filterChip === 'priority_only' &&
+        (!e.priorityLevel || e.priorityLevel === 'normal' || TERMINAL_PRIMARY_STATUSES.has(e.primaryStatus))
       ) {
         return false;
       }
@@ -514,6 +540,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
           serviceName: selectedBooking?.service || 'كشف عيون',
           appointmentTime: selectedBooking?.time,
           initialStatus: canMarkArrived ? 'وصل المريض' : 'تم الحجز',
+          priorityLevel: manualPriorityLevel,
           notes: manualNotes || undefined,
         },
         actor,
@@ -524,8 +551,9 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       setLookupResult(null);
       setLookupNotFound(false);
       setSelectedBookingDbId('');
+      setManualPriorityLevel('normal');
       setManualNotes('');
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تسجيل المريض في قائمة الانتظار');
     } finally {
@@ -538,7 +566,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     try {
       await updateQueuePrimaryStatus(currentUser, entry, 'وصل المريض', actor);
       toast.success(`تم تسجيل وصول المريض: ${entry.patientName}`);
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تسجيل وصول المريض');
     } finally {
@@ -567,7 +595,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       setConfirmActionModal(null);
       setConfirmReason('');
       setConfirmNotes('');
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تحديث حالة الزيارة');
     } finally {
@@ -580,9 +608,22 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     try {
       await updateQueueOperationalStage(currentUser, entry, nextStage, actor);
       toast.success(`تم تحديث مرحلة المريض إلى: ${nextStage}`);
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تحديث المرحلة');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePriorityChange = async (entry: QueueEntryRecord, nextPriority: QueuePriorityLevel) => {
+    setBusyId(entry.id);
+    try {
+      await updateQueueEntryPriority(currentUser, entry, nextPriority, actor);
+      toast.success(`تم تحديث أولوية الدور إلى: ${QUEUE_PRIORITY_LABELS[nextPriority]}`);
+      await fetchQueueData(false, false, true);
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر تحديث أولوية الدور');
     } finally {
       setBusyId(null);
     }
@@ -595,13 +636,14 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
         sortedEntries,
         actor,
         doctorFilter || undefined,
+        runtimeQueueSort,
       );
       if (!called) {
         toast.info('لا يوجد مرضى في قائمة الانتظار حالياً');
         return;
       }
       toast.success(`تمت مناداة الدور رقم #${called.queueNumber}: ${called.patientName}`);
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر مناداة المريض التالي');
     }
@@ -615,7 +657,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     setBusyId(entry.id);
     try {
       await reorderQueueEntry(currentUser, entry, waitingOrderedList[swapIdx], actor);
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تعديل ترتيب الدور');
     } finally {
@@ -653,7 +695,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       toast.success('تم تصحيح حالة الانتظار وتوثيق التعديل في السجل');
       setCorrectionModalEntry(null);
       setCorrectionReason('');
-      await fetchQueueData(false, false);
+      await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تصحيح الحالة');
     } finally {
@@ -730,7 +772,26 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
               <Clock size={24} />
             </div>
             <div>
-              <h2 className="text-xl font-black text-[#172B3A]">إدارة انتظار المرضى</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-black text-[#172B3A]">إدارة انتظار المرضى</h2>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                    realtimeStatus === 'SUBSCRIBED'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-sky-50 text-sky-700 border-sky-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      realtimeStatus === 'SUBSCRIBED' ? 'bg-emerald-500 animate-pulse' : 'bg-sky-500'
+                    }`}
+                  />
+                  {realtimeStatus === 'SUBSCRIBED' ? 'مزامنة لحظية مفعّلة' : 'مزامنة تلقائية نشطة'}
+                  {lastSyncedAt
+                    ? ` • ${new Date(lastSyncedAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                    : ''}
+                </span>
+              </div>
               <p className="text-xs text-[#718394] font-semibold mt-0.5">
                 متابعة حضور المرضى، ترتيب الطابور، ومراحل رحلة المريض داخل العيادة بدون تعديل بيانات الحجز الأصلية
               </p>
@@ -755,6 +816,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                   setLookupResult(null);
                   setLookupNotFound(false);
                   setSelectedBookingDbId('');
+                  setManualPriorityLevel('normal');
                   setManualNotes('');
                   setShowLookupModal(true);
                 }}
@@ -821,10 +883,11 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       {subTab === 'queue' && (
         <>
           {/* Quick Status Chips */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2.5">
             {(
               [
                 { id: 'all', label: 'مواعيد اليوم', count: counts.all, cls: 'bg-white border-[#DFEAF0] text-[#172B3A]' },
+                { id: 'priority_only', label: 'أولوية وطوارئ', count: counts.priority, cls: 'bg-orange-50 border-orange-200 text-orange-800' },
                 { id: 'arrived', label: 'وصل المريض', count: counts.arrived, cls: 'bg-sky-50 border-sky-200 text-sky-800' },
                 { id: 'waiting', label: 'في الانتظار', count: counts.waiting, cls: 'bg-indigo-50 border-indigo-200 text-indigo-800' },
                 { id: 'in_exam', label: 'داخل الكشف', count: counts.inExam, cls: 'bg-teal-50 border-teal-200 text-teal-800' },
@@ -850,7 +913,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
 
           {/* Search & Filters */}
           <div className={cardClass}>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
               <div>
                 <label className="text-[11px] font-bold text-[#718394] mb-1 block">تاريخ الطابور</label>
                 <div className="relative">
@@ -915,6 +978,21 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                   {PRIMARY_VISIT_STATUSES.map((st) => (
                     <option key={st} value={st}>
                       {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-[#718394] mb-1 block">ترتيب الطابور والأولوية</label>
+                <select
+                  value={runtimeQueueSort}
+                  onChange={(e) => setRuntimeQueueSort(e.target.value as QueueSortMode)}
+                  className={inputClass}
+                  aria-label="ترتيب الطابور والأولوية"
+                >
+                  {(Object.keys(QUEUE_SORT_LABELS) as QueueSortMode[]).map((mode) => (
+                    <option key={mode} value={mode}>
+                      {QUEUE_SORT_LABELS[mode]}
                     </option>
                   ))}
                 </select>
@@ -996,6 +1074,15 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                                   المرحلة: {entry.currentStage}
                                 </span>
                               )}
+                            {entry.priorityLevel && entry.priorityLevel !== 'normal' && (
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full border text-[11px] font-black ${
+                                  QUEUE_PRIORITY_BADGES[entry.priorityLevel]
+                                }`}
+                              >
+                                {QUEUE_PRIORITY_LABELS[entry.priorityLevel]}
+                              </span>
+                            )}
                             {entry.isCalled && (
                               <span className="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[11px] font-black">
                                 تمت المناداة
@@ -1114,6 +1201,27 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                                 {ACTIVE_CLINIC_STAGES.map((st) => (
                                   <option key={st} value={st}>
                                     {st}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                          {/* Priority Level Selector */}
+                          {!isTerminal &&
+                            (canManageOrdering || canMarkArrived || canCorrectStatus) && (
+                              <select
+                                value={entry.priorityLevel || 'normal'}
+                                disabled={isBusy}
+                                onChange={(e) =>
+                                  void handlePriorityChange(entry, e.target.value as QueuePriorityLevel)
+                                }
+                                className="bg-white border border-[#DFEAF0] rounded-xl px-2.5 py-2 text-xs font-bold text-[#172B3A]"
+                                title="أولوية المريض في الطابور"
+                                aria-label={`أولوية الدور للمريض ${entry.patientName}`}
+                              >
+                                {QUEUE_PRIORITY_LEVELS.map((lvl) => (
+                                  <option key={lvl} value={lvl}>
+                                    الأولوية: {QUEUE_PRIORITY_LABELS[lvl]}
                                   </option>
                                 ))}
                               </select>
@@ -1515,9 +1623,11 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                 }
                 className={inputClass}
               >
-                <option value="arrival_then_appointment">الحاضرون أولاً ثم ترتيب المواعيد</option>
-                <option value="appointment_time">حسب وقت الموعد</option>
-                <option value="queue_number">حسب رقم الدور</option>
+                <option value="priority_then_arrival">{QUEUE_SORT_LABELS.priority_then_arrival}</option>
+                <option value="arrival_then_appointment">{QUEUE_SORT_LABELS.arrival_then_appointment}</option>
+                <option value="longest_wait">{QUEUE_SORT_LABELS.longest_wait}</option>
+                <option value="appointment_time">{QUEUE_SORT_LABELS.appointment_time}</option>
+                <option value="queue_number">{QUEUE_SORT_LABELS.queue_number}</option>
               </select>
             </div>
             <label className="flex items-center gap-3 p-3 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] cursor-pointer">
@@ -1570,6 +1680,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                   const saved = await saveQueueSettings(currentUser, settingsDraft, actor);
                   setSettings(saved);
                   setSettingsDraft(saved);
+                  setRuntimeQueueSort(saved.defaultQueueSort);
                   toast.success('تم حفظ إعدادات نظام انتظار المرضى');
                 } catch (err: any) {
                   toast.error(err?.message || 'تعذر حفظ الإعدادات');
@@ -1707,15 +1818,31 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="text-xs font-bold text-[#718394] mb-1.5 block">ملاحظات (اختياري)</label>
-              <input
-                type="text"
-                value={manualNotes}
-                onChange={(e) => setManualNotes(e.target.value)}
-                placeholder="ملاحظة للاستقبال أو الطبيب..."
-                className={inputClass}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-bold text-[#718394] mb-1.5 block">أولوية الدور</label>
+                <select
+                  value={manualPriorityLevel}
+                  onChange={(e) => setManualPriorityLevel(e.target.value as QueuePriorityLevel)}
+                  className={inputClass}
+                >
+                  {QUEUE_PRIORITY_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {QUEUE_PRIORITY_LABELS[lvl]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-bold text-[#718394] mb-1.5 block">ملاحظات (اختياري)</label>
+                <input
+                  type="text"
+                  value={manualNotes}
+                  onChange={(e) => setManualNotes(e.target.value)}
+                  placeholder="ملاحظة للاستقبال أو الطبيب..."
+                  className={inputClass}
+                />
+              </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-[#DFEAF0]">

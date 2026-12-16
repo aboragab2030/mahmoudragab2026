@@ -6,6 +6,7 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Edit2,
@@ -26,6 +27,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings,
   Share2,
   ShieldCheck,
@@ -40,6 +42,18 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { withMinSpin } from '@/lib/refreshSpin';
@@ -55,10 +69,12 @@ import {
   buildMarketingReport,
   buildMarketingReportPrintHtml,
   computeMarketingAnalytics,
+  computeSegmentRecipientCount,
   createMarketingCampaign,
   createOrUpdateMarketingLead,
   deleteMarketingCampaign,
   deleteMarketingCreative,
+  deleteMarketingMessageDraft,
   duplicateMarketingCampaign,
   exportMarketingReportCsv,
   exportMarketingReportExcel,
@@ -67,12 +83,15 @@ import {
   getChannelDisplayLabel,
   getCurrencyDisplayLabel,
   loadMarketingWorkspaceData,
+  renderMarketingDraftPreview,
   saveMarketingCreative,
+  saveMarketingMessageDraft,
   saveMarketingPerformanceLog,
   saveMarketingSettings,
   syncCampaignChannels,
   updateMarketingCampaign,
   updateMarketingCampaignStatus,
+  updateMarketingMessageDraftStatus,
   uploadMarketingCreativeAsset,
 } from './marketingService';
 import {
@@ -80,6 +99,9 @@ import {
   MARKETING_CAMPAIGN_TYPES,
   MARKETING_CHANNELS_CATALOG,
   MARKETING_LEAD_STATUSES,
+  MARKETING_MESSAGE_DRAFT_CHANNELS,
+  MARKETING_MESSAGE_DRAFT_STATUSES,
+  MARKETING_MESSAGE_SEGMENTS,
   MARKETING_OBJECTIVES,
   MARKETING_REPORT_TYPES,
   type MarketingAuditLogRecord,
@@ -96,6 +118,10 @@ import {
   type MarketingLeadRecord,
   type MarketingLeadStatus,
   type MarketingMediaAttachment,
+  type MarketingMessageDraftChannel,
+  type MarketingMessageDraftRecord,
+  type MarketingMessageDraftStatus,
+  type MarketingMessageSegment,
   type MarketingPaymentLike,
   type MarketingPerformanceLogRecord,
   type MarketingQueueEntryLike,
@@ -132,8 +158,17 @@ type MarketingSubTab =
   | 'creatives'
   | 'performance'
   | 'leads'
+  | 'drafts'
   | 'reports'
   | 'settings';
+
+const DRAFT_STATUS_BADGE: Record<MarketingMessageDraftStatus, string> = {
+  'مسودة': 'bg-slate-100 text-slate-700 border-slate-300',
+  'مجدولة': 'bg-sky-50 text-sky-700 border-sky-200',
+  'جاهزة للإرسال': 'bg-amber-50 text-amber-800 border-amber-200',
+  'تم الإرسال يدوياً': 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'ملغاة': 'bg-rose-50 text-rose-700 border-rose-200',
+};
 
 const CAMPAIGN_STATUS_BADGE: Record<MarketingCampaignStatus, string> = {
   'مخططة': 'bg-sky-50 text-sky-700 border-sky-200',
@@ -194,6 +229,8 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
   const canViewReports = hasMarketingPermission(currentUser, 'marketing_view_reports');
   const canExportReports = hasMarketingPermission(currentUser, 'marketing_export_reports');
   const canManageSettings = hasMarketingPermission(currentUser, 'marketing_manage_settings');
+  const canManageMessageDrafts =
+    canManageLeads || canEditCampaigns || canCreateCampaigns || canManageCreatives;
 
   const availableTabs = useMemo(() => {
     const tabs: { id: MarketingSubTab; label: string; icon: React.ReactNode; visible: boolean }[] = [
@@ -203,6 +240,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
       { id: 'creatives', label: 'المحتوى الإعلاني', icon: <ImageIcon size={16} />, visible: canManageCreatives || canViewCampaigns },
       { id: 'performance', label: 'متابعة النتائج', icon: <TrendingUp size={16} />, visible: canEditCampaigns || canManageBudgets || canViewReports || canDashboard },
       { id: 'leads', label: 'متابعة العملاء المحتملين', icon: <Users size={16} />, visible: canViewLeads },
+      { id: 'drafts', label: 'مسودات الرسائل المجدولة', icon: <MessageSquarePlus size={16} />, visible: canViewLeads || canEditCampaigns || canManageCreatives || canDashboard || canAny },
       { id: 'reports', label: 'التقارير والتحليلات', icon: <FileSpreadsheet size={16} />, visible: canViewReports || canExportReports },
       { id: 'settings', label: 'الإعدادات وسجل التدقيق', icon: <Settings size={16} />, visible: canManageSettings || canAny },
     ];
@@ -242,6 +280,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
   const [performanceLogs, setPerformanceLogs] = useState<MarketingPerformanceLogRecord[]>([]);
   const [attributions, setAttributions] = useState<MarketingBookingAttributionRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<MarketingAuditLogRecord[]>([]);
+  const [messageDrafts, setMessageDrafts] = useState<MarketingMessageDraftRecord[]>([]);
   const [queueEntries, setQueueEntries] = useState<MarketingQueueEntryLike[]>([]);
   const [billingRecords, setBillingRecords] = useState<MarketingBillingLike[]>([]);
 
@@ -362,6 +401,24 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
   });
   const [savingFollowup, setSavingFollowup] = useState(false);
 
+  // Scheduled Message Drafts State
+  const [draftSearch, setDraftSearch] = useState('');
+  const [draftStatusFilter, setDraftStatusFilter] = useState<string>('');
+  const [draftChannelFilter, setDraftChannelFilter] = useState<string>('');
+  const [showDraftModal, setShowDraftModal] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<MarketingMessageDraftRecord | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftForm, setDraftForm] = useState({
+    title: '',
+    campaignId: '',
+    channel: 'WhatsApp' as MarketingMessageDraftChannel,
+    targetSegment: 'all_leads' as MarketingMessageSegment,
+    messageBody: '',
+    scheduledAt: '',
+    status: 'مسودة' as MarketingMessageDraftStatus,
+    notes: '',
+  });
+
   // Reports State
   const [reportType, setReportType] = useState<MarketingReportType>('campaign_performance');
   const [reportFilters, setReportFilters] = useState<MarketingFilters>({});
@@ -405,6 +462,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
       setPerformanceLogs(data.performanceLogs);
       setAttributions(data.attributions);
       setAuditLogs(data.auditLogs);
+      setMessageDrafts(data.messageDrafts || []);
       setQueueEntries(data.queueEntries);
       setBillingRecords(data.billingRecords);
 
@@ -443,6 +501,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'marketing_leads' }, () => void loadData(false))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'marketing_booking_attributions' }, () => void loadData(false))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'marketing_performance_logs' }, () => void loadData(false))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'marketing_message_drafts' }, () => void loadData(false))
       .subscribe();
     return () => {
       void supabase.removeChannel(ch);
@@ -601,6 +660,66 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
   const activeStaffOptions = useMemo(
     () => staffMembers.filter((s) => s.is_active !== false),
     [staffMembers],
+  );
+
+  const filteredDraftsList = useMemo(() => {
+    const q = draftSearch.trim().toLowerCase();
+    return messageDrafts.filter((d) => {
+      if (draftStatusFilter && d.status !== draftStatusFilter) return false;
+      if (draftChannelFilter && d.channel !== draftChannelFilter) return false;
+      if (q) {
+        const hay = `${d.title} ${d.messageBody} ${d.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [messageDrafts, draftSearch, draftStatusFilter, draftChannelFilter]);
+
+  const overviewBudgetChartData = useMemo(
+    () =>
+      overviewAnalytics.campaignMetrics.slice(0, 8).map((m) => ({
+        name: m.campaignName.length > 16 ? `${m.campaignName.slice(0, 15)}…` : m.campaignName,
+        'الميزانية المخططة': m.plannedBudget,
+        'الإنفاق الفعلي': m.effectiveSpend,
+        'الإيراد الموثق': m.verifiedAttributedRevenue,
+      })),
+    [overviewAnalytics.campaignMetrics],
+  );
+
+  const overviewChannelChartData = useMemo(
+    () =>
+      overviewAnalytics.channelMetrics.slice(0, 8).map((ch) => ({
+        name: ch.channelLabel.length > 16 ? `${ch.channelLabel.slice(0, 15)}…` : ch.channelLabel,
+        'العملاء المحتملون': ch.leadsCount,
+        'الحجوزات المنسوبة': ch.attributedBookingsCount,
+        'الحضور الفعلي': ch.attendedPatientsCount,
+      })),
+    [overviewAnalytics.channelMetrics],
+  );
+
+  const performanceMonthlyChartData = useMemo(
+    () =>
+      overviewAnalytics.monthlyMetrics.map((mm) => ({
+        month: mm.month,
+        'الإنفاق الفعلي': mm.effectiveSpend,
+        'الحجوزات': mm.bookingsCount,
+        'الحضور الفعلي': mm.attendedCount,
+      })),
+    [overviewAnalytics.monthlyMetrics],
+  );
+
+  const performanceEfficiencyChartData = useMemo(
+    () =>
+      overviewAnalytics.campaignMetrics
+        .filter((m) => !perfCampaignId || m.campaignId === perfCampaignId)
+        .slice(0, 8)
+        .map((m) => ({
+          name: m.campaignName.length > 16 ? `${m.campaignName.slice(0, 15)}…` : m.campaignName,
+          'CPL (تكلفة العميل)': m.costPerLead ?? 0,
+          'CPB (تكلفة الحجز)': m.costPerBooking ?? 0,
+          'معدل التحويل %': m.bookingConversionRate ?? 0,
+        })),
+    [overviewAnalytics.campaignMetrics, perfCampaignId],
   );
 
   // Campaign Modal Helpers
@@ -1047,6 +1166,73 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
     }
   };
 
+  // Scheduled Message Draft Handlers
+  const openCreateDraftModal = () => {
+    const defaultCampId = campaigns.find((c) => !c.isArchived)?.id || '';
+    setEditingDraft(null);
+    setDraftForm({
+      title: '',
+      campaignId: defaultCampId,
+      channel: 'WhatsApp',
+      targetSegment: 'all_leads',
+      messageBody: 'مرحباً {اسم_المريض}، يسعدنا تواصلك بخصوص {الخدمة} ضمن {اسم_الحملة}. احجز موعدك بسهولة عبر الرابط: {رابط_الحجز}',
+      scheduledAt: '',
+      status: 'مسودة',
+      notes: '',
+    });
+    setShowDraftModal(true);
+  };
+
+  const openEditDraftModal = (draft: MarketingMessageDraftRecord) => {
+    setEditingDraft(draft);
+    const localDatetime = draft.scheduledAt ? new Date(draft.scheduledAt).toISOString().slice(0, 16) : '';
+    setDraftForm({
+      title: draft.title,
+      campaignId: draft.campaignId || '',
+      channel: draft.channel,
+      targetSegment: draft.targetSegment,
+      messageBody: draft.messageBody,
+      scheduledAt: localDatetime,
+      status: draft.status,
+      notes: draft.notes || '',
+    });
+    setShowDraftModal(true);
+  };
+
+  const handleSaveDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDraft(true);
+    try {
+      const estCount = computeSegmentRecipientCount(
+        leads,
+        draftForm.targetSegment,
+        draftForm.campaignId || null,
+      );
+      await saveMarketingMessageDraft(
+        {
+          id: editingDraft?.id,
+          campaignId: draftForm.campaignId || null,
+          title: draftForm.title,
+          channel: draftForm.channel,
+          targetSegment: draftForm.targetSegment,
+          messageBody: draftForm.messageBody,
+          scheduledAt: draftForm.scheduledAt || null,
+          status: draftForm.status,
+          recipientCountEstimate: estCount,
+          notes: draftForm.notes || null,
+        },
+        actor,
+      );
+      toast.success(editingDraft ? 'تم تحديث مسودة الرسالة المجدولة' : 'تم حفظ مسودة الرسالة المجدولة');
+      setShowDraftModal(false);
+      await loadData(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حفظ مسودة الرسالة');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
   if (!canAny) {
     return (
       <div className={cardClass} dir="rtl">
@@ -1209,6 +1395,57 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
                     <div className="text-[10px] text-[#556B7B] mt-1 leading-relaxed">{k.sub}</div>
                   </div>
                 ))}
+              </div>
+
+              {/* Interactive Performance Metrics Charts (Strictly driven by real stored data) */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <div className={cardClass}>
+                  <h3 className="text-sm font-black text-[#172B3A] mb-3 flex items-center gap-2">
+                    <BarChart3 size={16} className="text-[#087F8C]" /> الميزانية المخططة مقابل الإنفاق والإيراد الموثق
+                  </h3>
+                  {overviewBudgetChartData.length === 0 ? (
+                    <p className="text-xs text-[#718394] py-12 text-center">لا توجد حملات مسجلة لعرض الرسم البياني.</p>
+                  ) : (
+                    <div className="h-[260px] w-full" dir="ltr">
+                      <ResponsiveContainer width="100%" height={260}>
+                        <BarChart data={overviewBudgetChartData} margin={{ top: 10, right: 16, left: 0, bottom: 8 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#DFEAF0" />
+                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <YAxis tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <Bar dataKey="الميزانية المخططة" fill="#1769AA" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="الإنفاق الفعلي" fill="#D97706" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="الإيراد الموثق" fill="#087F8C" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                <div className={cardClass}>
+                  <h3 className="text-sm font-black text-[#172B3A] mb-3 flex items-center gap-2">
+                    <TrendingUp size={16} className="text-[#1769AA]" /> قمع التحويل عبر القنوات التسويقية
+                  </h3>
+                  {overviewChannelChartData.length === 0 ? (
+                    <p className="text-xs text-[#718394] py-12 text-center">لم تُسجل نتائج أو قنوات لعرض الرسم البياني.</p>
+                  ) : (
+                    <div className="h-[260px] w-full" dir="ltr">
+                      <ResponsiveContainer width="100%" height={260}>
+                        <BarChart data={overviewChannelChartData} margin={{ top: 10, right: 16, left: 0, bottom: 8 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#DFEAF0" />
+                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <YAxis tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <Bar dataKey="العملاء المحتملون" fill="#0EA5E9" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="الحجوزات المنسوبة" fill="#1769AA" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="الحضور الفعلي" fill="#059669" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Campaign Summary & Channel Summary Tables */}
@@ -1826,6 +2063,57 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
                 </div>
               </div>
 
+              {/* Performance Metrics Trend & Cost Efficiency Charts */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <div className={cardClass}>
+                  <h3 className="text-sm font-black text-[#172B3A] mb-3 flex items-center gap-2">
+                    <TrendingUp size={16} className="text-[#087F8C]" /> الاتجاه الشهري للإنفاق والحجوزات والحضور الفعلي
+                  </h3>
+                  {performanceMonthlyChartData.length === 0 ? (
+                    <p className="text-xs text-[#718394] py-12 text-center">لا توجد سجلات شهرية كافية لرسم الاتجاه الزمني.</p>
+                  ) : (
+                    <div className="h-[260px] w-full" dir="ltr">
+                      <ResponsiveContainer width="100%" height={260}>
+                        <AreaChart data={performanceMonthlyChartData} margin={{ top: 10, right: 16, left: 0, bottom: 8 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#DFEAF0" />
+                          <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <YAxis tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <Area type="monotone" dataKey="الإنفاق الفعلي" stroke="#D97706" fill="#FEF3C7" />
+                          <Area type="monotone" dataKey="الحجوزات" stroke="#1769AA" fill="#DBEAFE" />
+                          <Area type="monotone" dataKey="الحضور الفعلي" stroke="#059669" fill="#D1FAE5" />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+
+                <div className={cardClass}>
+                  <h3 className="text-sm font-black text-[#172B3A] mb-3 flex items-center gap-2">
+                    <BarChart3 size={16} className="text-[#1769AA]" /> مقارنة كفاءة التكلفة (CPL / CPB) ومعدل التحويل
+                  </h3>
+                  {performanceEfficiencyChartData.length === 0 ? (
+                    <p className="text-xs text-[#718394] py-12 text-center">لا توجد بيانات كافية لعرض مقارنة التكلفة.</p>
+                  ) : (
+                    <div className="h-[260px] w-full" dir="ltr">
+                      <ResponsiveContainer width="100%" height={260}>
+                        <BarChart data={performanceEfficiencyChartData} margin={{ top: 10, right: 16, left: 0, bottom: 8 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#DFEAF0" />
+                          <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <YAxis tick={{ fontSize: 11, fill: '#556B7B' }} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <Bar dataKey="CPL (تكلفة العميل)" fill="#087F8C" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="CPB (تكلفة الحجز)" fill="#1769AA" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="معدل التحويل %" fill="#059669" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {(canEditCampaigns || canManageBudgets || canViewReports) && (
                 <form onSubmit={handleSavePerformance} className={cardClass}>
                   <h3 className="text-sm font-black text-[#172B3A] mb-3 flex items-center gap-2">
@@ -2231,6 +2519,227 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
                     </tbody>
                   </table>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== G. SCHEDULED MESSAGE DRAFTS TAB ===================== */}
+          {subTab === 'drafts' && (
+            <div className="space-y-4">
+              <div className={cardClass}>
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-sm font-black text-[#172B3A] flex items-center gap-2">
+                      <MessageSquarePlus size={16} className="text-[#087F8C]" /> مسودات الرسائل التسويقية المجدولة ({filteredDraftsList.length})
+                    </h3>
+                    <p className="text-xs text-[#556B7B] mt-0.5">
+                      تجهيز وجدولة قوالب رسائل التوعية والعروض والمتابعة لفريق الاستقبال والتسويق للإرسال اليدوي المنظم عبر واتساب أو SMS أو البريد.
+                    </p>
+                  </div>
+                  {canManageMessageDrafts && (
+                    <button
+                      type="button"
+                      onClick={openCreateDraftModal}
+                      className="flex items-center gap-1.5 fv-btn-primary text-white px-4 py-2 rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      <Plus size={15} /> إنشاء مسودة رسالة مجدولة
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mb-4">
+                  <div className="relative">
+                    <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                    <input
+                      type="text"
+                      value={draftSearch}
+                      onChange={(e) => setDraftSearch(e.target.value)}
+                      placeholder="بحث في عنوان المسودة أو نص الرسالة..."
+                      className={`${inputClass} !pr-9 !py-2 text-xs`}
+                      aria-label="بحث في مسودات الرسائل"
+                    />
+                  </div>
+                  <select
+                    value={draftChannelFilter}
+                    onChange={(e) => setDraftChannelFilter(e.target.value)}
+                    className={`${inputClass} !py-2 text-xs`}
+                    aria-label="تصفية مسودات الرسائل حسب القناة"
+                  >
+                    <option value="">كل القنوات (WhatsApp / SMS / Email)</option>
+                    {MARKETING_MESSAGE_DRAFT_CHANNELS.map((ch) => (
+                      <option key={ch} value={ch}>{ch}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={draftStatusFilter}
+                    onChange={(e) => setDraftStatusFilter(e.target.value)}
+                    className={`${inputClass} !py-2 text-xs`}
+                    aria-label="تصفية مسودات الرسائل حسب الحالة"
+                  >
+                    <option value="">كل الحالات</option>
+                    {MARKETING_MESSAGE_DRAFT_STATUSES.map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {filteredDraftsList.length === 0 ? (
+                  <div className="py-12 text-center text-[#718394]">
+                    <MessageSquarePlus className="w-12 h-12 mx-auto mb-3 opacity-30 text-[#087F8C]" />
+                    <p className="font-bold text-sm text-[#172B3A]">لا توجد مسودات رسائل مجدولة مطابقة</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {filteredDraftsList.map((draft) => {
+                      const camp = draft.campaignId ? campaignNameMap.get(draft.campaignId) : undefined;
+                      const segLabel = MARKETING_MESSAGE_SEGMENTS.find((s) => s.id === draft.targetSegment)?.label || draft.targetSegment;
+                      const liveCount = computeSegmentRecipientCount(leads, draft.targetSegment, draft.campaignId);
+                      const renderedPreview = renderMarketingDraftPreview(draft.messageBody, {
+                        patientName: 'أحمد محمد',
+                        campaignName: camp?.campaignName || 'حملة المركز',
+                        serviceName: camp?.relatedServiceName || 'فحص العيون',
+                        bookingUrl: camp ? buildCampaignTrackingUrl(camp.campaignCode, draft.channel) : '',
+                      });
+                      return (
+                        <div key={draft.id} className="bg-[#F5FAFC] rounded-2xl p-4 border border-[#DFEAF0] space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-black text-sm text-[#172B3A]">{draft.title}</span>
+                                <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold ${DRAFT_STATUS_BADGE[draft.status]}`}>
+                                  {draft.status}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-lg bg-white border border-[#DFEAF0] text-[10px] font-bold text-[#1769AA]">
+                                  {draft.channel}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-[#556B7B] mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                                <span>الشريحة: <strong>{segLabel}</strong> ({liveCount} مستلم محتمل)</span>
+                                {camp && <span>الحملة: <strong>{camp.campaignName}</strong></span>}
+                              </div>
+                              {draft.scheduledAt && (
+                                <div className="text-[11px] text-[#087F8C] font-bold mt-1 flex items-center gap-1 fv-num">
+                                  <Clock size={12} /> موعد الجدولة: {new Date(draft.scheduledAt).toLocaleString('ar-EG')}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(renderedPreview, 'نص الرسالة المعاين')}
+                                className="p-1.5 rounded-lg bg-white border border-[#DFEAF0] text-[#087F8C] cursor-pointer"
+                                title="نسخ النص الجاهز"
+                              >
+                                <Copy size={13} />
+                              </button>
+                              {canManageMessageDrafts && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditDraftModal(draft)}
+                                    className="p-1.5 rounded-lg bg-white border border-[#DFEAF0] text-[#1769AA] cursor-pointer"
+                                    title="تعديل المسودة"
+                                  >
+                                    <Edit2 size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void deleteMarketingMessageDraft(draft, actor)
+                                        .then(() => {
+                                          toast.success('تم حذف المسودة');
+                                          void loadData(false);
+                                        })
+                                        .catch((e) => toast.error(e.message))
+                                    }
+                                    className="p-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 cursor-pointer"
+                                    title="حذف المسودة"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="bg-white rounded-xl p-3 border border-[#DFEAF0] text-xs text-[#172B3A] whitespace-pre-line">
+                            {draft.messageBody}
+                          </div>
+
+                          {canManageMessageDrafts && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#DFEAF0]/70">
+                              {draft.status === 'مسودة' && draft.scheduledAt && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateMarketingMessageDraftStatus(draft, 'مجدولة', actor)
+                                      .then(() => {
+                                        toast.success('تم تفعيل جدولة الرسالة');
+                                        void loadData(false);
+                                      })
+                                      .catch((e) => toast.error(e.message))
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-bold cursor-pointer"
+                                >
+                                  تفعيل الجدولة
+                                </button>
+                              )}
+                              {(draft.status === 'مسودة' || draft.status === 'مجدولة') && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateMarketingMessageDraftStatus(draft, 'جاهزة للإرسال', actor)
+                                      .then(() => {
+                                        toast.success('تم تحديد الرسالة كجاهزة للإرسال');
+                                        void loadData(false);
+                                      })
+                                      .catch((e) => toast.error(e.message))
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold cursor-pointer"
+                                >
+                                  جاهزة للإرسال
+                                </button>
+                              )}
+                              {draft.status !== 'تم الإرسال يدوياً' && draft.status !== 'ملغاة' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateMarketingMessageDraftStatus(draft, 'تم الإرسال يدوياً', actor)
+                                      .then(() => {
+                                        toast.success('تم توثيق الإرسال اليدوي');
+                                        void loadData(false);
+                                      })
+                                      .catch((e) => toast.error(e.message))
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Send size={11} /> تأكيد الإرسال اليدوي
+                                </button>
+                              )}
+                              {draft.status !== 'ملغاة' && draft.status !== 'تم الإرسال يدوياً' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateMarketingMessageDraftStatus(draft, 'ملغاة', actor)
+                                      .then(() => {
+                                        toast.success('تم إلغاء المسودة');
+                                        void loadData(false);
+                                      })
+                                      .catch((e) => toast.error(e.message))
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2866,6 +3375,149 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
               )}
             </div>
           </div>
+        </div>
+      )}
+      {/* ===================== MODAL: CREATE / EDIT SCHEDULED MESSAGE DRAFT ===================== */}
+      {showDraftModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <form onSubmit={handleSaveDraft} className="bg-white rounded-3xl border border-[#DFEAF0] shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#DFEAF0] pb-3">
+              <h3 className="text-base font-black text-[#172B3A]">
+                {editingDraft ? 'تعديل مسودة الرسالة المجدولة' : 'إنشاء مسودة رسالة مجدولة'}
+              </h3>
+              <button type="button" onClick={() => setShowDraftModal(false)} className="text-[#718394] cursor-pointer"><X size={20} /></button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#718394] mb-1">عنوان المسودة *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftForm.title}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, title: e.target.value }))}
+                  placeholder="مثال: تذكير عرض فحص الشبكية لشهر يناير"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#718394] mb-1">القناة المستهدفة</label>
+                <select
+                  value={draftForm.channel}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, channel: e.target.value as MarketingMessageDraftChannel }))}
+                  className={inputClass}
+                >
+                  {MARKETING_MESSAGE_DRAFT_CHANNELS.map((ch) => <option key={ch} value={ch}>{ch}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#718394] mb-1">الحملة المرتبطة (اختياري)</label>
+                <select
+                  value={draftForm.campaignId}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, campaignId: e.target.value }))}
+                  className={inputClass}
+                >
+                  <option value="">غير مرتبطة بحملة محددة</option>
+                  {campaigns.filter((c) => !c.isArchived).map((c) => (
+                    <option key={c.id} value={c.id}>{c.campaignName} ({c.campaignCode})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#718394] mb-1">شريحة المستلمين</label>
+                <select
+                  value={draftForm.targetSegment}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, targetSegment: e.target.value as MarketingMessageSegment }))}
+                  className={inputClass}
+                >
+                  {MARKETING_MESSAGE_SEGMENTS.map((seg) => (
+                    <option key={seg.id} value={seg.id}>{seg.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#718394] mb-1">الحالة</label>
+                <select
+                  value={draftForm.status}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, status: e.target.value as MarketingMessageDraftStatus }))}
+                  className={inputClass}
+                >
+                  {MARKETING_MESSAGE_DRAFT_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#718394] mb-1">
+                  موعد الجدولة المقترح {draftForm.status === 'مجدولة' ? '*' : '(اختياري)'}
+                </label>
+                <input
+                  type="datetime-local"
+                  value={draftForm.scheduledAt}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, scheduledAt: e.target.value }))}
+                  className={`${inputClass} fv-num`}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label className="text-xs font-bold text-[#718394]">نص الرسالة *</label>
+                  <div className="flex flex-wrap gap-1">
+                    {['{اسم_المريض}', '{اسم_الحملة}', '{الخدمة}', '{رابط_الحجز}'].map((tok) => (
+                      <button
+                        key={tok}
+                        type="button"
+                        onClick={() => setDraftForm((p) => ({ ...p, messageBody: `${p.messageBody} ${tok}`.trim() }))}
+                        className="px-2 py-0.5 rounded bg-[#F5FAFC] border border-[#DFEAF0] text-[10px] font-bold text-[#087F8C] cursor-pointer"
+                      >
+                        + {tok}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <textarea
+                  rows={4}
+                  required
+                  value={draftForm.messageBody}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, messageBody: e.target.value }))}
+                  className={inputClass}
+                />
+                <div className="mt-2 p-3 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] text-xs space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#556B7B]">
+                    <span>معاينة حية للرسالة:</span>
+                    <span className="text-[#087F8C] fv-num">
+                      العدد المقدر للشريحة: {computeSegmentRecipientCount(leads, draftForm.targetSegment, draftForm.campaignId || null)} مستلم
+                    </span>
+                  </div>
+                  <p className="text-[#172B3A] whitespace-pre-line">
+                    {renderMarketingDraftPreview(draftForm.messageBody, {
+                      patientName: 'أحمد محمد',
+                      campaignName: campaigns.find((c) => c.id === draftForm.campaignId)?.campaignName || 'حملة المركز',
+                      serviceName: campaigns.find((c) => c.id === draftForm.campaignId)?.relatedServiceName || 'فحص العيون',
+                      bookingUrl: campaigns.find((c) => c.id === draftForm.campaignId)
+                        ? buildCampaignTrackingUrl(campaigns.find((c) => c.id === draftForm.campaignId)!.campaignCode, draftForm.channel)
+                        : 'https://clinic.local',
+                    })}
+                  </p>
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#718394] mb-1">ملاحظات داخلية لفريق التسويق</label>
+                <input
+                  type="text"
+                  value={draftForm.notes}
+                  onChange={(e) => setDraftForm((p) => ({ ...p, notes: e.target.value }))}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#DFEAF0]">
+              <button type="button" onClick={() => setShowDraftModal(false)} className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold text-[#556B7B] cursor-pointer">
+                إلغاء
+              </button>
+              <button type="submit" disabled={savingDraft} className="fv-btn-primary text-white px-5 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50">
+                {savingDraft ? 'جاري الحفظ...' : editingDraft ? 'تحديث المسودة' : 'حفظ المسودة'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

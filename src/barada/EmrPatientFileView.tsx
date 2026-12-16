@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Save,
   Scissors,
+  Search,
   ShieldAlert,
   Stethoscope,
   TestTube2,
@@ -324,6 +325,28 @@ export function EmrPatientFileView({
   const [activeTab, setActiveTab] = useState<InnerTab>('timeline');
   const [selectedEncounterId, setSelectedEncounterId] = useState<string>('');
   const [contextBanner, setContextBanner] = useState<string | null>(null);
+
+  // Patient history & longitudinal lookup filters (additive)
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [historyDoctorFilter, setHistoryDoctorFilter] = useState('all');
+  const [historyTypeFilter, setHistoryTypeFilter] = useState('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('all');
+  const [historyDateFrom, setHistoryDateFrom] = useState('');
+  const [historyDateTo, setHistoryDateTo] = useState('');
+  const [opHistoryQuery, setOpHistoryQuery] = useState('');
+  const [bookingHistoryQuery, setBookingHistoryQuery] = useState('');
+  const [diagRecordQuery, setDiagRecordQuery] = useState('');
+  const [diagRecordEyeFilter, setDiagRecordEyeFilter] = useState('all');
+  const [diagRecordPrimaryFilter, setDiagRecordPrimaryFilter] = useState<'all' | 'primary' | 'secondary'>('all');
+  const [invRecordQuery, setInvRecordQuery] = useState('');
+  const [invRecordStatusFilter, setInvRecordStatusFilter] = useState('all');
+  const [invRecordEyeFilter, setInvRecordEyeFilter] = useState('all');
+  const [invRecordAbnormalOnly, setInvRecordAbnormalOnly] = useState(false);
+  const [rxRecordQuery, setRxRecordQuery] = useState('');
+  const [rxRecordStatusFilter, setRxRecordStatusFilter] = useState('all');
+  const [attRecordQuery, setAttRecordQuery] = useState('');
+  const [attRecordCategoryFilter, setAttRecordCategoryFilter] = useState('all');
+  const [attRecordEyeFilter, setAttRecordEyeFilter] = useState('all');
 
   // New encounter form modal
   const [showNewEncounterModal, setShowNewEncounterModal] = useState(false);
@@ -1240,17 +1263,173 @@ export function EmrPatientFileView({
       </div>
 
       {/* TAB 1: Timeline, Linked Bookings & Operations + Audit Log */}
-      {activeTab === 'timeline' && (
+      {activeTab === 'timeline' && (() => {
+        const timelineDoctors = Array.from(
+          new Set(bundle.encounters.map((enc) => (enc.doctorName || '').trim()).filter(Boolean)),
+        );
+        const hq = historyQuery.trim().toLowerCase();
+        const filteredEncounters = bundle.encounters.filter((enc) => {
+          if (historyDoctorFilter !== 'all' && (enc.doctorName || '') !== historyDoctorFilter) return false;
+          if (historyTypeFilter !== 'all' && enc.encounterType !== historyTypeFilter) return false;
+          if (historyStatusFilter !== 'all') {
+            if (historyStatusFilter === 'released' && enc.releaseStatus !== 'released') return false;
+            if (
+              historyStatusFilter === 'finalized' &&
+              !(enc.clinicalNotesStatus === 'finalized' && enc.releaseStatus !== 'released')
+            )
+              return false;
+            if (
+              historyStatusFilter === 'draft' &&
+              !(enc.clinicalNotesStatus !== 'finalized' && enc.releaseStatus !== 'released')
+            )
+              return false;
+          }
+          if (historyDateFrom && enc.visitDate < historyDateFrom) return false;
+          if (historyDateTo && enc.visitDate > historyDateTo) return false;
+          if (hq) {
+            const linkedDiags = bundle.diagnoses
+              .filter((d) => d.encounterId === enc.id)
+              .map((d) => `${d.diagnosisName} ${d.diagnosisNameEn || ''} ${d.icd10Code || ''}`)
+              .join(' ');
+            const linkedRxs = bundle.prescriptions
+              .filter((p) => p.encounterId === enc.id)
+              .map(
+                (p) =>
+                  `${p.prescriptionNumber} ${p.items.map((it) => `${it.medicationName} ${it.genericName || ''}`).join(' ')}`,
+              )
+              .join(' ');
+            const hay =
+              `${enc.visitDate} ${enc.doctorName || ''} ${ENCOUNTER_TYPE_LABELS[enc.encounterType] || ''} ${enc.chiefComplaint || ''} ${enc.presentIllness || ''} ${enc.clinicalAssessment || ''} ${enc.clinicalPlan || ''} ${linkedDiags} ${linkedRxs}`.toLowerCase();
+            if (!hay.includes(hq)) return false;
+          }
+          return true;
+        });
+        const hasHistoryFilters =
+          Boolean(hq) ||
+          historyDoctorFilter !== 'all' ||
+          historyTypeFilter !== 'all' ||
+          historyStatusFilter !== 'all' ||
+          Boolean(historyDateFrom) ||
+          Boolean(historyDateTo);
+
+        const oq = opHistoryQuery.trim().toLowerCase();
+        const filteredPatientOperations = patientOperations.filter((op) => {
+          if (!oq) return true;
+          const hay = `${op.surgeryType} ${op.doctorName} ${op.date} ${op.notes || ''}`.toLowerCase();
+          return hay.includes(oq);
+        });
+
+        const bq = bookingHistoryQuery.trim().toLowerCase();
+        const filteredPatientBookings = patientBookings.filter((b) => {
+          if (!bq) return true;
+          const hay = `${b.service} ${b.doctorName} ${b.date} ${b.time} ${b.status}`.toLowerCase();
+          return hay.includes(bq);
+        });
+
+        return (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className={cardClass}>
-            <h3 className="text-base font-black text-[#172B3A] mb-4 flex items-center gap-2">
-              <History size={18} className="text-[#087F8C]" /> الخط الزمني للزيارات الطبية ({bundle.encounters.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-base font-black text-[#172B3A] flex items-center gap-2">
+                <History size={18} className="text-[#087F8C]" /> الخط الزمني للزيارات الطبية ({filteredEncounters.length}
+                {filteredEncounters.length !== bundle.encounters.length ? ` / ${bundle.encounters.length}` : ''})
+              </h3>
+              {hasHistoryFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryQuery('');
+                    setHistoryDoctorFilter('all');
+                    setHistoryTypeFilter('all');
+                    setHistoryStatusFilter('all');
+                    setHistoryDateFrom('');
+                    setHistoryDateTo('');
+                  }}
+                  className="text-[11px] font-black text-[#087F8C] hover:underline"
+                >
+                  إعادة ضبط الفلاتر
+                </button>
+              )}
+            </div>
+
+            {bundle.encounters.length > 0 && (
+              <div className="p-3 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-2 mb-4">
+                <div className="relative">
+                  <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                  <input
+                    type="text"
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                    placeholder="بحث في التاريخ المرضي للزيارات: الشكوى، التقييم، الخطة، التشخيص، أو الدواء..."
+                    className={`${inputClass} pr-9 text-xs`}
+                    aria-label="بحث في التاريخ الطبي للزيارات"
+                  />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <select
+                    value={historyTypeFilter}
+                    onChange={(e) => setHistoryTypeFilter(e.target.value)}
+                    className={`${inputClass} text-xs`}
+                    aria-label="تصفية حسب نوع الزيارة"
+                  >
+                    <option value="all">كل أنواع الزيارات</option>
+                    {Object.entries(ENCOUNTER_TYPE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={historyDoctorFilter}
+                    onChange={(e) => setHistoryDoctorFilter(e.target.value)}
+                    className={`${inputClass} text-xs`}
+                    aria-label="تصفية حسب الطبيب"
+                  >
+                    <option value="all">كل الأطباء</option>
+                    {timelineDoctors.map((doc) => (
+                      <option key={doc} value={doc}>
+                        {doc}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={historyStatusFilter}
+                    onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                    className={`${inputClass} text-xs`}
+                    aria-label="تصفية حسب حالة الزيارة"
+                  >
+                    <option value="all">كل الحالات</option>
+                    <option value="draft">مسودة</option>
+                    <option value="finalized">معتمد</option>
+                    <option value="released">مُصدر للمريض</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={historyDateFrom}
+                    onChange={(e) => setHistoryDateFrom(e.target.value)}
+                    className={`${inputClass} text-xs fv-num`}
+                    title="من تاريخ"
+                    aria-label="من تاريخ الزيارة"
+                  />
+                  <input
+                    type="date"
+                    value={historyDateTo}
+                    onChange={(e) => setHistoryDateTo(e.target.value)}
+                    className={`${inputClass} text-xs fv-num`}
+                    title="إلى تاريخ"
+                    aria-label="إلى تاريخ الزيارة"
+                  />
+                </div>
+              </div>
+            )}
+
             {bundle.encounters.length === 0 ? (
               <p className="text-xs text-[#718394] py-8 text-center">لم يتم تسجيل زيارات في الملف الطبي بعد.</p>
+            ) : filteredEncounters.length === 0 ? (
+              <p className="text-xs text-[#718394] py-8 text-center">لا توجد زيارات مطابقة لمعايير البحث الحالية.</p>
             ) : (
               <div className="space-y-3">
-                {bundle.encounters.map((enc) => {
+                {filteredEncounters.map((enc) => {
                   const diags = bundle.diagnoses.filter((d) => d.encounterId === enc.id);
                   const rxs = bundle.prescriptions.filter((p) => p.encounterId === enc.id);
                   return (
@@ -1306,14 +1485,32 @@ export function EmrPatientFileView({
           <div className="space-y-6">
             {canViewOperations && (
               <div className={cardClass}>
-                <h3 className="text-base font-black text-[#172B3A] mb-4 flex items-center gap-2">
-                  <Scissors size={18} className="text-[#087F8C]" /> سجل العمليات الجراحية المرتبط ({patientOperations.length})
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h3 className="text-base font-black text-[#172B3A] flex items-center gap-2">
+                    <Scissors size={18} className="text-[#087F8C]" /> سجل العمليات الجراحية المرتبط ({filteredPatientOperations.length}
+                    {filteredPatientOperations.length !== patientOperations.length ? ` / ${patientOperations.length}` : ''})
+                  </h3>
+                </div>
+                {patientOperations.length > 0 && (
+                  <div className="relative mb-3">
+                    <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                    <input
+                      type="text"
+                      value={opHistoryQuery}
+                      onChange={(e) => setOpHistoryQuery(e.target.value)}
+                      placeholder="بحث في سجل العمليات: نوع العملية أو الطبيب أو التاريخ..."
+                      className={`${inputClass} pr-8 text-xs`}
+                      aria-label="بحث في سجل العمليات المرتبط"
+                    />
+                  </div>
+                )}
                 {patientOperations.length === 0 ? (
                   <p className="text-xs text-[#718394] py-4">لا توجد عمليات مسجلة لهذا المريض في سجل العمليات.</p>
+                ) : filteredPatientOperations.length === 0 ? (
+                  <p className="text-xs text-[#718394] py-4">لا توجد عمليات مطابقة للبحث.</p>
                 ) : (
                   <div className="space-y-2.5">
-                    {patientOperations.map((op) => (
+                    {filteredPatientOperations.map((op) => (
                       <div key={op.id} className="p-3.5 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] flex items-center justify-between gap-2">
                         <div>
                           <div className="text-sm font-black text-[#172B3A]">{op.surgeryType}</div>
@@ -1351,13 +1548,29 @@ export function EmrPatientFileView({
 
             <div className={cardClass}>
               <h3 className="text-base font-black text-[#172B3A] mb-3 flex items-center gap-2">
-                <CalendarDays size={18} className="text-[#1769AA]" /> الحجوزات المرتبطة ({patientBookings.length})
+                <CalendarDays size={18} className="text-[#1769AA]" /> الحجوزات المرتبطة ({filteredPatientBookings.length}
+                {filteredPatientBookings.length !== patientBookings.length ? ` / ${patientBookings.length}` : ''})
               </h3>
+              {patientBookings.length > 0 && (
+                <div className="relative mb-3">
+                  <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                  <input
+                    type="text"
+                    value={bookingHistoryQuery}
+                    onChange={(e) => setBookingHistoryQuery(e.target.value)}
+                    placeholder="بحث في الحجوزات: الخدمة أو الطبيب أو التاريخ..."
+                    className={`${inputClass} pr-8 text-xs`}
+                    aria-label="بحث في الحجوزات المرتبطة"
+                  />
+                </div>
+              )}
               {patientBookings.length === 0 ? (
                 <p className="text-xs text-[#718394]">لا توجد حجوزات مسجلة.</p>
+              ) : filteredPatientBookings.length === 0 ? (
+                <p className="text-xs text-[#718394]">لا توجد حجوزات مطابقة للبحث.</p>
               ) : (
                 <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {patientBookings.map((b) => (
+                  {filteredPatientBookings.map((b) => (
                     <div key={b.id} className="p-3 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] text-xs flex items-center justify-between">
                       <div>
                         <div className="font-black text-[#172B3A]">{b.service} — د. {b.doctorName}</div>
@@ -1389,7 +1602,8 @@ export function EmrPatientFileView({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 2: Medical History & Allergies */}
       {activeTab === 'history' && (
@@ -2755,12 +2969,26 @@ export function EmrPatientFileView({
           )}
 
           {(() => {
-            const currentVisitDiagnoses = currentEncounter
+            const dq = diagRecordQuery.trim().toLowerCase();
+            const matchesDiagFilter = (d: EmrEncounterDiagnosis) => {
+              if (diagRecordEyeFilter !== 'all' && d.laterality !== diagRecordEyeFilter) return false;
+              if (diagRecordPrimaryFilter === 'primary' && !d.isPrimary) return false;
+              if (diagRecordPrimaryFilter === 'secondary' && d.isPrimary) return false;
+              if (dq) {
+                const hay =
+                  `${d.diagnosisName} ${d.diagnosisNameEn || ''} ${d.icd10Code || ''} ${d.notes || ''} ${d.diagnosedByName || ''}`.toLowerCase();
+                if (!hay.includes(dq)) return false;
+              }
+              return true;
+            };
+            const currentVisitDiagnoses = (currentEncounter
               ? bundle.diagnoses.filter((d) => d.encounterId === currentEncounter.id)
-              : [];
-            const previousDiagnoses = currentEncounter
+              : []
+            ).filter(matchesDiagFilter);
+            const previousDiagnoses = (currentEncounter
               ? bundle.diagnoses.filter((d) => d.encounterId !== currentEncounter.id)
-              : bundle.diagnoses;
+              : bundle.diagnoses
+            ).filter(matchesDiagFilter);
 
             const renderDiagCard = (d: EmrEncounterDiagnosis, isHistorical: boolean) => (
               <div
@@ -2823,13 +3051,50 @@ export function EmrPatientFileView({
 
             return (
               <div className="space-y-5">
+                <div className="p-3 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div className="relative">
+                    <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                    <input
+                      type="text"
+                      value={diagRecordQuery}
+                      onChange={(e) => setDiagRecordQuery(e.target.value)}
+                      placeholder="بحث في التشخيصات المسجلة أو كود ICD-10..."
+                      className={`${inputClass} pr-8 text-xs`}
+                      aria-label="بحث في التشخيصات المسجلة"
+                    />
+                  </div>
+                  <select
+                    value={diagRecordEyeFilter}
+                    onChange={(e) => setDiagRecordEyeFilter(e.target.value)}
+                    className={`${inputClass} text-xs`}
+                    aria-label="تصفية التشخيصات حسب العين"
+                  >
+                    <option value="all">كل العيون (OD / OS / OU)</option>
+                    {Object.entries(LATERALITY_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={diagRecordPrimaryFilter}
+                    onChange={(e) => setDiagRecordPrimaryFilter(e.target.value as 'all' | 'primary' | 'secondary')}
+                    className={`${inputClass} text-xs`}
+                    aria-label="تصفية التشخيصات حسب الأولوية"
+                  >
+                    <option value="all">أساسي وثانوي</option>
+                    <option value="primary">تشخيص أساسي فقط</option>
+                    <option value="secondary">تشخيص ثانوي فقط</option>
+                  </select>
+                </div>
+
                 {currentEncounter && (
                   <div className="space-y-2.5">
                     <h4 className="text-xs font-black text-[#087F8C]">
                       تشخيصات الزيارة الحالية ({currentVisitDiagnoses.length})
                     </h4>
                     {currentVisitDiagnoses.length === 0 ? (
-                      <p className="text-xs text-[#718394] py-3">لم يتم تسجيل تشخيصات لهذه الزيارة بعد.</p>
+                      <p className="text-xs text-[#718394] py-3">لم يتم تسجيل تشخيصات مطابقة لهذه الزيارة.</p>
                     ) : (
                       currentVisitDiagnoses.map((d) => renderDiagCard(d, false))
                     )}
@@ -2842,6 +3107,9 @@ export function EmrPatientFileView({
                     </h4>
                     {previousDiagnoses.map((d) => renderDiagCard(d, true))}
                   </div>
+                )}
+                {currentVisitDiagnoses.length === 0 && previousDiagnoses.length === 0 && (
+                  <p className="text-xs text-[#718394] text-center py-4">لا توجد تشخيصات مطابقة لمعايير التصفية.</p>
                 )}
               </div>
             );
@@ -3348,11 +3616,76 @@ export function EmrPatientFileView({
             </div>
           )}
 
+          {bundle.investigations.length > 0 && (
+            <div className="p-3 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] grid grid-cols-1 md:grid-cols-4 gap-2 mb-3">
+              <div className="relative">
+                <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                <input
+                  type="text"
+                  value={invRecordQuery}
+                  onChange={(e) => setInvRecordQuery(e.target.value)}
+                  placeholder="بحث في سجل الفحوصات والنتائج..."
+                  className={`${inputClass} pr-8 text-xs`}
+                  aria-label="بحث في الفحوصات المسجلة"
+                />
+              </div>
+              <select
+                value={invRecordStatusFilter}
+                onChange={(e) => setInvRecordStatusFilter(e.target.value)}
+                className={`${inputClass} text-xs`}
+                aria-label="تصفية الفحوصات حسب الحالة"
+              >
+                <option value="all">كل حالات الفحص</option>
+                {Object.entries(INVESTIGATION_STATUS_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={invRecordEyeFilter}
+                onChange={(e) => setInvRecordEyeFilter(e.target.value)}
+                className={`${inputClass} text-xs`}
+                aria-label="تصفية الفحوصات حسب العين"
+              >
+                <option value="all">كل العيون</option>
+                {Object.entries(LATERALITY_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-[#DFEAF0] text-xs font-bold text-[#172B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={invRecordAbnormalOnly}
+                  onChange={(e) => setInvRecordAbnormalOnly(e.target.checked)}
+                />
+                نتائج غير طبيعية فقط
+              </label>
+            </div>
+          )}
+
           <div className="space-y-3">
             {bundle.investigations.length === 0 ? (
               <p className="text-xs text-[#718394] text-center py-6">لا توجد فحوصات أو تحاليل مسجلة لهذا المريض بعد.</p>
-            ) : (
-              bundle.investigations.map((inv) => {
+            ) : (() => {
+              const iq = invRecordQuery.trim().toLowerCase();
+              const filteredInvestigations = bundle.investigations.filter((inv) => {
+                if (invRecordStatusFilter !== 'all' && inv.status !== invRecordStatusFilter) return false;
+                if (invRecordEyeFilter !== 'all' && inv.eye !== invRecordEyeFilter) return false;
+                if (invRecordAbnormalOnly && !inv.isAbnormal) return false;
+                if (iq) {
+                  const hay =
+                    `${inv.testName} ${inv.clinicalIndication || ''} ${inv.resultText || ''} ${inv.interpretationNotes || ''}`.toLowerCase();
+                  if (!hay.includes(iq)) return false;
+                }
+                return true;
+              });
+              if (filteredInvestigations.length === 0) {
+                return <p className="text-xs text-[#718394] text-center py-6">لا توجد فحوصات مطابقة لمعايير التصفية.</p>;
+              }
+              return filteredInvestigations.map((inv) => {
                 const linkedAtt = inv.attachmentId ? bundle.attachments.find((a) => a.id === inv.attachmentId) : undefined;
                 return (
                   <div key={inv.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] flex flex-wrap justify-between items-start gap-3">
@@ -3442,8 +3775,8 @@ export function EmrPatientFileView({
                     )}
                   </div>
                 );
-              })
-            )}
+              });
+            })()}
           </div>
         </div>
       )}
@@ -4087,8 +4420,47 @@ export function EmrPatientFileView({
               </div>
             )}
 
+            {bundle.prescriptions.length > 0 && (
+              <div className="p-3 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div className="relative">
+                  <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                  <input
+                    type="text"
+                    value={rxRecordQuery}
+                    onChange={(e) => setRxRecordQuery(e.target.value)}
+                    placeholder="بحث في سجل الروشتات: رقم الروشتة، الدواء، أو الطبيب..."
+                    className={`${inputClass} pr-8 text-xs`}
+                    aria-label="بحث في الروشتات المسجلة"
+                  />
+                </div>
+                <select
+                  value={rxRecordStatusFilter}
+                  onChange={(e) => setRxRecordStatusFilter(e.target.value)}
+                  className={`${inputClass} text-xs`}
+                  aria-label="تصفية الروشتات حسب الحالة"
+                >
+                  <option value="all">كل حالات الروشتة</option>
+                  <option value="issued">مصدرة ومعتمدة</option>
+                  <option value="draft">مسودة غير مصدرة</option>
+                  <option value="cancelled">ملغاة</option>
+                </select>
+              </div>
+            )}
+
             <div className="space-y-3">
-              {bundle.prescriptions.map((rx, idx) => (
+              {bundle.prescriptions
+                .map((rx, originalIdx) => ({ rx, originalIdx }))
+                .filter(({ rx }) => {
+                  if (rxRecordStatusFilter !== 'all' && rx.status !== rxRecordStatusFilter) return false;
+                  const rq = rxRecordQuery.trim().toLowerCase();
+                  if (rq) {
+                    const hay =
+                      `${rx.prescriptionNumber} ${rx.doctorName || ''} ${rx.notes || ''} ${rx.items.map((it) => `${it.medicationName} ${it.genericName || ''}`).join(' ')}`.toLowerCase();
+                    if (!hay.includes(rq)) return false;
+                  }
+                  return true;
+                })
+                .map(({ rx, originalIdx: idx }) => (
                 <div key={rx.id} className="p-4 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
@@ -5272,11 +5644,66 @@ export function EmrPatientFileView({
             </div>
           )}
 
+          {bundle.attachments.length > 0 && (
+            <div className="p-3 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
+              <div className="relative">
+                <Search size={13} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718394]" />
+                <input
+                  type="text"
+                  value={attRecordQuery}
+                  onChange={(e) => setAttRecordQuery(e.target.value)}
+                  placeholder="بحث في المرفقات: اسم الملف أو الوصف..."
+                  className={`${inputClass} pr-8 text-xs`}
+                  aria-label="بحث في المرفقات المسجلة"
+                />
+              </div>
+              <select
+                value={attRecordCategoryFilter}
+                onChange={(e) => setAttRecordCategoryFilter(e.target.value)}
+                className={`${inputClass} text-xs`}
+                aria-label="تصفية المرفقات حسب التصنيف"
+              >
+                <option value="all">كل تصنيفات المرفقات</option>
+                {Object.entries(ATTACHMENT_CATEGORY_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={attRecordEyeFilter}
+                onChange={(e) => setAttRecordEyeFilter(e.target.value)}
+                className={`${inputClass} text-xs`}
+                aria-label="تصفية المرفقات حسب العين"
+              >
+                <option value="all">كل العيون</option>
+                {Object.entries(LATERALITY_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="space-y-2.5">
             {bundle.attachments.length === 0 ? (
               <p className="text-xs text-[#718394] text-center py-6">لا توجد مرفقات طبية مسجلة.</p>
-            ) : (
-              bundle.attachments.map((att) => (
+            ) : (() => {
+              const aq = attRecordQuery.trim().toLowerCase();
+              const filteredAttachments = bundle.attachments.filter((att) => {
+                if (attRecordCategoryFilter !== 'all' && att.category !== attRecordCategoryFilter) return false;
+                if (attRecordEyeFilter !== 'all' && att.eye !== attRecordEyeFilter) return false;
+                if (aq) {
+                  const hay = `${att.fileName} ${att.description || ''} ${att.uploadedByName || ''}`.toLowerCase();
+                  if (!hay.includes(aq)) return false;
+                }
+                return true;
+              });
+              if (filteredAttachments.length === 0) {
+                return <p className="text-xs text-[#718394] text-center py-6">لا توجد مرفقات مطابقة لمعايير التصفية.</p>;
+              }
+              return filteredAttachments.map((att) => (
                 <div key={att.id} className="p-3.5 bg-[#F5FAFC] rounded-2xl border border-[#DFEAF0] flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-black text-sm text-[#172B3A]">{att.fileName}</div>
@@ -5314,8 +5741,8 @@ export function EmrPatientFileView({
                     )}
                   </div>
                 </div>
-              ))
-            )}
+              ));
+            })()}
           </div>
         </div>
       )}
