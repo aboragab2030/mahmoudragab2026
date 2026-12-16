@@ -214,6 +214,199 @@ body {
   text-wrap: balance;
 }
 
+/* --- Homepage-only Premium Medical Blue Gradient Theme (scoped to activeSection === 'home') --- */
+.barada-app-bg.barada-home-theme {
+  background-color: #F1F6FD;
+  background-image:
+    radial-gradient(60% 40% at 8% 0%, rgba(117, 169, 236, 0.16) 0px, transparent 65%),
+    radial-gradient(50% 35% at 92% 12%, rgba(54, 119, 216, 0.11) 0px, transparent 60%);
+  color: #17243D;
+}
+
+.barada-home-theme > .glass-navbar {
+  background: rgba(255, 255, 255, 0.84);
+  border-bottom-color: rgba(220, 230, 243, 0.85);
+  box-shadow: 0 6px 24px -14px rgba(16, 29, 77, 0.1);
+}
+
+.barada-home-theme > .glass-navbar.navbar-clear {
+  background: transparent;
+  border-bottom-color: rgba(220, 230, 243, 0.18);
+  box-shadow: none;
+}
+
+.barada-home-theme > .glass-navbar.navbar-clear .fv-nav-brand,
+.barada-home-theme > .glass-navbar.navbar-clear .fv-nav-link,
+.barada-home-theme > .glass-navbar.navbar-clear .fv-nav-icon {
+  color: #FFFFFF;
+  text-shadow: 0 1px 8px rgba(16, 29, 77, 0.45);
+}
+
+.barada-home-theme > .glass-navbar.navbar-clear .fv-nav-link:hover {
+  color: #75A9EC;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.barada-home-theme > .glass-navbar:not(.navbar-clear) .fv-nav-brand,
+.barada-home-theme > .glass-navbar:not(.navbar-clear) .fv-nav-link,
+.barada-home-theme > .glass-navbar:not(.navbar-clear) .fv-nav-icon {
+  color: #17243D;
+}
+
+.barada-home-theme > .glass-navbar:not(.navbar-clear) .fv-nav-link:hover,
+.barada-home-theme > .glass-navbar:not(.navbar-clear) .fv-nav-icon:hover {
+  color: #2459A8;
+  background-color: #F1F6FD;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-logo-box {
+  border-color: #DCE6F3;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-logo-icon {
+  color: #2459A8;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-patient-badge {
+  background-color: rgba(36, 89, 168, 0.1);
+  color: #2459A8;
+  border-color: #DCE6F3;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-admin-btn {
+  background-color: #101D4D;
+  color: #FFFFFF;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-admin-btn:hover {
+  background-color: #2459A8;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-admin-icon {
+  color: #75A9EC;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-mobile-drawer {
+  border-top-color: #DCE6F3;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-mobile-link {
+  color: #17243D;
+  border-bottom-color: #DCE6F3;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-mobile-link:hover {
+  color: #2459A8;
+  background-color: #F1F6FD;
+}
+
+.barada-home-theme > .glass-navbar .fv-nav-mobile-login {
+  color: #2459A8;
+  background-color: #F1F6FD;
+  border-color: #DCE6F3;
+}
+
+.barada-home-theme > #home.fv-hero-stage {
+  background-color: #101D4D;
+  background-image:
+    radial-gradient(60% 70% at 75% 30%, rgba(117, 169, 236, 0.22) 0%, transparent 70%),
+    radial-gradient(55% 65% at 20% 80%, rgba(54, 119, 216, 0.28) 0%, transparent 65%),
+    linear-gradient(135deg, #101D4D 0%, #2459A8 55%, #3677D8 100%);
+}
+
+.barada-home-theme > #home .fv-grid-pattern,
+.barada-home-theme > footer .fv-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(117, 169, 236, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(117, 169, 236, 0.08) 1px, transparent 1px);
+}
+
+.barada-home-theme > .glass-navbar .fv-btn-primary,
+.barada-home-theme > #home .fv-btn-primary,
+.barada-home-theme > #offers .fv-btn-primary,
+.barada-home-theme > #doctors .fv-btn-primary {
+  background: linear-gradient(135deg, #101D4D 0%, #2459A8 55%, #3677D8 100%);
+  color: #FFFFFF;
+  box-shadow: 0 10px 24px -8px rgba(16, 29, 77, 0.42);
+}
+
+.barada-home-theme > .glass-navbar .fv-btn-primary:hover,
+.barada-home-theme > #home .fv-btn-primary:hover,
+.barada-home-theme > #offers .fv-btn-primary:hover,
+.barada-home-theme > #doctors .fv-btn-primary:hover {
+  filter: brightness(1.07);
+  box-shadow: 0 14px 28px -8px rgba(36, 89, 168, 0.45);
+}
+
+.barada-home-theme .glass-stats {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: #DCE6F3;
+  box-shadow: 0 20px 48px -18px rgba(16, 29, 77, 0.14);
+}
+
+.barada-home-theme > #services .glass-service-card,
+.barada-home-theme > #partners .glass-service-card {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(241, 246, 253, 0.85) 100%);
+  border-color: #DCE6F3;
+  box-shadow:
+    0 8px 28px -12px rgba(16, 29, 77, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+.barada-home-theme > #services .glass-service-card:hover,
+.barada-home-theme > #partners .glass-service-card:hover {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98) 0%, rgba(241, 246, 253, 0.92) 100%);
+  border-color: rgba(54, 119, 216, 0.46);
+  box-shadow:
+    0 16px 36px -14px rgba(36, 89, 168, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.barada-home-theme > #offers .glass-doctor-card,
+.barada-home-theme > #doctors .glass-doctor-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(241, 246, 253, 0.86) 100%);
+  border-color: #DCE6F3;
+  box-shadow:
+    0 10px 32px -14px rgba(16, 29, 77, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.barada-home-theme > #offers .glass-doctor-card:hover,
+.barada-home-theme > #doctors .glass-doctor-card:hover {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.98) 0%, rgba(241, 246, 253, 0.93) 100%);
+  border-color: rgba(54, 119, 216, 0.52);
+  box-shadow:
+    0 20px 42px -16px rgba(36, 89, 168, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.barada-home-theme > footer.fv-dark-surface {
+  background-color: #101D4D;
+  background-image:
+    radial-gradient(50% 60% at 90% 10%, rgba(117, 169, 236, 0.16) 0%, transparent 65%),
+    linear-gradient(135deg, #101D4D 0%, #1C3E82 55%, #2459A8 100%);
+}
+
+.barada-home-theme > footer .fv-footer-bar {
+  background-image: linear-gradient(90deg, #101D4D 0%, #2459A8 55%, #75A9EC 100%);
+}
+
+.barada-home-theme > footer .fv-footer-accent {
+  color: #75A9EC;
+}
+
+.barada-home-theme > footer .fv-footer-link:hover {
+  color: #75A9EC;
+}
+
+.barada-home-theme > footer .fv-footer-social-fb:hover {
+  background-color: #2459A8;
+}
+
+.barada-home-theme > footer .fv-footer-social-wa:hover {
+  background-color: #3677D8;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glass-service-card,
   .glass-doctor-card,

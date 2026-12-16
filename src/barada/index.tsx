@@ -1804,10 +1804,10 @@ const LoginView = ({ onLogin, settings, isLoading: externalLoading }: { onLogin:
 const SmartStatsBar = ({ settings }: { settings: AppSettings }) => {
     const icons = [Users, Activity, UserPlus, Award];
     const accents = [
-      'bg-[#087F8C]/10 text-[#087F8C] border-[#087F8C]/20',
-      'bg-[#1769AA]/10 text-[#1769AA] border-[#1769AA]/20',
-      'bg-[#25B8C7]/15 text-[#087F8C] border-[#25B8C7]/25',
-      'bg-[#102C48]/10 text-[#172B3A] border-[#102C48]/15',
+      'bg-[#F1F6FD] text-[#2459A8] border-[#DCE6F3]',
+      'bg-[#3677D8]/10 text-[#3677D8] border-[#3677D8]/25',
+      'bg-[#75A9EC]/18 text-[#2459A8] border-[#75A9EC]/35',
+      'bg-[#101D4D]/10 text-[#101D4D] border-[#101D4D]/20',
     ];
     
     return (
@@ -1818,13 +1818,13 @@ const SmartStatsBar = ({ settings }: { settings: AppSettings }) => {
                     const accentCls = accents[idx] || accents[0];
                     return (
                         <div key={idx} className="relative flex flex-col items-center text-center group/item">
-                            {idx !== 0 && <div className="hidden lg:block absolute -right-3 top-1/2 -translate-y-1/2 w-px h-12 bg-[#DFEAF0]"></div>}
+                            {idx !== 0 && <div className="hidden lg:block absolute -right-3 top-1/2 -translate-y-1/2 w-px h-12 bg-[#DCE6F3]"></div>}
                             <div className={`w-12 h-12 rounded-xl border flex items-center justify-center mb-3 transition-transform duration-300 group-hover/item:-translate-y-0.5 ${accentCls}`}>
                                 <StatIcon size={22} />
                             </div>
-                            <h4 className="text-2xl md:text-3xl font-black text-[#172B3A] mb-1 tracking-tight fv-num">{stat.value}</h4>
-                            <p className="text-[#172B3A] text-xs font-bold mb-1">{stat.label}</p>
-                            <span className="text-[11px] font-medium text-[#718394]">{stat.trend}</span>
+                            <h4 className="text-2xl md:text-3xl font-black text-[#17243D] mb-1 tracking-tight fv-num">{stat.value}</h4>
+                            <p className="text-[#17243D] text-xs font-bold mb-1">{stat.label}</p>
+                            <span className="text-[11px] font-medium text-[#64748B]">{stat.trend}</span>
                         </div>
                     );
                 })}
@@ -1840,50 +1840,50 @@ const AboutUs = ({ settings }: { settings: AppSettings, t: any }) => {
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-14 items-center">
                     <div className="relative">
-                        <div className="relative rounded-3xl overflow-hidden border border-[#DFEAF0] shadow-[0_28px_60px_-22px_rgba(11,31,53,0.22)] aspect-[4/5] lg:aspect-auto lg:h-[600px]">
+                        <div className="relative rounded-3xl overflow-hidden border border-[#DCE6F3] shadow-[0_28px_60px_-22px_rgba(16,29,77,0.22)] aspect-[4/5] lg:aspect-auto lg:h-[600px]">
                             <img src={clinicFacilityImg} alt={isAr ? 'مقر مركز برادة للعيون وتجهيزاته الطبية' : 'Barrada Eye Center modern ophthalmology suite'} className="w-full h-full object-cover" />
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#0B1F35]/90 via-[#0B1F35]/20 to-transparent"></div>
-                            <div className="absolute top-6 right-6 bg-white/95 backdrop-blur-md px-5 py-3.5 rounded-2xl shadow-lg border border-[#DFEAF0] flex items-center gap-3.5">
-                                <div className="w-11 h-11 bg-[#087F8C] rounded-xl flex items-center justify-center text-white">
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#101D4D]/90 via-[#101D4D]/22 to-transparent"></div>
+                            <div className="absolute top-6 right-6 bg-white/95 backdrop-blur-md px-5 py-3.5 rounded-2xl shadow-lg border border-[#DCE6F3] flex items-center gap-3.5">
+                                <div className="w-11 h-11 bg-[#2459A8] rounded-xl flex items-center justify-center text-white">
                                     <ShieldCheck size={22} />
                                 </div>
                                 <div>
-                                    <p className="text-[11px] font-bold text-[#718394]">{isAr ? 'خبرة تفوق' : 'Expertise over'}</p>
-                                    <p className="text-lg font-black text-[#172B3A] fv-num">{isAr ? '20 عاماً' : '20 Years'}</p>
+                                    <p className="text-[11px] font-bold text-[#64748B]">{isAr ? 'خبرة تفوق' : 'Expertise over'}</p>
+                                    <p className="text-lg font-black text-[#17243D] fv-num">{isAr ? '20 عاماً' : '20 Years'}</p>
                                 </div>
                             </div>
-                            <div className="absolute bottom-6 right-6 left-6 bg-[#0B1F35]/75 backdrop-blur-xl p-6 rounded-2xl border border-white/15 text-white">
+                            <div className="absolute bottom-6 right-6 left-6 bg-[#101D4D]/82 backdrop-blur-xl p-6 rounded-2xl border border-white/15 text-white">
                                 <h4 className="font-black text-xl mb-2 text-white">{isAr ? 'رعاية طبية بمعايير عالمية' : 'World-class Medical Care'}</h4>
-                                <p className="text-sm text-slate-200 leading-relaxed font-medium">{isAr ? 'نحن في مركز براده نؤمن أن الرؤية هي أثمن ما يملكه الإنسان، ولذلك نكرس أحدث التقنيات الجراحية لخدمة أعينكم.' : 'At Barada Center, we believe vision is humanity\'s most precious asset, so we dedicate advanced surgical technologies to serve your eyes.'}</p>
+                                <p className="text-sm text-[#DCE6F3] leading-relaxed font-medium">{isAr ? 'نحن في مركز براده نؤمن أن الرؤية هي أثمن ما يملكه الإنسان، ولذلك نكرس أحدث التقنيات الجراحية لخدمة أعينكم.' : 'At Barada Center, we believe vision is humanity\'s most precious asset, so we dedicate advanced surgical technologies to serve your eyes.'}</p>
                             </div>
                         </div>
                     </div>
                     <div className="space-y-8">
                         <div className="space-y-4">
-                            <span className="text-[#087F8C] text-xs font-extrabold tracking-wide uppercase inline-block">{isAr ? 'قصتنا ونجاحنا' : 'Our Story & Success'}</span>
-                            <h2 className="text-3xl md:text-5xl font-black text-[#172B3A] leading-[1.2] tracking-tight fv-balance">
+                            <span className="text-[#2459A8] text-xs font-extrabold tracking-wide uppercase inline-block">{isAr ? 'قصتنا ونجاحنا' : 'Our Story & Success'}</span>
+                            <h2 className="text-3xl md:text-5xl font-black text-[#17243D] leading-[1.2] tracking-tight fv-balance">
                                 {isAr ? (
-                                    <>نصنع مستقبلاً <span className="text-[#087F8C]">أكثر إشراقاً</span> لعينيك</>
+                                    <>نصنع مستقبلاً <span className="text-[#2459A8]">أكثر إشراقاً</span> لعينيك</>
                                 ) : (
-                                    <>Creating a <span className="text-[#087F8C]">Brighter</span> Future for Your Eyes</>
+                                    <>Creating a <span className="text-[#2459A8]">Brighter</span> Future for Your Eyes</>
                                 )}
                             </h2>
-                            <p className="text-[#718394] text-lg leading-relaxed font-medium">{isAr ? 'تأسس مركز براده ليكون الصرح الطبي الأول المتخصص في طب وجراحة العيون، حيث نجمع بين الإرث الأكاديمي والخبرة العملية والتقنيات الرقمية المتقدمة.' : 'Barada Center was founded to be a leading specialized medical facility for ophthalmology, combining academic heritage with practical experience and advanced digital technologies.'}</p>
+                            <p className="text-[#64748B] text-lg leading-relaxed font-medium">{isAr ? 'تأسس مركز براده ليكون الصرح الطبي الأول المتخصص في طب وجراحة العيون، حيث نجمع بين الإرث الأكاديمي والخبرة العملية والتقنيات الرقمية المتقدمة.' : 'Barada Center was founded to be a leading specialized medical facility for ophthalmology, combining academic heritage with practical experience and advanced digital technologies.'}</p>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                            <div className="p-7 bg-white rounded-2xl border border-[#DFEAF0] hover:border-[#087F8C]/40 shadow-[0_6px_20px_-14px_rgba(11,31,53,0.12)] transition-all">
-                                <div className="w-12 h-12 bg-[#087F8C]/10 rounded-xl flex items-center justify-center text-[#087F8C] mb-5">
+                            <div className="p-7 bg-white rounded-2xl border border-[#DCE6F3] hover:border-[#3677D8]/45 shadow-[0_6px_20px_-14px_rgba(16,29,77,0.12)] transition-all">
+                                <div className="w-12 h-12 bg-[#F1F6FD] rounded-xl flex items-center justify-center text-[#2459A8] mb-5">
                                     <Target size={24} />
                                 </div>
-                                <h4 className="text-xl font-black text-[#172B3A] mb-2.5">{isAr ? 'رؤيتنا' : 'Our Vision'}</h4>
-                                <p className="text-sm text-[#718394] leading-relaxed font-medium">{isAr ? 'أن نبقى الخيار الأول والأكثر موثوقية في الشرق الأوسط عبر تقديم حلول بصرية متكاملة وآمنة.' : 'To remain the first and most trusted choice in the Middle East by providing integrated and safe optical solutions.'}</p>
+                                <h4 className="text-xl font-black text-[#17243D] mb-2.5">{isAr ? 'رؤيتنا' : 'Our Vision'}</h4>
+                                <p className="text-sm text-[#64748B] leading-relaxed font-medium">{isAr ? 'أن نبقى الخيار الأول والأكثر موثوقية في الشرق الأوسط عبر تقديم حلول بصرية متكاملة وآمنة.' : 'To remain the first and most trusted choice in the Middle East by providing integrated and safe optical solutions.'}</p>
                             </div>
-                            <div className="p-7 bg-white rounded-2xl border border-[#DFEAF0] hover:border-[#1769AA]/40 shadow-[0_6px_20px_-14px_rgba(11,31,53,0.12)] transition-all">
-                                <div className="w-12 h-12 bg-[#1769AA]/10 rounded-xl flex items-center justify-center text-[#1769AA] mb-5">
+                            <div className="p-7 bg-white rounded-2xl border border-[#DCE6F3] hover:border-[#3677D8]/45 shadow-[0_6px_20px_-14px_rgba(16,29,77,0.12)] transition-all">
+                                <div className="w-12 h-12 bg-[#F1F6FD] rounded-xl flex items-center justify-center text-[#3677D8] mb-5">
                                     <Compass size={24} />
                                 </div>
-                                <h4 className="text-xl font-black text-[#172B3A] mb-2.5">{isAr ? 'رسالتنا' : 'Our Mission'}</h4>
-                                <p className="text-sm text-[#718394] leading-relaxed font-medium">{isAr ? 'الالتزام بالابتكار الطبي المستمر وتوفير تجربة مريض استثنائية ترتكز على الشفافية والنتائج الملموسة.' : 'Commitment to continuous medical innovation and providing an exceptional patient experience focused on transparency and tangible results.'}</p>
+                                <h4 className="text-xl font-black text-[#17243D] mb-2.5">{isAr ? 'رسالتنا' : 'Our Mission'}</h4>
+                                <p className="text-sm text-[#64748B] leading-relaxed font-medium">{isAr ? 'الالتزام بالابتكار الطبي المستمر وتوفير تجربة مريض استثنائية ترتكز على الشفافية والنتائج الملموسة.' : 'Commitment to continuous medical innovation and providing an exceptional patient experience focused on transparency and tangible results.'}</p>
                             </div>
                         </div>
                     </div>
@@ -1970,15 +1970,15 @@ const Navbar = ({
         <div className="flex justify-between h-18 md:h-20 items-center">
           <div className="flex items-center">
             <div className="shrink-0 flex items-center gap-2.5 cursor-pointer group glass-logo" onClick={handleLogoClick}>
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden border border-[#DFEAF0]/60 bg-white/90 transition-transform group-hover:scale-105 active:scale-95">
+              <div className="fv-nav-logo-box w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden border border-[#DFEAF0]/60 bg-white/90 transition-transform group-hover:scale-105 active:scale-95">
                 {settings.logoUrl ? (
                   <img src={settings.logoUrl} alt="Logo" className="w-full h-full object-contain" />
                 ) : (
-                  <Eye size={22} className="text-[#087F8C]" />
+                  <Eye size={22} className="fv-nav-logo-icon text-[#087F8C]" />
                 )}
               </div>
               <span className="font-black text-lg md:text-xl text-[#172B3A] tracking-tight fv-nav-brand transition-colors">{settings.appName}</span>
-              {settings.patientMode && <span className="bg-[#087F8C]/10 text-[#087F8C] text-[9px] font-black px-2 py-0.5 rounded-md border border-[#087F8C]/20 uppercase tracking-tighter mr-1">Patient Mode</span>}
+              {settings.patientMode && <span className="fv-nav-patient-badge bg-[#087F8C]/10 text-[#087F8C] text-[9px] font-black px-2 py-0.5 rounded-md border border-[#087F8C]/20 uppercase tracking-tighter mr-1">Patient Mode</span>}
             </div>
           </div>
           <div className="hidden md:flex items-center gap-1 lg:gap-2">
@@ -2038,8 +2038,8 @@ const Navbar = ({
 
             {currentUser ? (
               <div className="flex items-center gap-2 mr-3 border-r border-[#DFEAF0]/60 pr-3">
-                 <button onClick={() => onNavigate('admin')} className="bg-[#0B1F35] hover:bg-[#102C48] text-white px-4 py-2 rounded-xl transition-all shadow-xs border border-white/10 flex items-center gap-2 text-sm font-bold active:scale-95">
-                  <Settings size={16} className="text-[#25B8C7]" />
+                 <button onClick={() => onNavigate('admin')} className="fv-nav-admin-btn bg-[#0B1F35] hover:bg-[#102C48] text-white px-4 py-2 rounded-xl transition-all shadow-xs border border-white/10 flex items-center gap-2 text-sm font-bold active:scale-95">
+                  <Settings size={16} className="fv-nav-admin-icon text-[#25B8C7]" />
                   <span>{currentUser.name}</span>
                 </button>
                 <button onClick={onLogout} className="text-red-500 hover:bg-red-500/10 p-2 rounded-xl transition-all active:scale-90" title={t.logout}>
@@ -2108,15 +2108,15 @@ const Navbar = ({
         </div>
       )}
       {isOpen && (
-        <div className="md:hidden bg-white border-t border-[#DFEAF0] absolute w-full h-[calc(100vh-4.5rem)] overflow-y-auto shadow-xl z-30 animate-in slide-in-from-right duration-300">
+        <div className="fv-nav-mobile-drawer md:hidden bg-white border-t border-[#DFEAF0] absolute w-full h-[calc(100vh-4.5rem)] overflow-y-auto shadow-xl z-30 animate-in slide-in-from-right duration-300">
           <div className="px-4 pb-20 space-y-1 sm:px-6 pt-4">
             {navItems.map((item) => (
-              <button key={item.id} onClick={() => { onNavigate(item.id); setIsOpen(false); }} className="text-[#172B3A] hover:text-[#087F8C] hover:bg-[#F5FAFC] block px-4 py-4 rounded-xl text-base font-bold w-full text-right border-b border-[#DFEAF0]/60 transition-all active:scale-95">
+              <button key={item.id} onClick={() => { onNavigate(item.id); setIsOpen(false); }} className="fv-nav-mobile-link text-[#172B3A] hover:text-[#087F8C] hover:bg-[#F5FAFC] block px-4 py-4 rounded-xl text-base font-bold w-full text-right border-b border-[#DFEAF0]/60 transition-all active:scale-95">
                 {item.name}
               </button>
             ))}
              {(currentUser || !settings.patientMode) && (
-               <button onClick={() => { currentUser ? onLogout() : onLoginClick(); setIsOpen(false); }} className={`block px-4 py-4 rounded-xl text-base font-bold w-full text-right ${currentUser ? 'text-red-600 bg-red-50' : 'text-[#087F8C] bg-[#F5FAFC] border border-[#DFEAF0]'} mt-6 transition-all active:scale-95`}>
+               <button onClick={() => { currentUser ? onLogout() : onLoginClick(); setIsOpen(false); }} className={`block px-4 py-4 rounded-xl text-base font-bold w-full text-right ${currentUser ? 'text-red-600 bg-red-50' : 'fv-nav-mobile-login text-[#087F8C] bg-[#F5FAFC] border border-[#DFEAF0]'} mt-6 transition-all active:scale-95`}>
                   {currentUser ? t.logout : t.login}
                 </button>
              )}
@@ -2140,7 +2140,7 @@ const Hero = ({ onCtaClick, images, title, description, t }: { onCtaClick: () =>
     <div id="home" className="relative min-h-[640px] md:min-h-[680px] flex items-center justify-center overflow-hidden fv-hero-stage -mt-20 pt-20">
       {images.map((img, index) => (
         <div key={img.id} className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${index === currentIndex ? 'opacity-100' : 'opacity-0'}`}>
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0B1F35]/80 via-[#0B1F35]/65 to-[#0B1F35]/90 z-10"></div> 
+          <div className="absolute inset-0 bg-gradient-to-b from-[#101D4D]/82 via-[#101D4D]/65 to-[#2459A8]/88 z-10"></div> 
           <img src={img.url} alt="Hero" className="w-full h-full object-fill" />
         </div>
       ))}
@@ -2148,14 +2148,14 @@ const Hero = ({ onCtaClick, images, title, description, t }: { onCtaClick: () =>
       <div className="relative z-20 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-white pb-12">
         <div className="animate-in fade-in slide-in-from-bottom-8 duration-700">
             <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black mb-6 leading-[1.15] tracking-tight drop-shadow-xl fv-balance">{title}</h1>
-            <p className="text-base sm:text-lg md:text-xl mb-10 text-slate-200 leading-relaxed max-w-2xl mx-auto font-medium">{description}</p>
+            <p className="text-base sm:text-lg md:text-xl mb-10 text-[#DCE6F3] leading-relaxed max-w-2xl mx-auto font-medium">{description}</p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
                 <button onClick={onCtaClick} className="fv-btn-primary px-9 py-4 rounded-xl text-lg font-black flex items-center justify-center gap-3">
                   <Calendar size={22} />
                   {t.arabic === 'العربية' ? 'احجز موعدك الآن' : 'Book Your Appointment Now'}
                 </button>
-                <button onClick={() => document.getElementById('partners')?.scrollIntoView({ behavior: 'smooth' })} className="bg-white/10 backdrop-blur-md border border-white/25 text-white px-9 py-4 rounded-xl text-lg font-bold hover:bg-white/20 transition-all flex items-center justify-center gap-3">
-                  <Handshake size={22} className="text-[#25B8C7]" />
+                <button onClick={() => document.getElementById('partners')?.scrollIntoView({ behavior: 'smooth' })} className="bg-[#101D4D]/55 backdrop-blur-md border border-[#75A9EC]/35 text-white px-9 py-4 rounded-xl text-lg font-bold hover:bg-[#2459A8]/70 transition-all flex items-center justify-center gap-3">
+                  <Handshake size={22} className="text-[#75A9EC]" />
                   {t.arabic === 'العربية' ? 'استعرض التعاقدات' : 'View Partners'}
                 </button>
             </div>
@@ -2164,7 +2164,7 @@ const Hero = ({ onCtaClick, images, title, description, t }: { onCtaClick: () =>
       {images.length > 1 && (
         <div className="absolute bottom-20 left-0 right-0 z-20 flex justify-center gap-2.5">
           {images.map((_, idx) => (
-              <button key={idx} onClick={() => setCurrentIndex(idx)} className={`h-2 rounded-full transition-all duration-300 ${idx === currentIndex ? 'bg-[#25B8C7] w-9' : 'bg-white/40 hover:bg-white/75 w-2.5'}`} aria-label={`Slide ${idx + 1}`} />
+              <button key={idx} onClick={() => setCurrentIndex(idx)} className={`h-2 rounded-full transition-all duration-300 ${idx === currentIndex ? 'bg-[#75A9EC] w-9' : 'bg-white/40 hover:bg-[#DCE6F3]/80 w-2.5'}`} aria-label={`Slide ${idx + 1}`} />
           ))}
         </div>
       )}
@@ -4668,8 +4668,8 @@ const handlePrint = (title: string, contentHtml: string) => {
 // Shown in a home page section while its items are still loading from the database.
 const SectionLoading = ({ language }: { language: 'ar' | 'en' }) => (
   <div className="py-12 text-center" role="status">
-    <div className="w-10 h-10 border-4 border-[#087F8C] border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-    <p className="text-[#718394] font-bold text-sm">{language === 'ar' ? 'جاري التحميل…' : 'Loading…'}</p>
+    <div className="w-10 h-10 border-4 border-[#2459A8] border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+    <p className="text-[#64748B] font-bold text-sm">{language === 'ar' ? 'جاري التحميل…' : 'Loading…'}</p>
   </div>
 );
 
@@ -4678,62 +4678,62 @@ const DoctorsList = ({ doctors, onBook, language, isLoading = false }: { doctors
   const filteredDoctors = doctors.filter(doc => doc.name.toLowerCase().includes(searchTerm.toLowerCase()) || doc.specialty.toLowerCase().includes(searchTerm.toLowerCase()));
   return (
     <div id="doctors" className="py-24 relative overflow-hidden scroll-mt-20">
-      <div className="pointer-events-none absolute -top-16 right-[-8%] w-[28rem] h-[28rem] rounded-full bg-[#25B8C7]/12 blur-3xl"></div>
-      <div className="pointer-events-none absolute bottom-0 left-[-6%] w-[26rem] h-[26rem] rounded-full bg-[#1769AA]/10 blur-3xl"></div>
+      <div className="pointer-events-none absolute -top-16 right-[-8%] w-[28rem] h-[28rem] rounded-full bg-[#75A9EC]/14 blur-3xl"></div>
+      <div className="pointer-events-none absolute bottom-0 left-[-6%] w-[26rem] h-[26rem] rounded-full bg-[#3677D8]/10 blur-3xl"></div>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         <div className="text-center mb-14">
-          <span className="text-[#066D78] text-xs font-extrabold uppercase tracking-widest mb-3 inline-block">
+          <span className="text-[#2459A8] text-xs font-extrabold uppercase tracking-widest mb-3 inline-block">
             {language === 'ar' ? 'نخبة من الاستشاريين' : 'Elite Consultants'}
           </span>
-          <h2 className="text-3xl md:text-5xl font-black text-[#172B3A] mb-4 tracking-tight leading-tight fv-balance">
+          <h2 className="text-3xl md:text-5xl font-black text-[#17243D] mb-4 tracking-tight leading-tight fv-balance">
             {language === 'ar' ? 'تعرف على فريقنا الطبي' : 'Meet Our Medical Team'}
           </h2>
-          <p className="text-[#4A5F72] text-base md:text-lg font-medium max-w-2xl mx-auto">
+          <p className="text-[#64748B] text-base md:text-lg font-medium max-w-2xl mx-auto">
             {language === 'ar' ? 'نضم مجموعة من أمهر الأطباء الحاصلين على أعلى المؤهلات العلمية لتقديم رعاية طبية متميزة لعينيك.' : 'We host a group of the most skilled doctors with the highest scientific qualifications to provide distinguished medical care for your eyes.'}
           </p>
-          <div className="w-16 h-1 bg-gradient-to-r from-[#087F8C] to-[#25B8C7] mx-auto mt-6 rounded-full"></div>
+          <div className="w-16 h-1 bg-gradient-to-r from-[#101D4D] via-[#2459A8] to-[#3677D8] mx-auto mt-6 rounded-full"></div>
         </div>
 
         {isLoading && <SectionLoading language={language} />}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           {filteredDoctors.map(doctor => (
               <div key={doctor.id} className="group relative glass-doctor-card rounded-3xl overflow-hidden transition-all duration-300 flex flex-col h-full">
-                <div className="h-1.5 w-full bg-gradient-to-r from-[#087F8C] via-[#25B8C7] to-[#1769AA]"></div>
+                <div className="h-1.5 w-full bg-gradient-to-r from-[#101D4D] via-[#2459A8] to-[#3677D8]"></div>
                 
                 <div className="p-7 md:p-8 grow flex flex-col">
                   <div className="relative mx-auto mb-7 group-hover:scale-[1.03] transition-transform duration-300">
-                    <div className="w-36 h-36 rounded-2xl overflow-hidden border-2 border-white/85 shadow-[0_14px_30px_-14px_rgba(11,31,53,0.2)] relative z-10 bg-white/80">
+                    <div className="w-36 h-36 rounded-2xl overflow-hidden border-2 border-white/85 shadow-[0_14px_30px_-14px_rgba(16,29,77,0.2)] relative z-10 bg-white/80">
                         <img src={doctor.image} alt={doctor.name} className="w-full h-full object-cover" />
                     </div>
-                    <div className="absolute -bottom-2.5 -right-2.5 w-10 h-10 bg-[#087F8C] text-white rounded-xl flex items-center justify-center shadow-md border-2 border-white z-20">
+                    <div className="absolute -bottom-2.5 -right-2.5 w-10 h-10 bg-[#2459A8] text-white rounded-xl flex items-center justify-center shadow-md border-2 border-white z-20">
                         <CheckCircle size={20} />
                     </div>
                   </div>
 
                   <div className="text-center mb-6">
-                    <h3 className="text-2xl font-black text-[#172B3A] mb-2 group-hover:text-[#066D78] transition-colors leading-tight">{doctor.name}</h3>
-                    <div className="inline-flex items-center gap-2 bg-[#087F8C]/12 text-[#066D78] px-3.5 py-1.5 rounded-xl font-bold text-xs border border-[#087F8C]/25">
+                    <h3 className="text-2xl font-black text-[#17243D] mb-2 group-hover:text-[#2459A8] transition-colors leading-tight">{doctor.name}</h3>
+                    <div className="inline-flex items-center gap-2 bg-[#F1F6FD] text-[#2459A8] px-3.5 py-1.5 rounded-xl font-bold text-xs border border-[#DCE6F3]">
                         <StethoscopeIcon size={14} />
                         {doctor.specialty}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 mb-6">
-                    <div className="bg-white/60 backdrop-blur-xs p-3.5 rounded-2xl border border-[#DFEAF0]/85 text-center shadow-[0_2px_10px_-6px_rgba(11,31,53,0.08)]">
-                        <div className="flex justify-center text-[#1769AA] mb-1.5"><Briefcase size={18} /></div>
-                        <p className="text-[10px] font-bold text-[#4A5F72] uppercase mb-0.5">{language === 'ar' ? 'الخبرة' : 'Experience'}</p>
-                        <p className="text-base font-black text-[#172B3A] fv-num">{doctor.experience} {language === 'ar' ? 'سنة' : 'Years'}</p>
+                    <div className="bg-[#F1F6FD]/80 backdrop-blur-xs p-3.5 rounded-2xl border border-[#DCE6F3] text-center shadow-[0_2px_10px_-6px_rgba(16,29,77,0.08)]">
+                        <div className="flex justify-center text-[#3677D8] mb-1.5"><Briefcase size={18} /></div>
+                        <p className="text-[10px] font-bold text-[#64748B] uppercase mb-0.5">{language === 'ar' ? 'الخبرة' : 'Experience'}</p>
+                        <p className="text-base font-black text-[#17243D] fv-num">{doctor.experience} {language === 'ar' ? 'سنة' : 'Years'}</p>
                     </div>
                   </div>
 
                   <div className="space-y-3.5 mb-7">
                     <div className="flex items-start gap-2.5">
-                        <GraduationCap className="text-[#066D78] shrink-0 mt-0.5" size={17} />
-                        <p className="text-xs font-semibold text-[#3B5062] leading-relaxed">{doctor.education}</p>
+                        <GraduationCap className="text-[#2459A8] shrink-0 mt-0.5" size={17} />
+                        <p className="text-xs font-semibold text-[#64748B] leading-relaxed">{doctor.education}</p>
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
                         {doctor.topSpecialties.map((spec, i) => (
-                            <span key={i} className="bg-white/65 text-[#172B3A] px-2.5 py-1 rounded-lg text-[10px] font-bold border border-[#DFEAF0]/85">
+                            <span key={i} className="bg-[#F1F6FD] text-[#17243D] px-2.5 py-1 rounded-lg text-[10px] font-bold border border-[#DCE6F3]">
                                 {spec}
                             </span>
                         ))}
@@ -4741,10 +4741,10 @@ const DoctorsList = ({ doctors, onBook, language, isLoading = false }: { doctors
                     <DoctorSocialLinks doc={doctor} />
                   </div>
 
-                  <div className="mt-auto pt-5 border-t border-[#DFEAF0]/80 flex items-center justify-between gap-4">
+                  <div className="mt-auto pt-5 border-t border-[#DCE6F3]/80 flex items-center justify-between gap-4">
                     <div className="shrink-0">
-                        <p className="text-[10px] font-bold text-[#4A5F72] uppercase mb-0.5">{language === 'ar' ? 'سعر الكشف' : 'Booking Fee'}</p>
-                        <p className="text-xl font-black text-[#066D78] fv-num">{doctor.fee} <span className="text-xs font-bold text-[#4A5F72]">ج.م</span></p>
+                        <p className="text-[10px] font-bold text-[#64748B] uppercase mb-0.5">{language === 'ar' ? 'سعر الكشف' : 'Booking Fee'}</p>
+                        <p className="text-xl font-black text-[#2459A8] fv-num">{doctor.fee} <span className="text-xs font-bold text-[#64748B]">ج.م</span></p>
                     </div>
                     <button 
                         onClick={() => onBook(doctor)} 
@@ -4769,19 +4769,19 @@ const PartnersSection = ({ partners, language }: { partners: Partner[], language
     <div id="partners" className="py-16 relative scroll-mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center mb-12">
-            <span className="text-[#087F8C] text-xs font-extrabold uppercase tracking-widest mb-2.5 inline-block">{language === 'ar' ? 'التعاقدات والتأمين الطبي' : 'Medical Insurance & Partners'}</span>
-            <h2 className="text-3xl md:text-4xl font-black text-[#172B3A] mb-3 tracking-tight fv-balance">{language === 'ar' ? 'شركاء النجاح' : 'Our Partners'}</h2>
-            <p className="text-[#718394] text-sm md:text-base font-medium max-w-xl mx-auto">{language === 'ar' ? 'نتشرف بالتعاون مع كبرى شركات التأمين والنقابات لتوفير رعاية صحية متميزة' : 'We are honored to cooperate with major insurance companies and unions to provide distinguished health care.'}</p>
-            <div className="w-16 h-1 bg-gradient-to-r from-[#087F8C] to-[#25B8C7] mx-auto mt-6 rounded-full"></div>
+            <span className="text-[#2459A8] text-xs font-extrabold uppercase tracking-widest mb-2.5 inline-block">{language === 'ar' ? 'التعاقدات والتأمين الطبي' : 'Medical Insurance & Partners'}</span>
+            <h2 className="text-3xl md:text-4xl font-black text-[#17243D] mb-3 tracking-tight fv-balance">{language === 'ar' ? 'شركاء النجاح' : 'Our Partners'}</h2>
+            <p className="text-[#64748B] text-sm md:text-base font-medium max-w-xl mx-auto">{language === 'ar' ? 'نتشرف بالتعاون مع كبرى شركات التأمين والنقابات لتوفير رعاية صحية متميزة' : 'We are honored to cooperate with major insurance companies and unions to provide distinguished health care.'}</p>
+            <div className="w-16 h-1 bg-gradient-to-r from-[#101D4D] via-[#2459A8] to-[#3677D8] mx-auto mt-6 rounded-full"></div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
           {partners.map((partner) => (
             <div key={partner.id} className="glass-service-card p-5 rounded-2xl transition-all duration-300 text-center group relative overflow-hidden flex flex-col h-full">
-              <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#F5FAFC] border border-[#DFEAF0] flex items-center justify-center group-hover:scale-105 transition-transform duration-300 overflow-hidden p-1.5">
-                {partner.logo ? <img src={partner.logo} alt={partner.name} className="w-full h-full object-contain rounded-lg" /> : <Handshake size={26} className="text-[#087F8C]" />}
+              <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-[#F1F6FD] border border-[#DCE6F3] flex items-center justify-center group-hover:scale-105 transition-transform duration-300 overflow-hidden p-1.5">
+                {partner.logo ? <img src={partner.logo} alt={partner.name} className="w-full h-full object-contain rounded-lg" /> : <Handshake size={26} className="text-[#2459A8]" />}
               </div>
-              <h3 className="text-sm font-black text-[#172B3A] mb-1.5 group-hover:text-[#087F8C] transition-colors leading-tight">{partner.name}</h3>
-              <p className="text-[#718394] leading-relaxed text-xs font-medium grow line-clamp-2">{partner.description}</p>
+              <h3 className="text-sm font-black text-[#17243D] mb-1.5 group-hover:text-[#2459A8] transition-colors leading-tight">{partner.name}</h3>
+              <p className="text-[#64748B] leading-relaxed text-xs font-medium grow line-clamp-2">{partner.description}</p>
             </div>
           ))}
         </div>
@@ -4792,14 +4792,14 @@ const PartnersSection = ({ partners, language }: { partners: Partner[], language
 
 const Services = ({ services, language, isLoading = false }: { services: ServiceItem[], language: 'ar' | 'en', isLoading?: boolean }) => (
     <div id="services" className="py-20 relative overflow-hidden scroll-mt-20">
-      <div className="pointer-events-none absolute top-4 left-[-6%] w-[24rem] h-[24rem] rounded-full bg-[#25B8C7]/12 blur-3xl"></div>
-      <div className="pointer-events-none absolute -bottom-10 right-[-6%] w-[24rem] h-[24rem] rounded-full bg-[#1769AA]/10 blur-3xl"></div>
+      <div className="pointer-events-none absolute top-4 left-[-6%] w-[24rem] h-[24rem] rounded-full bg-[#75A9EC]/14 blur-3xl"></div>
+      <div className="pointer-events-none absolute -bottom-10 right-[-6%] w-[24rem] h-[24rem] rounded-full bg-[#3677D8]/10 blur-3xl"></div>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         <div className="text-center mb-12">
-            <span className="text-[#066D78] text-xs font-extrabold uppercase tracking-widest mb-2.5 inline-block">{language === 'ar' ? 'ما نقدمه لعينيك' : 'What we offer your eyes'}</span>
-            <h2 className="text-3xl md:text-4xl font-black text-[#172B3A] tracking-tight leading-tight fv-balance">{language === 'ar' ? 'خدماتنا الطبية المتكاملة' : 'Integrated Medical Services'}</h2>
-            <p className="text-[#4A5F72] mt-3 max-w-2xl mx-auto text-base font-medium">{language === 'ar' ? 'نقدم مجموعة واسعة من الخدمات المتخصصة بأعلى معايير الجودة العالمية وأحدث التقنيات.' : 'We offer a wide range of specialized services with the highest international quality standards and latest technology.'}</p>
-            <div className="w-16 h-1 bg-gradient-to-r from-[#087F8C] to-[#25B8C7] mx-auto mt-6 rounded-full"></div>
+            <span className="text-[#2459A8] text-xs font-extrabold uppercase tracking-widest mb-2.5 inline-block">{language === 'ar' ? 'ما نقدمه لعينيك' : 'What we offer your eyes'}</span>
+            <h2 className="text-3xl md:text-4xl font-black text-[#17243D] tracking-tight leading-tight fv-balance">{language === 'ar' ? 'خدماتنا الطبية المتكاملة' : 'Integrated Medical Services'}</h2>
+            <p className="text-[#64748B] mt-3 max-w-2xl mx-auto text-base font-medium">{language === 'ar' ? 'نقدم مجموعة واسعة من الخدمات المتخصصة بأعلى معايير الجودة العالمية وأحدث التقنيات.' : 'We offer a wide range of specialized services with the highest international quality standards and latest technology.'}</p>
+            <div className="w-16 h-1 bg-gradient-to-r from-[#101D4D] via-[#2459A8] to-[#3677D8] mx-auto mt-6 rounded-full"></div>
         </div>
         {isLoading && <SectionLoading language={language} />}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5">
@@ -4807,14 +4807,14 @@ const Services = ({ services, language, isLoading = false }: { services: Service
              const IconComp = getService3DIcon(service.iconName);
              return (
                 <div key={service.id} className="glass-service-card p-5 rounded-3xl transition-all duration-300 text-center group relative overflow-hidden flex flex-col h-full">
-                    <div className="w-15 h-15 mx-auto mb-4 rounded-2xl bg-white/75 backdrop-blur-xs border border-[#DFEAF0]/90 shadow-[0_4px_12px_-6px_rgba(11,31,53,0.1)] flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
+                    <div className="w-15 h-15 mx-auto mb-4 rounded-2xl bg-[#F1F6FD] backdrop-blur-xs border border-[#DCE6F3] shadow-[0_4px_12px_-6px_rgba(16,29,77,0.1)] flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
                         <IconComp size={34} className={service.color} />
                     </div>
-                    <h3 className="text-sm font-black text-[#172B3A] mb-2 leading-tight">{service.title}</h3>
-                    <p className="text-[#3B5062] mb-4 leading-relaxed text-xs font-medium grow line-clamp-2">{service.description}</p>
+                    <h3 className="text-sm font-black text-[#17243D] mb-2 leading-tight">{service.title}</h3>
+                    <p className="text-[#64748B] mb-4 leading-relaxed text-xs font-medium grow line-clamp-2">{service.description}</p>
                     <div className="mt-auto">
-                        <div className="w-full h-px bg-[#DFEAF0]/80 mb-3"></div>
-                        <p className="text-lg font-black text-[#066D78] fv-num">{service.price} <span className="text-[11px] text-[#4A5F72] font-bold">ج.م</span></p>
+                        <div className="w-full h-px bg-[#DCE6F3]/80 mb-3"></div>
+                        <p className="text-lg font-black text-[#2459A8] fv-num">{service.price} <span className="text-[11px] text-[#64748B] font-bold">ج.م</span></p>
                     </div>
                 </div>
              );
@@ -4829,36 +4829,36 @@ export const Footer = ({ settings, t, onNavigate, locations = [] }: { settings: 
     const activeLocations = (locations || []).filter((loc) => loc.isActive !== false);
     return (
     <footer className="fv-dark-surface text-white pt-20 pb-10 mt-16 relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#087F8C] via-[#25B8C7] to-[#1769AA]"></div>
+        <div className="fv-footer-bar absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-[#087F8C] via-[#25B8C7] to-[#1769AA]"></div>
         <div className="absolute inset-0 fv-grid-pattern opacity-25 pointer-events-none"></div>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10 mb-14">
                 <div>
                     <div className="flex items-center gap-2.5 mb-5">
                         <div className="w-10 h-10 bg-white/10 border border-white/15 rounded-xl flex items-center justify-center overflow-hidden p-1">
-                             {settings.logoUrl ? <img src={settings.logoUrl} className="w-full h-full object-contain" alt="Logo" /> : <Eye size={22} className="text-[#25B8C7]" />}
+                             {settings.logoUrl ? <img src={settings.logoUrl} className="w-full h-full object-contain" alt="Logo" /> : <Eye size={22} className="fv-footer-accent text-[#25B8C7]" />}
                         </div>
                         <span className="text-xl font-black tracking-tight">{settings.appName}</span>
                     </div>
                     <p className="text-slate-300 leading-relaxed text-sm font-medium mb-6">{settings.heroDescription}</p>
                     <div className="flex gap-3">
-                        <a href={settings.facebookUrl} target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-xl bg-white/10 border border-white/10 hover:bg-[#1769AA] flex items-center justify-center transition-all hover:-translate-y-0.5"><Facebook size={18} /></a>
-                        <a href={`https://wa.me/${settings.whatsappNumber.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" className="w-10 h-10 rounded-xl bg-white/10 border border-white/10 hover:bg-[#087F8C] flex items-center justify-center transition-all hover:-translate-y-0.5"><MessageCircle size={18} /></a>
+                        <a href={settings.facebookUrl} target="_blank" rel="noopener noreferrer" className="fv-footer-social-fb w-10 h-10 rounded-xl bg-white/10 border border-white/10 hover:bg-[#1769AA] flex items-center justify-center transition-all hover:-translate-y-0.5"><Facebook size={18} /></a>
+                        <a href={`https://wa.me/${settings.whatsappNumber.replace(/[^0-9]/g, '')}`} target="_blank" rel="noopener noreferrer" className="fv-footer-social-wa w-10 h-10 rounded-xl bg-white/10 border border-white/10 hover:bg-[#087F8C] flex items-center justify-center transition-all hover:-translate-y-0.5"><MessageCircle size={18} /></a>
                     </div>
                 </div>
                 <div>
-                    <h4 className="text-base font-black mb-5 flex items-center gap-2 text-white"><Phone size={17} className="text-[#25B8C7]"/> {settings.language === 'ar' ? 'أرقام التواصل والعناوين' : 'Contact & Address'}</h4>
+                    <h4 className="text-base font-black mb-5 flex items-center gap-2 text-white"><Phone size={17} className="fv-footer-accent text-[#25B8C7]"/> {settings.language === 'ar' ? 'أرقام التواصل والعناوين' : 'Contact & Address'}</h4>
                     <ul className="space-y-3 text-slate-300 font-semibold text-sm">
                         {settings.phones.map((phone, i) => <li key={i} dir="ltr" className="text-right fv-num">{phone}</li>)}
                         <li className="mt-4 pt-4 border-t border-white/10">
-                            {settings.addresses.map((addr, i) => <p key={i} className="mb-2 flex items-start gap-2 text-slate-300"><MapPin size={15} className="mt-0.5 shrink-0 text-[#25B8C7]"/> {addr}</p>)}
+                            {settings.addresses.map((addr, i) => <p key={i} className="mb-2 flex items-start gap-2 text-slate-300"><MapPin size={15} className="mt-0.5 shrink-0 fv-footer-accent text-[#25B8C7]"/> {addr}</p>)}
                             <div className="mt-2 flex flex-wrap items-center gap-3">
                                 {settings.mapLocationUrl && (
-                                    <a href={settings.mapLocationUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-[#25B8C7] hover:text-white transition-colors font-bold text-xs underline underline-offset-4">
+                                    <a href={settings.mapLocationUrl} target="_blank" rel="noopener noreferrer" className="fv-footer-accent inline-flex items-center gap-2 text-[#25B8C7] hover:text-white transition-colors font-bold text-xs underline underline-offset-4">
                                         <MapPin size={14}/> {settings.language === 'ar' ? 'موقعنا على الخريطة' : 'Our location on the map'}
                                     </a>
                                 )}
-                                <button type="button" onClick={() => setShowInteractiveMap(true)} className="inline-flex items-center gap-1.5 text-slate-200 hover:text-[#25B8C7] transition-colors font-bold text-xs underline underline-offset-4 cursor-pointer">
+                                <button type="button" onClick={() => setShowInteractiveMap(true)} className="fv-footer-link inline-flex items-center gap-1.5 text-slate-200 hover:text-[#25B8C7] transition-colors font-bold text-xs underline underline-offset-4 cursor-pointer">
                                     <Map size={14}/> {settings.language === 'ar' ? 'عرض الخريطة التفاعلية' : 'View interactive map'}
                                 </button>
                             </div>
@@ -4866,7 +4866,7 @@ export const Footer = ({ settings, t, onNavigate, locations = [] }: { settings: 
                     </ul>
                 </div>
                 <div>
-                     <h4 className="text-base font-black mb-5 flex items-center gap-2 text-white"><Clock size={17} className="text-[#25B8C7]"/> {settings.language === 'ar' ? 'مواعيد العمل' : 'Working Hours'}</h4>
+                     <h4 className="text-base font-black mb-5 flex items-center gap-2 text-white"><Clock size={17} className="fv-footer-accent text-[#25B8C7]"/> {settings.language === 'ar' ? 'مواعيد العمل' : 'Working Hours'}</h4>
                      {activeLocations.length > 0 ? (
                          <div className="space-y-4">
                             {activeLocations.map((loc) => {
@@ -4875,12 +4875,12 @@ export const Footer = ({ settings, t, onNavigate, locations = [] }: { settings: 
                                 return (
                                     <div key={loc.id} className="pb-3.5 border-b border-white/10 last:border-b-0 last:pb-0">
                                         <div className="flex items-start gap-2 mb-1.5">
-                                            <Building2 size={14} className="mt-0.5 shrink-0 text-[#25B8C7]" />
+                                            <Building2 size={14} className="mt-0.5 shrink-0 fv-footer-accent text-[#25B8C7]" />
                                             <div>
                                                 <p className="text-white font-bold text-sm leading-snug">{loc.name}</p>
                                                 {fullAddr && (
                                                     <p className="text-slate-400 text-xs font-medium mt-0.5 flex items-start gap-1">
-                                                        <MapPin size={11} className="mt-0.5 shrink-0 text-[#25B8C7]/80" />
+                                                        <MapPin size={11} className="mt-0.5 shrink-0 fv-footer-accent text-[#25B8C7]/80" />
                                                         <span>{fullAddr}</span>
                                                     </p>
                                                 )}
@@ -4924,7 +4924,7 @@ export const Footer = ({ settings, t, onNavigate, locations = [] }: { settings: 
             <div className="border-t border-white/10 pt-7 text-center text-slate-400 text-xs font-semibold flex flex-col md:flex-row justify-between items-center gap-4">
                 <p>&copy; {new Date().getFullYear()} {settings.appName}. {settings.language === 'ar' ? 'جميع الحقوق محفوظة' : 'All rights reserved'}.</p>
                 <div className="flex gap-4">
-                    <button onClick={() => onNavigate('terms')} className="hover:text-[#25B8C7] transition-colors underline-offset-4 hover:underline">{t.terms}</button>
+                    <button onClick={() => onNavigate('terms')} className="fv-footer-link hover:text-[#25B8C7] transition-colors underline-offset-4 hover:underline">{t.terms}</button>
                     <span>|</span>
                     <p>Designed for Clinical Excellence</p>
                 </div>
@@ -6281,7 +6281,7 @@ const handleNavigate = (sectionId: string) => {
   };
 
   return (
-    <div dir={settings.language === 'ar' ? 'rtl' : 'ltr'} className={`font-sans barada-app-bg ${settings.language === 'ar' ? 'font-cairo' : ''}`}>
+    <div dir={settings.language === 'ar' ? 'rtl' : 'ltr'} className={`font-sans barada-app-bg ${activeSection === 'home' ? 'barada-home-theme' : ''} ${settings.language === 'ar' ? 'font-cairo' : ''}`}>
       <Navbar 
         onNavigate={handleNavigate} 
         onLoginClick={() => setActiveSection('login')} 
