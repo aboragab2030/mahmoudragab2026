@@ -1833,28 +1833,20 @@ const SmartStatsBar = ({ settings }: { settings: AppSettings }) => {
     );
 };
 
-const AboutUs = ({ settings }: { settings: AppSettings, t: any }) => {
+export const AboutUs = ({ settings }: { settings: AppSettings, t: any }) => {
     const isAr = settings.language === 'ar';
+    const centerName = (settings.appName || '').trim() || (isAr ? 'مركز براده للعيون' : 'Barada Center');
     return (
         <div id="about" className="py-24 relative overflow-hidden scroll-mt-20">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-14 items-center">
                     <div className="relative">
                         <div className="relative rounded-3xl overflow-hidden border border-[#DCE6F3] shadow-[0_28px_60px_-22px_rgba(16,29,77,0.22)] aspect-[4/5] lg:aspect-auto lg:h-[600px]">
-                            <img src={clinicFacilityImg} alt={isAr ? 'مقر مركز برادة للعيون وتجهيزاته الطبية' : 'Barrada Eye Center modern ophthalmology suite'} className="w-full h-full object-cover" />
+                            <img src={clinicFacilityImg} alt={isAr ? `مقر ${centerName} وتجهيزاته الطبية` : `${centerName} modern ophthalmology suite`} className="w-full h-full object-cover" />
                             <div className="absolute inset-0 bg-gradient-to-t from-[#101D4D]/90 via-[#101D4D]/22 to-transparent"></div>
-                            <div className="absolute top-6 right-6 bg-white/95 backdrop-blur-md px-5 py-3.5 rounded-2xl shadow-lg border border-[#DCE6F3] flex items-center gap-3.5">
-                                <div className="w-11 h-11 bg-[#2459A8] rounded-xl flex items-center justify-center text-white">
-                                    <ShieldCheck size={22} />
-                                </div>
-                                <div>
-                                    <p className="text-[11px] font-bold text-[#64748B]">{isAr ? 'خبرة تفوق' : 'Expertise over'}</p>
-                                    <p className="text-lg font-black text-[#17243D] fv-num">{isAr ? '20 عاماً' : '20 Years'}</p>
-                                </div>
-                            </div>
                             <div className="absolute bottom-6 right-6 left-6 bg-[#101D4D]/82 backdrop-blur-xl p-6 rounded-2xl border border-white/15 text-white">
                                 <h4 className="font-black text-xl mb-2 text-white">{isAr ? 'رعاية طبية بمعايير عالمية' : 'World-class Medical Care'}</h4>
-                                <p className="text-sm text-[#DCE6F3] leading-relaxed font-medium">{isAr ? 'نحن في مركز براده نؤمن أن الرؤية هي أثمن ما يملكه الإنسان، ولذلك نكرس أحدث التقنيات الجراحية لخدمة أعينكم.' : 'At Barada Center, we believe vision is humanity\'s most precious asset, so we dedicate advanced surgical technologies to serve your eyes.'}</p>
+                                <p className="text-sm text-[#DCE6F3] leading-relaxed font-medium">{isAr ? `نحن في ${centerName} نؤمن أن الرؤية هي أثمن ما يملكه الإنسان، ولذلك نكرس أحدث التقنيات الجراحية لخدمة أعينكم.` : `At ${centerName}, we believe vision is humanity's most precious asset, so we dedicate advanced surgical technologies to serve your eyes.`}</p>
                             </div>
                         </div>
                     </div>
@@ -1868,7 +1860,7 @@ const AboutUs = ({ settings }: { settings: AppSettings, t: any }) => {
                                     <>Creating a <span className="text-[#2459A8]">Brighter</span> Future for Your Eyes</>
                                 )}
                             </h2>
-                            <p className="text-[#64748B] text-lg leading-relaxed font-medium">{isAr ? 'تأسس مركز براده ليكون الصرح الطبي الأول المتخصص في طب وجراحة العيون، حيث نجمع بين الإرث الأكاديمي والخبرة العملية والتقنيات الرقمية المتقدمة.' : 'Barada Center was founded to be a leading specialized medical facility for ophthalmology, combining academic heritage with practical experience and advanced digital technologies.'}</p>
+                            <p className="text-[#64748B] text-lg leading-relaxed font-medium">{isAr ? `تأسس ${centerName} ليكون الصرح الطبي الأول المتخصص في طب وجراحة العيون، حيث نجمع بين الإرث الأكاديمي والخبرة العملية والتقنيات الرقمية المتقدمة.` : `${centerName} was founded to be a leading specialized medical facility for ophthalmology, combining academic heritage with practical experience and advanced digital technologies.`}</p>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                             <div className="p-7 bg-white rounded-2xl border border-[#DCE6F3] hover:border-[#3677D8]/45 shadow-[0_6px_20px_-14px_rgba(16,29,77,0.12)] transition-all">
