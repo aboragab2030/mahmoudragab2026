@@ -26,6 +26,7 @@ export interface RealtimeData {
   payments: any[];
   paymentNotifications: any[];
   appNotifications: any[];
+  instapaySubmissions: any[];
   complaints: any[];
   patientEvaluations: any[];
   doctors: any[];
@@ -87,6 +88,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     payments: [],
     paymentNotifications: [],
     appNotifications: [],
+    instapaySubmissions: [],
     complaints: [],
     patientEvaluations: [],
     doctors: [],
@@ -113,9 +115,11 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     });
   }, []);
 
-  // Fetch initial data
-  const fetchInitialData = useCallback(async () => {
-    setIsLoading(true);
+  // Fetch initial data (supports silent background refresh without loading flash)
+  const fetchInitialData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setIsLoading(true);
+    }
     setError(null);
     
     try {
@@ -125,6 +129,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         paymentsRes,
         paymentNotificationsRes,
         appNotificationsRes,
+        instapaySubmissionsRes,
         complaintsRes,
         patientEvaluationsRes,
         doctorsRes,
@@ -142,8 +147,9 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         supabase.from('payments').select('*').order('created_at', { ascending: false }),
         supabase.from('payment_notifications').select('*').order('created_at', { ascending: false }),
         supabase.from('app_notifications').select('*').order('created_at', { ascending: false }),
+        supabase.from('instapay_submissions' as any).select('id, status, booking_id, created_at').order('created_at', { ascending: false }).limit(200),
         supabase.from('complaints').select('*').order('created_at', { ascending: false }),
-        supabase.from('patient_experience_evaluations' as any).select('id, created_at').order('created_at', { ascending: false }).limit(200),
+        supabase.from('patient_experience_evaluations' as any).select('id, review_status, created_at').order('created_at', { ascending: false }).limit(200),
         supabase.from('doctors').select('*').order('name', { ascending: true }),
         supabase.from('services').select('*').order('title', { ascending: true }),
         supabase.from('offers').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: false }),
@@ -182,6 +188,7 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         payments: paymentsRes.data || [],
         paymentNotifications: paymentNotificationsRes.data || [],
         appNotifications: appNotificationsRes.data || [],
+        instapaySubmissions: instapaySubmissionsRes.error ? [] : (instapaySubmissionsRes.data || []),
         complaints: complaintsRes.data || [],
         patientEvaluations: patientEvaluationsRes.error ? [] : (patientEvaluationsRes.data || []),
         doctors: doctorsRes.data || [],
@@ -212,9 +219,13 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
       
     } catch (err) {
       console.error('Error fetching initial data:', err);
-      setError('حدث خطأ في تحميل البيانات');
+      if (!silent) {
+        setError('حدث خطأ في تحميل البيانات');
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -358,6 +369,11 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         )
         .on(
           'postgres_changes',
+          { event: '*', schema: 'public', table: 'instapay_submissions' },
+          (payload) => handleRealtimeChange('instapaySubmissions', payload)
+        )
+        .on(
+          'postgres_changes',
           { event: '*', schema: 'public', table: 'complaints' },
           (payload) => handleRealtimeChange('complaints', payload)
         )
@@ -420,15 +436,47 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     };
 
     const onDataRestored = () => {
-      void fetchInitialData();
+      void fetchInitialData(true);
     };
+    const onWindowFocus = () => {
+      void fetchInitialData(true);
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void fetchInitialData(true);
+      }
+    };
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === 'barada_mock_db_v1') {
+        void fetchInitialData(true);
+      }
+    };
+
     window.addEventListener(DATA_RESTORED_EVENT, onDataRestored);
+    window.addEventListener('barada-realtime-refresh', onDataRestored);
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('storage', onStorageSync);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    const pollInterval = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void fetchInitialData(true);
+      }
+    }, 20000);
 
     setupRealtimeSubscription();
 
     return () => {
       cancelled = true;
       window.removeEventListener(DATA_RESTORED_EVENT, onDataRestored);
+      window.removeEventListener('barada-realtime-refresh', onDataRestored);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('storage', onStorageSync);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.clearInterval(pollInterval);
       if (channel) {
         supabase.removeChannel(channel);
       }

@@ -821,39 +821,156 @@ function syncBookingToMockPatientBilling(b: Row): Row {
   return recalculateMockBillingRecord(bookingId)!;
 }
 
-function syncBookingUpdateToMockQueue(prevRow: Row, nextRow: Row) {
+function mockCairoTodayStr(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function getNextMockQueueNumberForDate(queueDate: string, excludeId?: string): number {
+  let maxNum = 0;
+  for (const q of tables.patient_queue_entries) {
+    if (excludeId && q.id === excludeId) continue;
+    if (String(q.queue_date || "") === queueDate) {
+      const n = Number(q.queue_number || 0);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return maxNum + 1;
+}
+
+function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
   const bookingId = String(nextRow.id || "");
   if (!bookingId) return;
 
-  const relevantChanged =
-    String(nextRow.date || "") !== String(prevRow.date || "") ||
-    String(nextRow.time || "") !== String(prevRow.time || "") ||
-    String(nextRow.doctor_id || "") !== String(prevRow.doctor_id || "") ||
-    String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "") ||
-    String(nextRow.service || "") !== String(prevRow.service || "") ||
-    String(nextRow.patient_id || "") !== String(prevRow.patient_id || "") ||
-    String(nextRow.patient_name || "") !== String(prevRow.patient_name || "") ||
-    String(nextRow.phone || "") !== String(prevRow.phone || "") ||
-    String(nextRow.address || "") !== String(prevRow.address || "") ||
-    String(nextRow.age ?? "") !== String(prevRow.age ?? "") ||
-    String(nextRow.status || "") !== String(prevRow.status || "");
+  if (prevRow) {
+    const relevantChanged =
+      String(nextRow.date || "") !== String(prevRow.date || "") ||
+      String(nextRow.time || "") !== String(prevRow.time || "") ||
+      String(nextRow.doctor_id || "") !== String(prevRow.doctor_id || "") ||
+      String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "") ||
+      String(nextRow.service || "") !== String(prevRow.service || "") ||
+      String(nextRow.patient_id || "") !== String(prevRow.patient_id || "") ||
+      String(nextRow.patient_name || "") !== String(prevRow.patient_name || "") ||
+      String(nextRow.phone || "") !== String(prevRow.phone || "") ||
+      String(nextRow.address || "") !== String(prevRow.address || "") ||
+      String(nextRow.age ?? "") !== String(prevRow.age ?? "") ||
+      String(nextRow.status || "") !== String(prevRow.status || "");
 
-  if (!relevantChanged) return;
+    if (!relevantChanged) return;
+  }
 
   const entryIdx = tables.patient_queue_entries.findIndex(
     (e) => String(e.booking_id || "") === bookingId,
   );
-  if (entryIdx < 0) return;
-
-  const entry = tables.patient_queue_entries[entryIdx];
   const nowIso = new Date().toISOString();
   const newDate = String(nextRow.date || "").trim();
+  const actorName =
+    String(nextRow.updated_by_staff_name || nextRow.created_by_staff_name || "").trim() || "حجوزاتي";
+
+  if (entryIdx < 0) {
+    const today = mockCairoTodayStr();
+    const autoSync = tables.patient_queue_settings?.[0]?.auto_sync_today_bookings !== false;
+    if (!autoSync || String(nextRow.status || "confirmed") === "cancelled" || !newDate || newDate !== today) {
+      return;
+    }
+    const patientRow = nextRow.patient_id
+      ? tables.patients.find((p) => String(p.id) === String(nextRow.patient_id))
+      : undefined;
+    const queueNum = getNextMockQueueNumberForDate(newDate);
+    const newEntryId = crypto.randomUUID();
+    const newEntry: Row = {
+      id: newEntryId,
+      queue_date: newDate,
+      queue_number: queueNum,
+      call_order: queueNum,
+      booking_id: bookingId,
+      booking_ref: `APT-${bookingId.replace(/-/g, "").slice(-6).toUpperCase()}`,
+      patient_id: nextRow.patient_id ?? null,
+      patient_code: patientRow?.file_number ?? null,
+      patient_name: String(nextRow.patient_name || patientRow?.full_name || ""),
+      patient_phone: String(nextRow.phone || patientRow?.phone || ""),
+      patient_address: nextRow.address ?? patientRow?.address ?? null,
+      patient_age: nextRow.age ?? patientRow?.age ?? null,
+      doctor_id: nextRow.doctor_id ?? null,
+      doctor_name: String(nextRow.doctor_name || ""),
+      service_name: nextRow.service ?? null,
+      appointment_date: newDate,
+      appointment_time: nextRow.time ?? null,
+      booking_status_snapshot: String(nextRow.status || "confirmed"),
+      primary_status: "تم الحجز",
+      current_stage: "تم الحجز",
+      priority_level: "normal",
+      priority_reason: null,
+      is_called: false,
+      called_at: null,
+      called_by_staff_id: null,
+      called_by_name: null,
+      arrived_at: null,
+      arrived_by_staff_id: null,
+      arrived_by_name: null,
+      completed_at: null,
+      completed_by_staff_id: null,
+      completed_by_name: null,
+      no_show_at: null,
+      no_show_by_staff_id: null,
+      no_show_by_name: null,
+      cancelled_at: null,
+      cancelled_by_staff_id: null,
+      cancelled_by_name: null,
+      cancellation_reason: null,
+      last_updated_by_staff_id: nextRow.updated_by_staff_id ?? nextRow.created_by_staff_id ?? null,
+      last_updated_by_name: actorName,
+      last_updated_at: nowIso,
+      notes: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    tables.patient_queue_entries.push(newEntry);
+    tables.patient_queue_journey_events.push({
+      id: crypto.randomUUID(),
+      queue_entry_id: newEntryId,
+      booking_id: bookingId,
+      patient_id: nextRow.patient_id ?? null,
+      event_type: "status_change",
+      from_primary_status: null,
+      to_primary_status: "تم الحجز",
+      from_stage: null,
+      to_stage: "تم الحجز",
+      actor_staff_id: nextRow.updated_by_staff_id ?? nextRow.created_by_staff_id ?? null,
+      actor_staff_name: actorName,
+      notes: prevRow
+        ? "إدراج الموعد تلقائياً في قائمة انتظار اليوم بعد تحديث بيانات الحجز"
+        : "إدراج موعد اليوم تلقائياً في قائمة الانتظار",
+      reason: null,
+      is_correction: false,
+      duration_from_previous_seconds: null,
+      occurred_at: nowIso,
+      created_at: nowIso,
+    });
+    emitMockRealtime("patient_queue_entries", "INSERT", newEntry, {});
+    return;
+  }
+
+  if (!prevRow) return;
+
+  const entry = tables.patient_queue_entries[entryIdx];
   const oldDate = String(prevRow.date || "").trim();
   const dateChanged = newDate !== oldDate;
   const timeChanged = String(nextRow.time || "") !== String(prevRow.time || "");
   const doctorChanged = String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "");
   const serviceChanged = String(nextRow.service || "") !== String(prevRow.service || "");
-  const actorName = String(nextRow.updated_by_staff_name || "").trim() || "حجوزاتي";
+  const reconfirmed =
+    String(prevRow.status || "confirmed") === "cancelled" &&
+    String(nextRow.status || "confirmed") !== "cancelled" &&
+    String(entry.primary_status || "") === "تم إلغاء الزيارة";
+  const cancelledFromBooking =
+    String(prevRow.status || "confirmed") !== "cancelled" &&
+    String(nextRow.status || "confirmed") === "cancelled" &&
+    String(entry.primary_status || "تم الحجز") === "تم الحجز";
 
   const updatedEntry: Row = {
     ...entry,
@@ -874,32 +991,72 @@ function syncBookingUpdateToMockQueue(prevRow: Row, nextRow: Row) {
     updated_at: nowIso,
   };
 
-  if (dateChanged && newDate && String(entry.primary_status || "تم الحجز") === "تم الحجز") {
-    let maxNum = 0;
-    for (const q of tables.patient_queue_entries) {
-      if (q.id !== entry.id && String(q.queue_date || "") === newDate) {
-        const n = Number(q.queue_number || 0);
-        if (Number.isFinite(n) && n > maxNum) maxNum = n;
-      }
-    }
+  if (reconfirmed) {
+    const targetQueueDate = newDate || String(entry.queue_date || "");
+    const nextNum = getNextMockQueueNumberForDate(targetQueueDate, String(entry.id));
+    updatedEntry.queue_date = targetQueueDate;
+    updatedEntry.queue_number = nextNum;
+    updatedEntry.call_order = nextNum;
+    updatedEntry.primary_status = "تم الحجز";
+    updatedEntry.current_stage = "تم الحجز";
+    updatedEntry.cancelled_at = null;
+    updatedEntry.cancelled_by_staff_id = null;
+    updatedEntry.cancelled_by_name = null;
+    updatedEntry.cancellation_reason = null;
+  } else if (cancelledFromBooking) {
+    updatedEntry.primary_status = "تم إلغاء الزيارة";
+    updatedEntry.current_stage = "تم إلغاء الزيارة";
+    updatedEntry.cancelled_at = nowIso;
+    updatedEntry.cancelled_by_staff_id = nextRow.updated_by_staff_id ?? null;
+    updatedEntry.cancelled_by_name = actorName;
+    updatedEntry.cancellation_reason = "تم إلغاء الحجز";
+  } else if (dateChanged && newDate && String(entry.primary_status || "تم الحجز") === "تم الحجز") {
+    const nextNum = getNextMockQueueNumberForDate(newDate, String(entry.id));
     updatedEntry.queue_date = newDate;
-    updatedEntry.queue_number = maxNum + 1;
-    updatedEntry.call_order = maxNum + 1;
+    updatedEntry.queue_number = nextNum;
+    updatedEntry.call_order = nextNum;
   }
 
   tables.patient_queue_entries[entryIdx] = updatedEntry;
+  emitMockRealtime("patient_queue_entries", "UPDATE", updatedEntry, entry);
+
+  if (reconfirmed || cancelledFromBooking) {
+    tables.patient_queue_journey_events.push({
+      id: crypto.randomUUID(),
+      queue_entry_id: entry.id,
+      booking_id: bookingId,
+      patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+      event_type: "status_change",
+      from_primary_status: entry.primary_status,
+      to_primary_status: reconfirmed ? "تم الحجز" : "تم إلغاء الزيارة",
+      from_stage: entry.current_stage,
+      to_stage: reconfirmed ? "تم الحجز" : "تم إلغاء الزيارة",
+      actor_staff_id: nextRow.updated_by_staff_id ?? null,
+      actor_staff_name: actorName,
+      notes: reconfirmed
+        ? "إعادة تفعيل الموعد في قائمة الانتظار بعد إعادة تأكيد الحجز"
+        : "تم إلغاء الزيارة تلقائياً بعد إلغاء الحجز",
+      reason: null,
+      is_correction: false,
+      duration_from_previous_seconds: null,
+      occurred_at: nowIso,
+      created_at: nowIso,
+    });
+  }
 
   if (dateChanged || timeChanged || doctorChanged || serviceChanged) {
+    const activePrimary = reconfirmed ? "تم الحجز" : entry.primary_status;
+    const activeStage = reconfirmed ? "تم الحجز" : entry.current_stage;
     tables.patient_queue_journey_events.push({
       id: crypto.randomUUID(),
       queue_entry_id: entry.id,
       booking_id: bookingId,
       patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
       event_type: "note",
-      from_primary_status: entry.primary_status,
-      to_primary_status: entry.primary_status,
-      from_stage: entry.current_stage,
-      to_stage: entry.current_stage,
+      from_primary_status: activePrimary,
+      to_primary_status: activePrimary,
+      from_stage: activeStage,
+      to_stage: activeStage,
       actor_staff_id: nextRow.updated_by_staff_id ?? null,
       actor_staff_name: actorName,
       notes: `تم تحديث بيانات الموعد من الحجوزات: ${oldDate} ${String(prevRow.time || "")} ← ${newDate} ${String(nextRow.time || "")}`,
@@ -909,6 +1066,29 @@ function syncBookingUpdateToMockQueue(prevRow: Row, nextRow: Row) {
       occurred_at: nowIso,
       created_at: nowIso,
     });
+  }
+}
+
+function syncPatientUpdateToMockQueue(patientRow: Row) {
+  const pid = String(patientRow.id || "");
+  if (!pid) return;
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < tables.patient_queue_entries.length; i++) {
+    const entry = tables.patient_queue_entries[i];
+    if (String(entry.patient_id || "") !== pid) continue;
+    const status = String(entry.primary_status || "تم الحجز");
+    if (status !== "تم الحجز" && status !== "وصل المريض") continue;
+    const updatedEntry: Row = {
+      ...entry,
+      patient_code: patientRow.file_number ?? entry.patient_code ?? null,
+      patient_name: String(patientRow.full_name || entry.patient_name || ""),
+      patient_phone: String(patientRow.phone || entry.patient_phone || ""),
+      patient_address: patientRow.address ?? entry.patient_address ?? null,
+      patient_age: patientRow.age ?? entry.patient_age ?? null,
+      updated_at: nowIso,
+    };
+    tables.patient_queue_entries[i] = updatedEntry;
+    emitMockRealtime("patient_queue_entries", "UPDATE", updatedEntry, entry);
   }
 }
 
@@ -1038,7 +1218,7 @@ function pushMockPatientAddedNotice(patientName: string, amount: number, detailM
       new Date(String(n.created_at || 0)).getTime() >= cutoff,
   );
   if (duplicate) return;
-  tables.payment_notifications.push({
+  const noticeRow = {
     id: crypto.randomUUID(),
     payment_id: null,
     patient_name: cleanName,
@@ -1046,7 +1226,9 @@ function pushMockPatientAddedNotice(patientName: string, amount: number, detailM
     message: detailMessage,
     is_read: false,
     created_at: new Date().toISOString(),
-  });
+  };
+  tables.payment_notifications.push(noticeRow);
+  emitMockRealtime("payment_notifications", "INSERT", noticeRow, {});
 }
 
 function pushMockBookingCancelledNotice(bookingRow: Row) {
@@ -1062,7 +1244,7 @@ function pushMockBookingCancelledNotice(bookingRow: Row) {
   );
   if (paidPayments.length > 0) {
     for (const p of paidPayments) {
-      tables.payment_notifications.push({
+      const noticeRow = {
         id: crypto.randomUUID(),
         payment_id: String(p.id),
         patient_name: String(bookingRow.patient_name || ""),
@@ -1070,12 +1252,14 @@ function pushMockBookingCancelledNotice(bookingRow: Row) {
         message: `تم إلغاء إجراء مدفوع${detail}`,
         is_read: false,
         created_at: new Date().toISOString(),
-      });
+      };
+      tables.payment_notifications.push(noticeRow);
+      emitMockRealtime("payment_notifications", "INSERT", noticeRow, {});
     }
     return;
   }
   const isPaidBooking = bookingRow.payment_status === "paid";
-  tables.payment_notifications.push({
+  const noticeRow = {
     id: crypto.randomUUID(),
     payment_id: null,
     patient_name: String(bookingRow.patient_name || ""),
@@ -1083,7 +1267,9 @@ function pushMockBookingCancelledNotice(bookingRow: Row) {
     message: `${isPaidBooking ? "تم إلغاء إجراء مدفوع" : "تم إلغاء خدمة"}${detail}`,
     is_read: false,
     created_at: new Date().toISOString(),
-  });
+  };
+  tables.payment_notifications.push(noticeRow);
+  emitMockRealtime("payment_notifications", "INSERT", noticeRow, {});
 }
 
 const MOCK_TABLES_STORAGE_KEY = "barada_mock_db_v1";
@@ -1292,6 +1478,27 @@ function emitMockRealtime(
 }
 
 const tables: Record<string, Row[]> = hydrateMockTables();
+
+function syncMockTablesFromStorage() {
+  if (typeof window === "undefined") return;
+  const fresh = hydrateMockTables();
+  for (const key of Object.keys(tables)) {
+    if (!(key in fresh)) {
+      delete tables[key];
+    }
+  }
+  for (const [key, value] of Object.entries(fresh)) {
+    tables[key] = value;
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === MOCK_TABLES_STORAGE_KEY) {
+      syncMockTablesFromStorage();
+    }
+  });
+}
 
 function getTable(name: string): Row[] {
   if (name === "app_settings_public") return tables.app_settings;
@@ -1691,6 +1898,7 @@ function makeQueryBuilder(tableName: string) {
       if (tableName === "bookings") {
         for (const item of items) {
           syncBookingToMockPatientBilling(item);
+          syncBookingUpdateToMockQueue(null, item);
           const amt = computeMockBookingExpectedAmount(
             String(item.service || ""),
             item.doctor_id,
@@ -1968,6 +2176,9 @@ function makeQueryBuilder(tableName: string) {
           syncBookingUpdateToMockQueue(pair.prev, pair.next);
         }
         for (const row of newlyCancelledBookings) pushMockBookingCancelledNotice(row);
+      }
+      if (tableName === "patients") {
+        for (const row of updated) syncPatientUpdateToMockQueue(row);
       }
       if (tableName === "payments") {
         for (const row of updated) syncPaidPaymentToMockBillingAndAccounting(row);
@@ -2484,6 +2695,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           if (!wasCancelled) {
             pushMockBookingCancelledNotice(target);
           }
+          emitMockRealtime("bookings", "UPDATE", target, prevSnapshot);
           persistMockTables();
           return { data: true, error: null };
         }
@@ -2541,6 +2753,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           tables.bookings[targetIdx] = nextRow;
           syncBookingToMockPatientBilling(nextRow);
           syncBookingUpdateToMockQueue(prevRow, nextRow);
+          emitMockRealtime("bookings", "UPDATE", nextRow, prevRow);
           persistMockTables();
           return { data: true, error: null };
         }
@@ -2566,7 +2779,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               )
             : 350;
           if (bookingId) {
-            tables.instapay_submissions.push({
+            const subRow: Row = {
               id: crypto.randomUUID(),
               booking_id: bookingId,
               booking_ref: ref,
@@ -2580,7 +2793,9 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               reviewed_by_name: null,
               reviewed_at: null,
               created_at: new Date().toISOString(),
-            });
+            };
+            tables.instapay_submissions.push(subRow);
+            emitMockRealtime("instapay_submissions", "INSERT", subRow, {});
             persistMockTables();
           }
           return { data: [{ booking_ref: ref, amount_due: amountDue }], error: null };
@@ -2671,9 +2886,11 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
                 updated_at: new Date().toISOString(),
               };
               tables.payments.push(payRow);
+              emitMockRealtime("payments", "INSERT", payRow, {});
               if (bookingRow) {
                 bookingRow.payment_status = "paid";
                 bookingRow.updated_at = new Date().toISOString();
+                emitMockRealtime("bookings", "UPDATE", bookingRow, {});
               }
               syncPaidPaymentToMockBillingAndAccounting(payRow);
               sub.payment_id = paymentId;
@@ -2698,6 +2915,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           sub.reviewed_by_name = actorName;
           sub.reviewed_at = new Date().toISOString();
           sub.updated_at = new Date().toISOString();
+          emitMockRealtime("instapay_submissions", "UPDATE", sub, {});
 
           tables.instapay_audit_events.push({
             id: crypto.randomUUID(),
@@ -2729,6 +2947,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           tables.instapay_audit_events = tables.instapay_audit_events.filter(
             (e) => e.submission_id !== params._submission_id,
           );
+          if (removed) emitMockRealtime("instapay_submissions", "DELETE", {}, removed);
           persistMockTables();
           return { data: removed?.evidence_path || null, error: null };
         }
@@ -2781,6 +3000,9 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
                 bk.updated_at = new Date().toISOString();
               }
             }
+          }
+          if (removedPayment) {
+            emitMockRealtime("payments", "DELETE", {}, removedPayment);
           }
           persistMockTables();
           return { data: true, error: null };
@@ -3092,7 +3314,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             wallet: "محفظة إلكترونية",
           };
 
-          tables.payments.push({
+          const unifiedPayRow: Row = {
             id: paymentId,
             patient_name: bookingRow.patient_name,
             patient_phone: bookingRow.phone || null,
@@ -3111,7 +3333,9 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             refunded_amount: 0,
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
-          });
+          };
+          tables.payments.push(unifiedPayRow);
+          emitMockRealtime("payments", "INSERT", unifiedPayRow, {});
 
           const docNum = `REV-${today.replace(/-/g, "")}-${revId.slice(0, 6).toUpperCase()}`;
           const revMethod = ["cash", "instapay", "wallet", "paymob", "bank_transfer", "card"].includes(method) ? method : "cash";
@@ -3211,7 +3435,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           tables.patient_billing_transactions.push(txnRow);
           recalculateMockBillingRecord(bookingId);
 
-          tables.payment_notifications.push({
+          const payNotifRow: Row = {
             id: crypto.randomUUID(),
             payment_id: paymentId,
             patient_name: String(bookingRow.patient_name || ""),
@@ -3219,7 +3443,9 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             message: `تم استلام دفعة بنجاح من ${String(bookingRow.patient_name || "")} بقيمة ${amount} ج.م - رقم العملية: ${txRef}`,
             is_read: false,
             created_at: new Date().toISOString(),
-          });
+          };
+          tables.payment_notifications.push(payNotifRow);
+          emitMockRealtime("payment_notifications", "INSERT", payNotifRow, {});
 
           tables.clinic_audit_logs.push({
             id: crypto.randomUUID(),
@@ -3794,6 +4020,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
                 updated_at: nowIso,
               };
               tables.complaints.push(existingCmp);
+              emitMockRealtime("complaints", "INSERT", existingCmp, {});
             } else {
               complaintId = String(existingCmp.id);
               complaintRef = String(existingCmp.reference_number || "");
@@ -3802,6 +4029,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           }
 
           tables.patient_experience_evaluations.push(evalRow);
+          emitMockRealtime("patient_experience_evaluations", "INSERT", evalRow, {});
           persistMockTables();
 
           return {
@@ -3976,6 +4204,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             });
           }
 
+          emitMockRealtime("complaints", "UPDATE", updatedCmp, oldCmp);
           persistMockTables();
           return { data: { ok: true, complaint_id: cid }, error: null };
         }

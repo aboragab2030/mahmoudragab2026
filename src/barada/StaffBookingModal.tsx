@@ -232,12 +232,27 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setOverrideReason('');
     setMarketingCampaignId(prefilledLead?.campaignId || '');
     setMarketingChannel(prefilledLead?.marketingSource || '');
-  }, [isOpen, prefilledPatient, prefilledLead, doctors, services, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, prefilledPatient, prefilledLead, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedDoctor = useMemo(
     () => doctors.find((d) => d.id === doctorId) || null,
     [doctors, doctorId],
   );
+
+  useEffect(() => {
+    if (!isOpen || allowOverride) return;
+    if (!doctorId && doctors.length > 0) {
+      setDoctorId(doctors[0].id);
+      return;
+    }
+    const validDates = upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(
+      (d) => !selectedLocation || isLocationOpenOnDate(selectedLocation, d),
+    );
+    if (validDates.length > 0 && (!date || !validDates.includes(date))) {
+      setDate(validDates[0]);
+      setTime('');
+    }
+  }, [isOpen, allowOverride, doctorId, doctors, selectedDoctor, selectedLocation, date, todayStr]);
 
   useEffect(() => {
     setServerTakenSlots([]);

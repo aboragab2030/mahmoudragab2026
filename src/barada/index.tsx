@@ -49,17 +49,16 @@ import { PaymentsTab } from './PaymentsTab';
 import { InstapaySubmittedDialog, submitInstapay, type InstapaySubmissionInput, type InstapayResult } from './InstapayFeature';
 import { buildBookingsScheduleReportHtml, getBookingPaymentSummary, isBookingPaid, reconcileBookingPaymentData } from './bookingPaymentSummary';
 import {
-  type AlertableSidebarSection,
-  SIDEBAR_ALERT_CLASSES,
-  SIDEBAR_BADGE_CLASSES,
-  type SidebarSeenTimestamps,
-  buildBaselineSeenTimestamps,
-  computeLatestActivityTimestamps,
-  computeSidebarSectionAlerts,
-  computeSidebarSectionUnreadCounts,
-  markSidebarSectionSeen,
-  readStoredSidebarSeen,
-  writeStoredSidebarSeen,
+  type DashboardAlertSidebarSection,
+  EXTENDED_SIDEBAR_ALERT_CLASSES,
+  EXTENDED_SIDEBAR_BADGE_CLASSES,
+  type ExtendedSidebarSeenTimestamps,
+  buildInitialDashboardSeenTimestamps,
+  computeDashboardLatestActivityTimestamps,
+  computeDashboardSidebarNotifications,
+  markExtendedSidebarSectionSeen,
+  readStoredExtendedSidebarSeen,
+  writeStoredExtendedSidebarSeen,
 } from './sidebarActivityAlerts';
 import { usePaymobEnabled, startPaymobCheckout, PaymobResultDialog, PaymobSettingsPanel } from './PaymobFeature';
 import { StaffManagement } from './StaffManagement';
@@ -749,12 +748,31 @@ const BookingModal = ({
     // Real-time doctor data state
     const [realtimeDoctors, setRealtimeDoctors] = useState<Doctor[]>(doctors);
 
-    // Set up real-time listener for doctor schedules
+    // Keep realtimeDoctors aligned whenever parent doctors prop updates (even before modal opens)
+    useEffect(() => {
+        setRealtimeDoctors(doctors);
+    }, [doctors]);
+
+    // Set up real-time listener for doctor schedules while modal is open
     useEffect(() => {
         if (!isOpen) return;
         
         // Update doctors from props initially
         setRealtimeDoctors(doctors);
+
+        const reloadDoctorsFromDb = async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('doctors')
+                    .select('*')
+                    .order('name', { ascending: true });
+                if (!error && Array.isArray(data)) {
+                    setRealtimeDoctors(data.map(mapDoctorRow));
+                }
+            } catch {
+                // Keep existing list on transient errors
+            }
+        };
         
         // Set up real-time subscription for doctors table
         const channel = supabase
@@ -763,27 +781,46 @@ const BookingModal = ({
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'doctors' },
                 (payload) => {
-                    if (payload.eventType === 'UPDATE') {
+                    if (payload.eventType === 'INSERT' && payload.new) {
+                        const inserted = mapDoctorRow(payload.new as any);
+                        setRealtimeDoctors(prev => {
+                            const exists = prev.some(d => d.id === inserted.id || d.name === inserted.name);
+                            return exists
+                                ? prev.map(d => (d.id === inserted.id || d.name === inserted.name ? inserted : d))
+                                : [...prev, inserted];
+                        });
+                    } else if (payload.eventType === 'UPDATE' && payload.new) {
+                        const updatedRow = payload.new as any;
+                        const updatedId = parseInt(String(updatedRow.id).slice(-8), 16);
                         setRealtimeDoctors(prev => prev.map(d => {
-                            // Convert the updated doctor data
-                            if (d.id === parseInt((payload.new as any).id.slice(-8), 16)) {
-                                const updated = payload.new as any;
+                            if (d.id === updatedId || d.name === updatedRow.name) {
                                 return {
                                     ...d,
-                                    availableDates: updated.available_dates || d.availableDates,
-                                    fee: updated.fee !== undefined ? updated.fee : d.fee,
-                                    patientsPerHour: updated.patients_per_hour || d.patientsPerHour,
-                                    maxPatients: updated.max_patients || d.maxPatients,
+                                    name: updatedRow.name ?? d.name,
+                                    specialty: updatedRow.specialty ?? d.specialty,
+                                    availableDates: updatedRow.available_dates ?? d.availableDates,
+                                    fee: updatedRow.fee !== undefined ? Number(updatedRow.fee) : d.fee,
+                                    patientsPerHour: updatedRow.patients_per_hour ?? d.patientsPerHour,
+                                    maxPatients: updatedRow.max_patients ?? d.maxPatients,
                                 };
                             }
                             return d;
                         }));
+                    } else if (payload.eventType === 'DELETE' && payload.old) {
+                        const deletedId = parseInt(String((payload.old as any).id).slice(-8), 16);
+                        setRealtimeDoctors(prev => prev.filter(d => d.id !== deletedId));
                     }
                 }
             )
             .subscribe();
 
+        const handleDoctorsChanged = () => {
+            void reloadDoctorsFromDb();
+        };
+        window.addEventListener('barada-doctors-changed', handleDoctorsChanged);
+
         return () => {
+            window.removeEventListener('barada-doctors-changed', handleDoctorsChanged);
             supabase.removeChannel(channel);
         };
     }, [isOpen, doctors]);
@@ -2362,9 +2399,9 @@ const AiAssistant = ({ language }: { language: 'ar' | 'en' }) => {
 const AdminPanel = ({ 
   doctors, setDoctors, users, setUsers, currentUser, currentUserUuid, allBookings, setBookings, operations, setOperations,
   onCancelBooking, onConfirmBooking, onEditBooking, onDeleteBooking, onCreateStaffBooking, onSendReminder,
-  complaints, setComplaints, heroImages, setHeroImages, partners, setPartners, settings, setSettings, services, setServices, t, handleWhatsAppReminder, handleSmsReminder, onOffersChanged, onVideosChanged, onRefresh, onNotify
+  complaints, setComplaints, heroImages, setHeroImages, partners, setPartners, settings, setSettings, services, setServices, t, handleWhatsAppReminder, handleSmsReminder, onOffersChanged, onVideosChanged, onDoctorsChanged, onRefresh, onNotify
 }: { 
-  doctors: Doctor[], setDoctors: React.Dispatch<React.SetStateAction<Doctor[]>>, users: User[], setUsers: React.Dispatch<React.SetStateAction<User[]>>, currentUser: User, currentUserUuid?: string, allBookings: Booking[], setBookings: React.Dispatch<React.SetStateAction<Booking[]>>, operations: Operation[], setOperations: React.Dispatch<React.SetStateAction<Operation[]>>, onCancelBooking: (id: number) => void, onConfirmBooking: (id: number) => void, onEditBooking: (booking: Booking) => void, onDeleteBooking: (id: number) => void, onCreateStaffBooking: (payload: StaffBookingSubmitPayload) => Promise<void>, onSendReminder: (id: number, itemType: 'booking' | 'operation') => void, complaints: Complaint[], setComplaints: React.Dispatch<React.SetStateAction<Complaint[]>>, heroImages: HeroImage[], setHeroImages: React.Dispatch<React.SetStateAction<HeroImage[]>>, partners: Partner[], setPartners: React.Dispatch<React.SetStateAction<Partner[]>>, settings: AppSettings, setSettings: React.Dispatch<React.SetStateAction<AppSettings>>, services: ServiceItem[], setServices: React.Dispatch<React.SetStateAction<ServiceItem[]>>, t: any, handleWhatsAppReminder: (rem: any) => void, handleSmsReminder: (rem: any) => void, onOffersChanged?: () => void, onVideosChanged?: () => void, onRefresh?: () => Promise<void> | void, onNotify?: (title: string, message: string, type: 'success' | 'warning' | 'info') => void
+  doctors: Doctor[], setDoctors: React.Dispatch<React.SetStateAction<Doctor[]>>, users: User[], setUsers: React.Dispatch<React.SetStateAction<User[]>>, currentUser: User, currentUserUuid?: string, allBookings: Booking[], setBookings: React.Dispatch<React.SetStateAction<Booking[]>>, operations: Operation[], setOperations: React.Dispatch<React.SetStateAction<Operation[]>>, onCancelBooking: (id: number) => void, onConfirmBooking: (id: number) => void, onEditBooking: (booking: Booking) => void, onDeleteBooking: (id: number) => void, onCreateStaffBooking: (payload: StaffBookingSubmitPayload) => Promise<void>, onSendReminder: (id: number, itemType: 'booking' | 'operation') => void, complaints: Complaint[], setComplaints: React.Dispatch<React.SetStateAction<Complaint[]>>, heroImages: HeroImage[], setHeroImages: React.Dispatch<React.SetStateAction<HeroImage[]>>, partners: Partner[], setPartners: React.Dispatch<React.SetStateAction<Partner[]>>, settings: AppSettings, setSettings: React.Dispatch<React.SetStateAction<AppSettings>>, services: ServiceItem[], setServices: React.Dispatch<React.SetStateAction<ServiceItem[]>>, t: any, handleWhatsAppReminder: (rem: any) => void, handleSmsReminder: (rem: any) => void, onOffersChanged?: () => void, onVideosChanged?: () => void, onDoctorsChanged?: () => Promise<void> | void, onRefresh?: () => Promise<void> | void, onNotify?: (title: string, message: string, type: 'success' | 'warning' | 'info') => void
 }) => {
   // Access realtime data for Supabase operations
   const { data: realtimeData, isLoading: realtimeLoading, refresh: refreshPanelRealtime } = useRealtimeSync({ enabled: true });
@@ -2374,74 +2411,71 @@ const AdminPanel = ({
   
   const [activeTab, setActiveTab] = useState<DashboardSection>('overview');
   const sidebarUserKey = currentUserUuid || currentUser?.name || '';
-  const latestSidebarActivity = useMemo(
-    () =>
-      computeLatestActivityTimestamps({
-        bookings: realtimeData.bookings,
-        payments: realtimeData.payments,
-        patientEvaluations: realtimeData.patientEvaluations,
-        complaints: realtimeData.complaints,
-      }),
-    [realtimeData.bookings, realtimeData.payments, realtimeData.patientEvaluations, realtimeData.complaints],
+  const sidebarActivityData = useMemo(
+    () => ({
+      bookings: realtimeData.bookings,
+      operations: realtimeData.operations,
+      payments: realtimeData.payments,
+      paymentNotifications: realtimeData.paymentNotifications,
+      instapaySubmissions: realtimeData.instapaySubmissions,
+      patientEvaluations: realtimeData.patientEvaluations,
+      complaints: realtimeData.complaints,
+      appNotifications: realtimeData.appNotifications,
+    }),
+    [
+      realtimeData.bookings,
+      realtimeData.operations,
+      realtimeData.payments,
+      realtimeData.paymentNotifications,
+      realtimeData.instapaySubmissions,
+      realtimeData.patientEvaluations,
+      realtimeData.complaints,
+      realtimeData.appNotifications,
+    ],
   );
-  const [sidebarSeen, setSidebarSeen] = useState<SidebarSeenTimestamps | null>(null);
+  const latestSidebarActivity = useMemo(
+    () => computeDashboardLatestActivityTimestamps(sidebarActivityData),
+    [sidebarActivityData],
+  );
+  const [sidebarSeen, setSidebarSeen] = useState<ExtendedSidebarSeenTimestamps | null>(null);
   const hydratedSidebarUserRef = useRef<string>('');
 
   useEffect(() => {
     if (realtimeLoading || !sidebarUserKey) return;
     if (hydratedSidebarUserRef.current === sidebarUserKey) return;
     hydratedSidebarUserRef.current = sidebarUserKey;
-    const stored = readStoredSidebarSeen(sidebarUserKey);
+    const stored = readStoredExtendedSidebarSeen(sidebarUserKey);
     if (stored) {
       setSidebarSeen(stored);
     } else {
-      const baseline = buildBaselineSeenTimestamps(latestSidebarActivity);
-      setSidebarSeen(baseline);
-      writeStoredSidebarSeen(sidebarUserKey, baseline);
+      const initialSeen = buildInitialDashboardSeenTimestamps(sidebarActivityData);
+      setSidebarSeen(initialSeen);
+      writeStoredExtendedSidebarSeen(sidebarUserKey, initialSeen);
     }
-  }, [realtimeLoading, sidebarUserKey, latestSidebarActivity]);
+  }, [realtimeLoading, sidebarUserKey, sidebarActivityData]);
 
   useEffect(() => {
     if (!sidebarSeen || !sidebarUserKey) return;
     if (
       activeTab !== 'overview' &&
+      activeTab !== 'bookings' &&
       activeTab !== 'reminders' &&
       activeTab !== 'payments' &&
+      activeTab !== 'partners' &&
       activeTab !== 'general-evaluation'
     ) {
       return;
     }
-    const updated = markSidebarSectionSeen(sidebarSeen, activeTab, latestSidebarActivity);
+    const updated = markExtendedSidebarSectionSeen(sidebarSeen, activeTab, latestSidebarActivity);
     if (updated !== sidebarSeen) {
       setSidebarSeen(updated);
-      writeStoredSidebarSeen(sidebarUserKey, updated);
+      writeStoredExtendedSidebarSeen(sidebarUserKey, updated);
     }
   }, [activeTab, latestSidebarActivity, sidebarSeen, sidebarUserKey]);
 
-  const sidebarAlerts = useMemo(
-    () => computeSidebarSectionAlerts(latestSidebarActivity, sidebarSeen, activeTab),
-    [latestSidebarActivity, sidebarSeen, activeTab],
-  );
-  const sidebarUnreadCounts = useMemo(
-    () =>
-      computeSidebarSectionUnreadCounts(
-        {
-          bookings: realtimeData.bookings,
-          payments: realtimeData.payments,
-          patientEvaluations: realtimeData.patientEvaluations,
-          complaints: realtimeData.complaints,
-        },
-        sidebarSeen,
-        activeTab,
-      ),
-    [
-      realtimeData.bookings,
-      realtimeData.payments,
-      realtimeData.patientEvaluations,
-      realtimeData.complaints,
-      sidebarSeen,
-      activeTab,
-    ],
+  const { alerts: sidebarAlerts, counts: sidebarUnreadCounts } = useMemo(
+    () => computeDashboardSidebarNotifications(sidebarActivityData, sidebarSeen, activeTab),
+    [sidebarActivityData, sidebarSeen, activeTab],
   );
   const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
   const [emrTargetContext, setEmrTargetContext] = useState<EmrDeepLinkContext | null>(null);
@@ -2784,34 +2818,75 @@ const handlePrint = (title: string, contentHtml: string) => {
   const saveDoctorToDb = async (doc: Doctor, previousName?: string) => {
     const existing = findDbDoctor(doc.id, previousName ?? doc.name);
     const row = doctorToRow(doc);
-    const { error } = existing
-      ? await supabase.from('doctors').update(row as any).eq('id', existing.id)
-      : await supabase.from('doctors').insert(row as any);
-    if (error) console.error('Error saving doctor:', error);
+    const { data: savedRow, error } = existing
+      ? await supabase.from('doctors').update(row as any).eq('id', existing.id).select().single()
+      : await supabase.from('doctors').insert(row as any).select().single();
+    if (error) {
+      console.error('Error saving doctor:', error);
+      return;
+    }
+    if (savedRow) {
+      const mapped = mapDoctorRow(savedRow);
+      setDoctors(prev => {
+        const idx = prev.findIndex(d => d.id === doc.id || d.id === mapped.id || (previousName && d.name === previousName));
+        if (idx >= 0) {
+          return prev.map((d, i) => (i === idx ? mapped : d));
+        }
+        return [...prev, mapped];
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('barada-doctors-changed'));
+    }
+    await onDoctorsChanged?.();
   };
   const deleteDoctorFromDb = async (doc: Doctor | undefined) => {
     if (!doc) return;
     const existing = findDbDoctor(doc.id, doc.name);
     if (!existing) return;
     const { error } = await supabase.from('doctors').delete().eq('id', existing.id);
-    if (error) console.error('Error deleting doctor:', error);
+    if (error) {
+      console.error('Error deleting doctor:', error);
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('barada-doctors-changed'));
+    }
+    await onDoctorsChanged?.();
   };
 
-  const handleAddDoctor = () => {
+  const syncEditingDoctorDatesToBooking = async (doctorId: number, nextDates: string[]) => {
+    const prevDoc = doctors.find(d => d.id === doctorId);
+    setDoctors(prev => prev.map(d => (d.id === doctorId ? { ...d, availableDates: nextDates } : d)));
+    const existing = findDbDoctor(doctorId, prevDoc?.name);
+    if (existing) {
+      const { error } = await supabase
+        .from('doctors')
+        .update({ available_dates: nextDates } as any)
+        .eq('id', existing.id);
+      if (error) console.error('Error syncing doctor available dates:', error);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('barada-doctors-changed'));
+    }
+    await onDoctorsChanged?.();
+  };
+
+  const handleAddDoctor = async () => {
     if (!newDoctor.name || !newDoctor.specialty) return;
     if (editingDoctorId) {
       const prevDoc = doctors.find(d => d.id === editingDoctorId);
       if (prevDoc) {
         const updated: Doctor = { ...prevDoc, name: newDoctor.name, specialty: newDoctor.specialty, image: newDoctor.image || prevDoc.image, maxPatients: Number(newDoctor.maxPatients), fee: Number(newDoctor.fee), topSpecialties: newDoctor.topSpecialtiesStr.split(',').map(s => s.trim()).filter(Boolean), availableDates: newDoctor.availableDates, patientsPerHour: Number(newDoctor.patientsPerHour), experience: Number(newDoctor.experience), education: newDoctor.education, followUpExamCount: Number(newDoctor.followUpExamCount), followUpSurgeryCount: Number(newDoctor.followUpSurgeryCount), facebookUrl: newDoctor.facebookUrl.trim(), youtubeUrl: newDoctor.youtubeUrl.trim(), tiktokUrl: newDoctor.tiktokUrl.trim(), websiteUrl: newDoctor.websiteUrl.trim(), instagramUrl: newDoctor.instagramUrl.trim(), xUrl: newDoctor.xUrl.trim() };
         setDoctors(prev => prev.map(d => d.id === editingDoctorId ? updated : d));
-        saveDoctorToDb(updated, prevDoc.name);
+        await saveDoctorToDb(updated, prevDoc.name);
       }
       setEditingDoctorId(null);
       alert('تم تحديث بيانات الطبيب بنجاح');
     } else {
       const doctor: Doctor = { id: Date.now(), name: newDoctor.name, specialty: newDoctor.specialty, image: newDoctor.image || 'https://images.unsplash.com/photo-1612349317150-e413f6a5b16d?auto=format&fit=crop&q=80&w=400&h=400', maxPatients: Number(newDoctor.maxPatients), currentBookings: 0, fee: Number(newDoctor.fee), rating: 5.0, topSpecialties: newDoctor.topSpecialtiesStr.split(',').map(s => s.trim()).filter(Boolean), availableDates: newDoctor.availableDates, patientsPerHour: Number(newDoctor.patientsPerHour) || 4, experience: Number(newDoctor.experience), education: newDoctor.education, followUpExamCount: Number(newDoctor.followUpExamCount) || 2, followUpSurgeryCount: Number(newDoctor.followUpSurgeryCount) || 3, facebookUrl: newDoctor.facebookUrl.trim(), youtubeUrl: newDoctor.youtubeUrl.trim(), tiktokUrl: newDoctor.tiktokUrl.trim(), websiteUrl: newDoctor.websiteUrl.trim(), instagramUrl: newDoctor.instagramUrl.trim(), xUrl: newDoctor.xUrl.trim() };
       setDoctors(prev => [...prev, doctor]);
-      saveDoctorToDb(doctor);
+      await saveDoctorToDb(doctor);
       alert('تم إضافة الطبيب بنجاح');
     }
     setNewDoctor({ name: '', specialty: '', image: '', maxPatients: 10, fee: 150, availableDates: [], patientsPerHour: 4, topSpecialtiesStr: '', experience: 10, education: '', followUpExamCount: 2, followUpSurgeryCount: 3, facebookUrl: '', youtubeUrl: '', tiktokUrl: '', websiteUrl: '', instagramUrl: '', xUrl: '' });
@@ -2823,8 +2898,26 @@ const handlePrint = (title: string, contentHtml: string) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleAddDateToNewDoctor = () => { if (!dateInput) return; if (newDoctor.availableDates.includes(dateInput)) { alert('هذا التاريخ مضاف بالفعل'); return; } setNewDoctor(prev => ({ ...prev, availableDates: [...prev.availableDates, dateInput] })); setDateInput(''); };
-  const handleRemoveDateFromNewDoctor = (date: string) => { setNewDoctor(prev => ({ ...prev, availableDates: prev.availableDates.filter(d => d !== date) })); };
+  const handleAddDateToNewDoctor = () => {
+    if (!dateInput) return;
+    if (newDoctor.availableDates.includes(dateInput)) {
+      alert('هذا التاريخ مضاف بالفعل');
+      return;
+    }
+    const nextDates = [...newDoctor.availableDates, dateInput];
+    setNewDoctor(prev => ({ ...prev, availableDates: nextDates }));
+    setDateInput('');
+    if (editingDoctorId) {
+      void syncEditingDoctorDatesToBooking(editingDoctorId, nextDates);
+    }
+  };
+  const handleRemoveDateFromNewDoctor = (date: string) => {
+    const nextDates = newDoctor.availableDates.filter(d => d !== date);
+    setNewDoctor(prev => ({ ...prev, availableDates: nextDates }));
+    if (editingDoctorId) {
+      void syncEditingDoctorDatesToBooking(editingDoctorId, nextDates);
+    }
+  };
   const handleTogglePermission = (permId: string) => { setNewUser(prev => ({ ...prev, permissions: prev.permissions.includes(permId) ? prev.permissions.filter(p => p !== permId) : [...prev.permissions, permId] })); };
 
   const handleSaveUser = () => {
@@ -3370,8 +3463,8 @@ const handlePrint = (title: string, contentHtml: string) => {
   const getDoctorStats = () => doctors.map(doc => { const bookingsCount = allBookings.filter(b => b.doctorId === doc.id && (!reportStart || b.date >= reportStart) && (!reportEnd || b.date <= reportEnd) && b.status === 'confirmed').length; const operationsCount = operations.filter(op => op.doctorName === doc.name && (!reportStart || op.date >= reportStart) && (!reportEnd || op.date <= reportEnd) && op.status === 'confirmed').length; return { ...doc, bookingsCount, operationsCount, total: bookingsCount + operationsCount }; }).sort((a,b) => { if (reportSortBy === 'bookings') return b.bookingsCount - a.bookingsCount; if (reportSortBy === 'operations') return b.operationsCount - a.operationsCount; return b.total - a.total; });
   const doctorStats = getDoctorStats(); const top5Doctors = doctorStats.slice(0, 5); const maxStatValue = Math.max(...doctorStats.map(d => d.total), 1);
   const tabClass = (id: string) => {
-    const alertClass = activeTab !== id ? SIDEBAR_ALERT_CLASSES[id as AlertableSidebarSection] : undefined;
-    const hasAlert = activeTab !== id && Boolean(sidebarAlerts[id as AlertableSidebarSection]);
+    const alertClass = activeTab !== id ? EXTENDED_SIDEBAR_ALERT_CLASSES[id as DashboardAlertSidebarSection] : undefined;
+    const hasAlert = activeTab !== id && Boolean(sidebarAlerts[id as DashboardAlertSidebarSection]);
     const toneClass =
       activeTab === id
         ? 'bg-[#087F8C] text-white shadow-[0_8px_20px_-6px_rgba(8,127,140,0.45)] translate-x-0.5'
@@ -3380,11 +3473,11 @@ const handlePrint = (title: string, contentHtml: string) => {
           : 'bg-transparent text-[#718394] hover:bg-[#F5FAFC] hover:text-[#087F8C]';
     return `w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all duration-200 ${toneClass}`;
   };
-  const renderSidebarUnreadBadge = (section: AlertableSidebarSection) => {
+  const renderSidebarUnreadBadge = (section: DashboardAlertSidebarSection) => {
     const count = sidebarUnreadCounts[section];
     if (!count || activeTab === section) return null;
     return (
-      <span className={`ms-auto px-2 py-0.5 rounded-full text-[11px] font-black leading-none fv-num ${SIDEBAR_BADGE_CLASSES[section]}`}>
+      <span className={`ms-auto px-2 py-0.5 rounded-full text-[11px] font-black leading-none fv-num ${EXTENDED_SIDEBAR_BADGE_CLASSES[section]}`}>
         {count}
       </span>
     );
@@ -3457,7 +3550,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     <div className="flex items-center gap-3 px-3 py-4 mb-3 border-b border-[#DFEAF0]"><div className="p-2.5 bg-gradient-to-br from-[#087F8C] to-[#1769AA] rounded-xl text-white shadow-sm"><LayoutDashboard size={22} /></div><div><h2 className="text-lg font-black text-[#172B3A] leading-none">{t.controlPanel}</h2><p className="text-[10px] text-[#718394] font-bold mt-1 uppercase tracking-widest">Barada EMS</p></div></div>
                     {canAccessSection(currentUser, 'overview') && (<button onClick={() => setActiveTab('overview')} className={tabClass('overview')}><Eye size={18} /><span>نظرة عامة</span>{renderSidebarUnreadBadge('overview')}</button>)}
                     {canAccessSection(currentUser, 'doctors') && (<button onClick={() => setActiveTab('doctors')} className={tabClass('doctors')}><Users size={18} /> {t.doctors}</button>)}
-                    {canAccessSection(currentUser, 'bookings') && (<button onClick={() => setActiveTab('bookings')} className={tabClass('bookings')}><CalendarDays size={18} /> {t.myBookings}</button>)}
+                    {canAccessSection(currentUser, 'bookings') && (<button onClick={() => setActiveTab('bookings')} className={tabClass('bookings')}><CalendarDays size={18} /><span>{t.myBookings}</span>{renderSidebarUnreadBadge('bookings')}</button>)}
                     {canAccessSection(currentUser, 'patient-queue') && (<button onClick={() => setActiveTab('patient-queue')} className={tabClass('patient-queue')}><Clock size={18} /><span>إدارة انتظار المرضى</span></button>)}
                     {canAccessSection(currentUser, 'operations') && (<button onClick={() => setActiveTab('operations')} className={tabClass('operations')}><Scissors size={18} /> سجل العمليات</button>)}
                     {canAccessSection(currentUser, 'emr') && (<button onClick={() => { setEmrTargetContext(null); setActiveTab('emr'); }} className={tabClass('emr')}><Stethoscope size={18} /> الملف الطبي الإلكتروني</button>)}
@@ -3468,7 +3561,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     {canAccessSection(currentUser, 'accounting') && (<button onClick={() => setActiveTab('accounting')} className={tabClass('accounting')}><Landmark size={18} /> الحسابات</button>)}
                     {canAccessSection(currentUser, 'contact-logs') && (<button onClick={() => { setActiveTab('contact-logs'); if (contactLogs.length === 0) fetchContactLogs(); }} className={tabClass('contact-logs')}><History size={18} /> سجل الاتصالات</button>)}
                     <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
-                    {canAccessSection(currentUser, 'partners') && (<button onClick={() => setActiveTab('partners')} className={tabClass('partners')}><Building2 size={18} /> {settings.language === 'ar' ? 'شركاء النجاح' : 'Partners of Success'}</button>)}
+                    {canAccessSection(currentUser, 'partners') && (<button onClick={() => setActiveTab('partners')} className={tabClass('partners')}><Building2 size={18} /><span>{settings.language === 'ar' ? 'شركاء النجاح' : 'Partners of Success'}</span>{renderSidebarUnreadBadge('partners')}</button>)}
                     {canAccessSection(currentUser, 'marketing') && (<button onClick={() => setActiveTab('marketing')} className={tabClass('marketing')}><Megaphone size={18} /><span>التسويق وإدارة الحملات التسويقية</span></button>)}
                     {canAccessSection(currentUser, 'services') && (<button onClick={() => setActiveTab('services')} className={tabClass('services')}><LayoutTemplate size={18} /> {t.services}</button>)}
                     {canAccessSection(currentUser, 'offers') && (<button onClick={() => setActiveTab('offers')} className={tabClass('offers')}><Tag size={18} /> إدارة العروض</button>)}
@@ -5586,8 +5679,10 @@ const handleNavigate = (sectionId: string) => {
 
   const handleConfirmBooking = async (data: Omit<Booking, 'id' | 'createdAt' | 'status'> & { instapay?: InstapaySubmissionInput }) => {
     try {
-      // Find the doctor's UUID from the doctors table
-      const doctorData = realtimeData.doctors.find((d: any) => d.name === data.doctorName);
+      // Find the doctor's UUID from the doctors table (works for both staff and public visitors)
+      const doctorData =
+        realtimeData.doctors.find((d: any) => d.name === data.doctorName) ||
+        (publicData.doctors || []).find((d: any) => d.name === data.doctorName);
       const doctorUuid = doctorData?.id || null;
       
       const bookingData = {
@@ -5669,6 +5764,9 @@ const handleNavigate = (sectionId: string) => {
           if (error) throw error;
           applyLocalBookingEdit();
           void refreshData();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+          }
           addNotification('تم تعديل الحجز', `تم تعديل حجز المريض ${data.patientName} بنجاح`, 'success');
         } else if (editingBooking.databaseId && editingBooking.cancellationToken) {
           const { data: rescheduled, error } = await supabase.rpc('reschedule_patient_booking' as any, {
@@ -5680,6 +5778,10 @@ const handleNavigate = (sectionId: string) => {
             throw error || new Error('Reschedule denied');
           }
           applyLocalBookingEdit();
+          void refreshData();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+          }
           addNotification('تم تعديل الحجز', `تم تعديل حجز المريض ${data.patientName} بنجاح`, 'success');
         } else {
           // Fallback to local update if UUID/token not found
@@ -5716,6 +5818,10 @@ const handleNavigate = (sectionId: string) => {
           ...data, ...createdInstapayMeta, id: parseInt(newBookingId.slice(-8), 16), databaseId: newBookingId,
           cancellationToken, status: 'confirmed', createdAt: new Date().toISOString(),
         }]);
+        void refreshData();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+        }
         addNotification('حجز جديد', `تم تسجيل حجز جديد للمريض ${data.patientName}`, 'success');
         if (data.paymentMethod === 'paymob') {
           setPaymobRedirecting(true);
@@ -5873,6 +5979,9 @@ const handleNavigate = (sectionId: string) => {
     ]);
     addNotification('حجز موظف جديد', `تم تسجيل حجز للمريض ${payload.patientName}`, 'success');
     await refreshData();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+    }
   };
 
   const lookupClientMockBookings = async (normalizedPhone: string): Promise<Booking[]> => {
@@ -6229,6 +6338,11 @@ const handleNavigate = (sectionId: string) => {
           .eq('id', originalBooking.id);
           
         if (error) throw error;
+        setBookings(prev => prev.map(b => b.id === id ? { ...b, status: 'confirmed' } : b));
+        void refreshData();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+        }
       } else {
         // Fallback to local update
         setBookings(prev => prev.map(b => b.id === id ? { ...b, status: 'confirmed' } : b));
@@ -6399,6 +6513,7 @@ const handleNavigate = (sectionId: string) => {
            handleWhatsAppReminder={handleWhatsAppReminder}
            onOffersChanged={() => Promise.all([refreshData(), refreshPublicData('offers')]).then(() => undefined)}
            onVideosChanged={() => Promise.all([refreshData(), refreshPublicData('medicalVideos'), refreshPublicData('medicalVideoCategories')]).then(() => undefined)}
+           onDoctorsChanged={() => Promise.all([refreshData(), refreshPublicData('doctors')]).then(() => undefined)}
            onRefresh={async () => {
              await Promise.all([
                refreshData(),
@@ -6457,7 +6572,7 @@ const handleNavigate = (sectionId: string) => {
       <BookingModal 
         isOpen={isBookingModalOpen} 
         onClose={() => { setIsBookingModalOpen(false); setSelectedOffer(null); setEditingBooking(null); }} 
-        doctor={selectedDoctor} 
+        doctor={selectedDoctor ? (doctors.find(d => d.id === selectedDoctor.id || d.name === selectedDoctor.name) || selectedDoctor) : null} 
         services={services}
         onConfirm={handleConfirmBooking}
         initialData={editingBooking}

@@ -296,7 +296,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
         void fetchQueueData(false, false, true);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        void fetchQueueData(false, false, true);
+        void fetchQueueData(queueDate === todayStr, false, true);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') setRealtimeStatus('SUBSCRIBED');
@@ -306,27 +306,29 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       });
 
     const onRestored = () => {
-      void fetchQueueData(false, false, true);
+      void fetchQueueData(queueDate === todayStr, false, true);
     };
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void fetchQueueData(false, false, true);
+        void fetchQueueData(queueDate === todayStr, false, true);
       }
     };
     const pollId = window.setInterval(() => {
-      void fetchQueueData(false, false, true);
+      void fetchQueueData(queueDate === todayStr, false, true);
     }, 30000);
 
     window.addEventListener(DATA_RESTORED_EVENT, onRestored);
+    window.addEventListener('barada-realtime-refresh', onRestored);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       window.clearInterval(pollId);
       window.removeEventListener(DATA_RESTORED_EVENT, onRestored);
+      window.removeEventListener('barada-realtime-refresh', onRestored);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       void supabase.removeChannel(channel);
     };
-  }, [canAccess, fetchQueueData]);
+  }, [canAccess, fetchQueueData, queueDate, todayStr]);
 
   // Live booking status lookup map (to reflect latest booking status without modifying bookings)
   const bookingStatusById = useMemo(() => {

@@ -264,6 +264,9 @@ export async function savePatientRecord(
       summary: `تحديث بيانات المريض ${mapped.fullName} (${mapped.phone})`,
       newValues: updatePayload as Record<string, unknown>,
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+    }
     return mapped;
   }
 

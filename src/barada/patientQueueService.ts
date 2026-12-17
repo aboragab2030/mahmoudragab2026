@@ -487,21 +487,86 @@ export async function syncBookingsToQueue(
   }
 
   const existing = await loadQueueEntries({ queueDate });
-  const existingByBookingId = new Set(existing.map((e) => e.bookingId).filter(Boolean) as string[]);
-
-  const missingBookings = targetBookings.filter(
-    (b) => b.databaseId && !existingByBookingId.has(b.databaseId),
-  );
-  if (missingBookings.length === 0) {
-    return existing;
+  const existingByBookingIdMap = new Map<string, QueueEntryRecord>();
+  for (const e of existing) {
+    if (e.bookingId) existingByBookingIdMap.set(e.bookingId, e);
   }
 
-  // Enrich patient demographics from existing patients table strictly by patientId (never by name)
-  const patientIds = missingBookings
+  const patientIds = targetBookings
     .map((b) => b.patientId)
     .filter((id): id is string => Boolean(id));
   const demographicsById =
     patientIds.length > 0 ? await getPatientsDemographicsByIds(patientIds).catch(() => ({})) : {};
+
+  // Keep existing queue entries for `queueDate` synchronized with any booking/patient updates
+  for (const b of targetBookings) {
+    const existingEntry = b.databaseId ? existingByBookingIdMap.get(b.databaseId) : undefined;
+    if (!existingEntry) continue;
+
+    const demo = b.patientId ? demographicsById[b.patientId] : undefined;
+    const resolvedName = demo?.fullName || b.patientName;
+    const resolvedPhone = demo?.phone || b.phone;
+    const resolvedAddress = demo?.fullAddress || b.address || undefined;
+    const resolvedAge =
+      demo?.resolvedAge ?? (b.age !== undefined ? calculatePatientAge(demo?.dateOfBirth, b.age) : undefined);
+    const resolvedCode = demo?.fileNumber || demo?.mrn || undefined;
+
+    const needsFieldSync =
+      existingEntry.patientName !== resolvedName ||
+      existingEntry.patientPhone !== resolvedPhone ||
+      (resolvedAddress !== undefined && (existingEntry.patientAddress || undefined) !== resolvedAddress) ||
+      (resolvedAge !== undefined && existingEntry.patientAge !== resolvedAge) ||
+      (resolvedCode !== undefined && (existingEntry.patientCode || undefined) !== resolvedCode) ||
+      existingEntry.doctorName !== b.doctorName ||
+      (existingEntry.serviceName || undefined) !== (b.service || undefined) ||
+      existingEntry.appointmentDate !== b.date ||
+      (existingEntry.appointmentTime || undefined) !== (b.time || undefined) ||
+      existingEntry.bookingStatusSnapshot !== (b.status || 'confirmed') ||
+      (existingEntry.primaryStatus === 'تم إلغاء الزيارة' && existingEntry.bookingStatusSnapshot === 'cancelled');
+
+    if (needsFieldSync) {
+      const nowIso = new Date().toISOString();
+      const reactivateCancelled =
+        existingEntry.primaryStatus === 'تم إلغاء الزيارة' && existingEntry.bookingStatusSnapshot === 'cancelled';
+      await supabase
+        .from('patient_queue_entries' as any)
+        .update({
+          ...(reactivateCancelled
+            ? {
+                primary_status: 'تم الحجز',
+                current_stage: 'تم الحجز',
+                cancelled_at: null,
+                cancelled_by_staff_id: null,
+                cancelled_by_name: null,
+                cancellation_reason: null,
+              }
+            : {}),
+          patient_id: b.patientId || existingEntry.patientId || null,
+          patient_code: resolvedCode || existingEntry.patientCode || null,
+          patient_name: resolvedName,
+          patient_phone: resolvedPhone,
+          patient_address: resolvedAddress ?? existingEntry.patientAddress ?? null,
+          patient_age: resolvedAge ?? existingEntry.patientAge ?? null,
+          doctor_name: b.doctorName,
+          service_name: b.service || null,
+          appointment_date: b.date,
+          appointment_time: b.time || null,
+          booking_status_snapshot: b.status || 'confirmed',
+          last_updated_by_staff_id: actor.userId || null,
+          last_updated_by_name: actor.name || 'موظف',
+          last_updated_at: nowIso,
+          updated_at: nowIso,
+        } as any)
+        .eq('id', existingEntry.id);
+    }
+  }
+
+  const missingBookings = targetBookings.filter(
+    (b) => b.databaseId && !existingByBookingIdMap.has(b.databaseId),
+  );
+  if (missingBookings.length === 0) {
+    return loadQueueEntries({ queueDate });
+  }
 
   let nextNum = await getNextQueueNumberForDate(queueDate);
   const sortedMissing = [...missingBookings].sort((a, b) => {
@@ -514,14 +579,6 @@ export async function syncBookingsToQueue(
 
   for (const b of sortedMissing) {
     const bookingId = b.databaseId!;
-    // Re-check DB by booking_id to avoid races across staff tabs
-    const { data: dupeCheck } = await supabase
-      .from('patient_queue_entries' as any)
-      .select('id')
-      .eq('booking_id', bookingId)
-      .maybeSingle();
-    if (dupeCheck) continue;
-
     const demo = b.patientId ? demographicsById[b.patientId] : undefined;
     const resolvedName = demo?.fullName || b.patientName;
     const resolvedPhone = demo?.phone || b.phone;
@@ -529,6 +586,58 @@ export async function syncBookingsToQueue(
     const resolvedAge =
       demo?.resolvedAge ?? (b.age !== undefined ? calculatePatientAge(demo?.dateOfBirth, b.age) : undefined);
     const resolvedCode = demo?.fileNumber || demo?.mrn || undefined;
+
+    // Re-check DB by booking_id to avoid races AND move/reactivate entries previously scheduled for another date
+    const { data: dupeCheck } = await supabase
+      .from('patient_queue_entries' as any)
+      .select('id, queue_date, primary_status, booking_status_snapshot')
+      .eq('booking_id', bookingId)
+      .maybeSingle();
+
+    if (dupeCheck) {
+      const dupeRow = dupeCheck as unknown as Record<string, unknown>;
+      const dupeStatus = String(dupeRow.primary_status || 'تم الحجز');
+      const dupeQueueDate = String(dupeRow.queue_date || '');
+      const canMoveToQueueDate =
+        dupeQueueDate !== queueDate &&
+        (dupeStatus === 'تم الحجز' ||
+          (dupeStatus === 'تم إلغاء الزيارة' && String(dupeRow.booking_status_snapshot || '') === 'cancelled'));
+
+      if (canMoveToQueueDate) {
+        const num = nextNum++;
+        const nowIso = new Date().toISOString();
+        await supabase
+          .from('patient_queue_entries' as any)
+          .update({
+            queue_date: queueDate,
+            queue_number: num,
+            call_order: num,
+            primary_status: 'تم الحجز',
+            current_stage: 'تم الحجز',
+            cancelled_at: null,
+            cancelled_by_staff_id: null,
+            cancelled_by_name: null,
+            cancellation_reason: null,
+            patient_id: b.patientId || null,
+            patient_code: resolvedCode || null,
+            patient_name: resolvedName,
+            patient_phone: resolvedPhone,
+            patient_address: resolvedAddress || null,
+            patient_age: resolvedAge ?? null,
+            doctor_name: b.doctorName,
+            service_name: b.service || null,
+            appointment_date: b.date,
+            appointment_time: b.time || null,
+            booking_status_snapshot: b.status || 'confirmed',
+            last_updated_by_staff_id: actor.userId || null,
+            last_updated_by_name: actor.name || 'موظف',
+            last_updated_at: nowIso,
+            updated_at: nowIso,
+          } as any)
+          .eq('id', String(dupeRow.id));
+      }
+      continue;
+    }
 
     const num = nextNum++;
     const nowIso = new Date().toISOString();

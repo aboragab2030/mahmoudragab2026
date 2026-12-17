@@ -132,19 +132,33 @@ export function usePublicSiteData() {
       void refresh('medicalVideos');
       void refresh('medicalVideoCategories');
     };
+    const onDoctorsChanged = () => {
+      void refresh('doctors');
+    };
     const onDataRestored = () => {
       (Object.keys(fetchers) as PublicTable[]).forEach((tbl) => {
         void refresh(tbl);
       });
     };
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === 'barada_mock_db_v1') {
+        void refresh('doctors');
+      }
+    };
     window.addEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
     window.addEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
+    window.addEventListener('barada-doctors-changed', onDoctorsChanged);
+    window.addEventListener('barada-realtime-refresh', onDataRestored);
     window.addEventListener(DATA_RESTORED_EVENT, onDataRestored);
+    window.addEventListener('storage', onStorageSync);
 
     return () => {
       window.removeEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
       window.removeEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
+      window.removeEventListener('barada-doctors-changed', onDoctorsChanged);
+      window.removeEventListener('barada-realtime-refresh', onDataRestored);
       window.removeEventListener(DATA_RESTORED_EVENT, onDataRestored);
+      window.removeEventListener('storage', onStorageSync);
       supabase.removeChannel(channel);
     };
   }, [refresh]);
