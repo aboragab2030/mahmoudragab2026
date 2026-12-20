@@ -298,6 +298,9 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
         void fetchQueueData(queueDate === todayStr, false, true);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'patients' }, () => {
+        void fetchQueueData(queueDate === todayStr, false, true);
+      })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') setRealtimeStatus('SUBSCRIBED');
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {

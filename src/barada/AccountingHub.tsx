@@ -99,12 +99,19 @@ import {
   type BookingFinancialRow,
   type ExternalPaymentSourceRow,
 } from './accountingService';
+import {
+  hasAnyAccountingPayrollPermission,
+  loadAccountingPayrollBundle,
+  type AccountingPayrollBundle,
+} from './hrService';
+import { AccountingPayrollTab } from './AccountingPayrollTab';
 
 type AccountingSubTab =
   | 'dashboard'
   | 'patient-accounts'
   | 'revenues'
   | 'expenses'
+  | 'payroll'
   | 'accounts'
   | 'vouchers'
   | 'integration'
@@ -194,12 +201,15 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
   const canViewBalances =
     hasPatientBillingPermission(currentUser, 'accounting_view_patient_balances') || canViewPatientAccounts;
 
+  const canViewPayrollTab = hasAnyAccountingPayrollPermission(currentUser);
+
   const availableTabs = useMemo<{ id: AccountingSubTab; label: string; show: boolean }[]>(
     () => [
       { id: 'dashboard', label: 'لوحة الحسابات', show: canViewDashboard || canViewBalances },
       { id: 'patient-accounts', label: 'حسابات المرضى والمستحقات', show: canViewPatientAccounts },
       { id: 'revenues', label: 'الإيرادات', show: canViewRevenues || canCreateRevenue },
       { id: 'expenses', label: 'المصروفات', show: canViewExpenses || canCreateExpense },
+      { id: 'payroll', label: 'مرتبات الموظفين', show: canViewPayrollTab },
       { id: 'accounts', label: 'الخزائن والبنوك', show: canViewAccounts || canManageAccounts || canCreateTransfer },
       {
         id: 'vouchers',
@@ -222,6 +232,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
       canCreateRevenue,
       canViewExpenses,
       canCreateExpense,
+      canViewPayrollTab,
       canViewAccounts,
       canManageAccounts,
       canCreateTransfer,
@@ -245,6 +256,13 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
   }, [availableTabs, subTab]);
 
   const [bundle, setBundle] = useState<AccountingBundle | null>(null);
+  const [payrollBundle, setPayrollBundle] = useState<AccountingPayrollBundle>({
+    payrolls: [],
+    payrollItems: [],
+    syncEvents: [],
+    approvedAdvances: [],
+    employeeNames: {},
+  });
   const [externalPayments, setExternalPayments] = useState<ExternalPaymentSourceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -272,19 +290,32 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
     }
   };
 
-  const refreshAccounting = useCallback(async () => {
+  const refreshAccounting = useCallback(async (throwOnError = false) => {
     setLoading(true);
     try {
-      const loaded = await loadAccountingBundle();
+      const [loaded, loadedPayroll] = await Promise.all([
+        loadAccountingBundle(),
+        canViewPayrollTab
+          ? loadAccountingPayrollBundle(currentUser)
+          : Promise.resolve({
+              payrolls: [],
+              payrollItems: [],
+              syncEvents: [],
+              approvedAdvances: [],
+              employeeNames: {},
+            }),
+      ]);
       setBundle(loaded);
+      setPayrollBundle(loadedPayroll);
       const unlinked = await loadUnlinkedConfirmedPayments(loaded.revenues);
       setExternalPayments(unlinked);
     } catch (err: any) {
+      if (throwOnError) throw err;
       toast.error(err?.message || 'تعذر تحميل بيانات قسم الحسابات');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canViewPayrollTab, currentUser]);
 
   const handleManualRefresh = useCallback(async () => {
     setRefreshingAll(true);
@@ -306,6 +337,15 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
     () => (bundle?.accounts || []).filter((a) => a.isActive),
     [bundle?.accounts],
   );
+  const payrollAccountBalances = useMemo(() => {
+    const map: Record<string, number> = {};
+    if (bundle) {
+      for (const acc of bundle.accounts) {
+        map[acc.id] = computeAccountBalance(acc, bundle.transactions);
+      }
+    }
+    return map;
+  }, [bundle]);
   const revenueCategories = useMemo(
     () => (bundle?.categories || []).filter((c) => c.kind === 'revenue' && c.isActive),
     [bundle?.categories],
@@ -2453,6 +2493,23 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {/* UNIFIED HR PAYROLL REVIEW, APPROVAL & PAYMENT SUB-TAB */}
+      {subTab === 'payroll' && canViewPayrollTab && bundle && (
+        <AccountingPayrollTab
+          currentUser={currentUser}
+          payrollBundle={payrollBundle}
+          accounts={bundle.accounts}
+          accountBalances={payrollAccountBalances}
+          cardClass={cardClass}
+          inputClass={inputClass}
+          onPrint={onPrint}
+          onNotify={onNotify}
+          onReloadAll={async () => {
+            await Promise.all([refreshAccounting(true), Promise.resolve(onRefresh?.())]);
+          }}
+        />
       )}
 
       {/* 7. REPORTS SUB-TAB (ALL 14 REPORTS) */}

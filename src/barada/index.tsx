@@ -66,7 +66,7 @@ import { canAccessSection, canLookupOperationPatientDemographics, firstAccessibl
 import { AccountingHub } from './AccountingHub';
 import { PatientManagementModal } from './PatientManagementModal';
 import { StaffBookingModal, type StaffBookingSubmitPayload } from './StaffBookingModal';
-import { ensureClinicErpSchemaReady, listPatients, recordClinicAudit, type PatientRecord } from './patientsService';
+import { ensureClinicErpSchemaReady, findDuplicatePatient, listPatients, recordClinicAudit, type PatientRecord } from './patientsService';
 import {
   calculatePatientAge,
   getPatientsDemographicsByIds,
@@ -88,8 +88,11 @@ import { mapCategoryRow, mapMedicalVideoRow } from './medicalVideos';
 import { PublicEvaluationView } from './PublicEvaluationView';
 import { GeneralEvaluationHub } from './GeneralEvaluationHub';
 import { EmrHub, type EmrDeepLinkContext } from './EmrHub';
+import { FOLLOWUP_TYPE_LABELS } from './emrCatalogSeeds';
+import { markEmrFollowupReminderSent } from './emrService';
 import { PatientQueueHub } from './PatientQueueHub';
 import { MarketingHub } from './MarketingHub';
+import { HrHub } from './HrHub';
 import {
   linkMarketingLeadToBookingAndPatient,
   parseAttributionFromSearchParams,
@@ -933,6 +936,11 @@ const BookingModal = ({
             });
         }
 
+        const isSameEditedBooking = (b: Booking) =>
+            Boolean(initialData) &&
+            (b.id === initialData!.id ||
+                (Boolean(initialData!.databaseId) && b.databaseId === initialData!.databaseId));
+
         return candidateSlots.filter(slot => {
             if (dayFullOnServer || isDayFull(bookings, currentSelectedDoctor.id, date, currentSelectedDoctor.maxPatients, initialData ? initialData.id : undefined)) return false;
             const isTakenOnServer = !initialData && serverTakenSlots.includes(slot.trim());
@@ -941,7 +949,7 @@ const BookingModal = ({
                 b.date === date && 
                 (b.time || '').trim() === slot.trim() && 
                 b.status === 'confirmed' &&
-                (!initialData || b.id !== initialData.id)
+                !isSameEditedBooking(b)
             );
             if (isTaken) return false;
             const hourPart = slot.split(':')[0]; 
@@ -952,7 +960,7 @@ const BookingModal = ({
                 b.status === 'confirmed' &&
                 b.time.split(':')[0] === hourPart &&
                 b.time.split(' ')[1] === amPmPart &&
-                (!initialData || b.id !== initialData.id)
+                !isSameEditedBooking(b)
             ).length;
             const serverInSameHour = initialData ? 0 : (hourLoad[`${hourPart} ${amPmPart}`] || 0);
             const bookingsInSameHour = Math.max(localInSameHour, serverInSameHour);
@@ -1209,6 +1217,11 @@ const BookingModal = ({
             }
         }
 
+        const isSameEditedBooking = (b: Booking) =>
+            Boolean(initialData) &&
+            (b.id === initialData!.id ||
+                (Boolean(initialData!.databaseId) && b.databaseId === initialData!.databaseId));
+
         // === منع التداخل أو الحجز المزدوج لنفس الموعد ===
         const isExactSlotBooked =
             (!initialData && serverTakenSlots.includes(time.trim())) ||
@@ -1217,7 +1230,7 @@ const BookingModal = ({
                 b.doctorId === selectedDoctorId &&
                 b.date === date &&
                 (b.time || '').trim() === time.trim() &&
-                (!initialData || b.id !== initialData.id)
+                !isSameEditedBooking(b)
             );
         if (isExactSlotBooked) {
             alert('عذراً، هذا الموعد محجوز بالفعل، يرجى اختيار موعد آخر.');
@@ -1228,7 +1241,7 @@ const BookingModal = ({
         const existingPatientBooking = bookings.find(b => 
             b.patientName.trim().toLowerCase().replace(/\s+/g, ' ') === normalizedName && 
             b.status === 'confirmed' &&
-            (!initialData || b.id !== initialData.id)
+            !isSameEditedBooking(b)
         );
         if (existingPatientBooking) {
             alert('عذراً، يوجد حجز مسجل مسبقاً بنفس هذا الاسم. لا يمكن تكرار الاسم لتجنب الازدواجية.');
@@ -1255,7 +1268,7 @@ const BookingModal = ({
                 (b.patientName.trim().toLowerCase() === name.trim().toLowerCase() || b.phone === phone) &&
                 b.doctorId === selectedDoctorId &&
                 b.status === 'confirmed' &&
-                (!initialData || b.id !== initialData.id)
+                !isSameEditedBooking(b)
             );
 
             if (isFollowUpExam) {
@@ -1287,7 +1300,7 @@ const BookingModal = ({
             b.doctorId === selectedDoctorId &&
             b.date === date &&
             b.status === 'confirmed' &&
-            (!initialData || b.id !== initialData.id)
+            !isSameEditedBooking(b)
         );
         if (isDuplicateSameDay) {
             alert('عذراً، يوجد حجز مسبق بهذا الاسم لدى الطبيب في نفس اليوم.');
@@ -2401,7 +2414,7 @@ const AdminPanel = ({
   onCancelBooking, onConfirmBooking, onEditBooking, onDeleteBooking, onCreateStaffBooking, onSendReminder,
   complaints, setComplaints, heroImages, setHeroImages, partners, setPartners, settings, setSettings, services, setServices, t, handleWhatsAppReminder, handleSmsReminder, onOffersChanged, onVideosChanged, onDoctorsChanged, onRefresh, onNotify
 }: { 
-  doctors: Doctor[], setDoctors: React.Dispatch<React.SetStateAction<Doctor[]>>, users: User[], setUsers: React.Dispatch<React.SetStateAction<User[]>>, currentUser: User, currentUserUuid?: string, allBookings: Booking[], setBookings: React.Dispatch<React.SetStateAction<Booking[]>>, operations: Operation[], setOperations: React.Dispatch<React.SetStateAction<Operation[]>>, onCancelBooking: (id: number) => void, onConfirmBooking: (id: number) => void, onEditBooking: (booking: Booking) => void, onDeleteBooking: (id: number) => void, onCreateStaffBooking: (payload: StaffBookingSubmitPayload) => Promise<void>, onSendReminder: (id: number, itemType: 'booking' | 'operation') => void, complaints: Complaint[], setComplaints: React.Dispatch<React.SetStateAction<Complaint[]>>, heroImages: HeroImage[], setHeroImages: React.Dispatch<React.SetStateAction<HeroImage[]>>, partners: Partner[], setPartners: React.Dispatch<React.SetStateAction<Partner[]>>, settings: AppSettings, setSettings: React.Dispatch<React.SetStateAction<AppSettings>>, services: ServiceItem[], setServices: React.Dispatch<React.SetStateAction<ServiceItem[]>>, t: any, handleWhatsAppReminder: (rem: any) => void, handleSmsReminder: (rem: any) => void, onOffersChanged?: () => void, onVideosChanged?: () => void, onDoctorsChanged?: () => Promise<void> | void, onRefresh?: () => Promise<void> | void, onNotify?: (title: string, message: string, type: 'success' | 'warning' | 'info') => void
+  doctors: Doctor[], setDoctors: React.Dispatch<React.SetStateAction<Doctor[]>>, users: User[], setUsers: React.Dispatch<React.SetStateAction<User[]>>, currentUser: User, currentUserUuid?: string, allBookings: Booking[], setBookings: React.Dispatch<React.SetStateAction<Booking[]>>, operations: Operation[], setOperations: React.Dispatch<React.SetStateAction<Operation[]>>,  onCancelBooking: (id: number) => void, onConfirmBooking: (id: number) => void, onEditBooking: (booking: Booking) => void, onDeleteBooking: (id: number) => void, onCreateStaffBooking: (payload: StaffBookingSubmitPayload) => Promise<void>, onSendReminder: (id: number, itemType: 'booking' | 'operation' | 'followup', dbId?: string, contactMethod?: 'sms' | 'whatsapp') => void, complaints: Complaint[], setComplaints: React.Dispatch<React.SetStateAction<Complaint[]>>, heroImages: HeroImage[], setHeroImages: React.Dispatch<React.SetStateAction<HeroImage[]>>, partners: Partner[], setPartners: React.Dispatch<React.SetStateAction<Partner[]>>, settings: AppSettings, setSettings: React.Dispatch<React.SetStateAction<AppSettings>>, services: ServiceItem[], setServices: React.Dispatch<React.SetStateAction<ServiceItem[]>>, t: any, handleWhatsAppReminder: (rem: any) => void, handleSmsReminder: (rem: any) => void, onOffersChanged?: () => void, onVideosChanged?: () => void, onDoctorsChanged?: () => Promise<void> | void, onRefresh?: () => Promise<void> | void, onNotify?: (title: string, message: string, type: 'success' | 'warning' | 'info') => void
 }) => {
   // Access realtime data for Supabase operations
   const { data: realtimeData, isLoading: realtimeLoading, refresh: refreshPanelRealtime } = useRealtimeSync({ enabled: true });
@@ -2415,6 +2428,7 @@ const AdminPanel = ({
     () => ({
       bookings: realtimeData.bookings,
       operations: realtimeData.operations,
+      emrFollowups: realtimeData.emrFollowups,
       payments: realtimeData.payments,
       paymentNotifications: realtimeData.paymentNotifications,
       instapaySubmissions: realtimeData.instapaySubmissions,
@@ -2425,6 +2439,7 @@ const AdminPanel = ({
     [
       realtimeData.bookings,
       realtimeData.operations,
+      realtimeData.emrFollowups,
       realtimeData.payments,
       realtimeData.paymentNotifications,
       realtimeData.instapaySubmissions,
@@ -2556,6 +2571,7 @@ const AdminPanel = ({
   const [opSearchName, setOpSearchName] = useState('');
   const [opSearchPhone, setOpSearchPhone] = useState(''); 
   const [reminderFilterService, setReminderFilterService] = useState('');
+  const [sentFollowupReminderIds, setSentFollowupReminderIds] = useState<string[]>([]);
   const [reportStart, setReportStart] = useState('');
   const [reportEnd, setReportEnd] = useState('');
   const [reportSortBy, setReportSortBy] = useState<'total' | 'bookings' | 'operations'>('total');
@@ -3454,10 +3470,69 @@ const handlePrint = (title: string, contentHtml: string) => {
   const filteredDoctorsList = doctors.filter(doc => doc.name.toLowerCase().includes(doctorSearchTerm.toLowerCase()));
 
   const getUpcomingReminders = () => {
-      const tomorrowStr = addDaysStr(cairoTodayStr(), 1);
-      const bookingReminders = allBookings.filter(b => b.date === tomorrowStr && b.status === 'confirmed' && !b.reminderSent && (!reminderFilterService || b.service === reminderFilterService)).map(b => ({ id: b.id, patientName: b.patientName, phone: b.phone, date: b.date, time: b.time, doctorName: b.doctorName, service: b.service, itemType: 'booking' as const }));
-      const operationReminders = operations.filter(op => op.date === tomorrowStr && op.status !== 'cancelled' && !op.reminderSent && (!reminderFilterService || op.surgeryType === reminderFilterService)).map(op => ({ id: op.id, patientName: op.patientName, phone: op.patientPhone || 'غير مسجل', date: op.date, time: 'موعد عملية', doctorName: op.doctorName, service: `عملية: ${op.surgeryType}`, itemType: 'operation' as const }));
-      return [...bookingReminders, ...operationReminders];
+      const todayStr = cairoTodayStr();
+      const tomorrowStr = addDaysStr(todayStr, 1);
+      const bookingReminders = allBookings
+        .filter(b => b.date === tomorrowStr && b.status === 'confirmed' && !b.reminderSent && (!reminderFilterService || b.service === reminderFilterService))
+        .map(b => ({ id: b.id, patientName: b.patientName, phone: b.phone, date: b.date, time: b.time, doctorName: b.doctorName, service: b.service, itemType: 'booking' as const }));
+      const operationReminders = operations
+        .filter(op => op.date === tomorrowStr && op.status !== 'cancelled' && !op.reminderSent && (!reminderFilterService || op.surgeryType === reminderFilterService))
+        .map(op => ({ id: op.id, patientName: op.patientName, phone: op.patientPhone || 'غير مسجل', date: op.date, time: 'موعد عملية', doctorName: op.doctorName, service: `عملية: ${op.surgeryType}`, itemType: 'operation' as const }));
+      const seenFollowupIds = new Set<string>();
+      const followupReminders = (realtimeData.emrFollowups || [])
+        .filter((fu: any) => {
+          const fuId = String(fu?.id || '');
+          if (!fuId || seenFollowupIds.has(fuId)) return false;
+          const status = String(fu.status || 'scheduled');
+          const scheduledDate = String(fu.scheduled_date || '');
+          if (status !== 'scheduled' || fu.reminder_sent === true) return false;
+          if (sentFollowupReminderIds.includes(fuId)) return false;
+          if (!scheduledDate || scheduledDate < todayStr) return false;
+          if (reminderFilterService) {
+            const typeLabel = FOLLOWUP_TYPE_LABELS[String(fu.followup_type || '')] || '';
+            const reasonText = String(fu.reason || '');
+            if (typeLabel !== reminderFilterService && !reasonText.includes(reminderFilterService)) {
+              return false;
+            }
+          }
+          seenFollowupIds.add(fuId);
+          return true;
+        })
+        .map((fu: any) => {
+          const patientRow = (realtimeData.patients || []).find((p: any) => String(p.id) === String(fu.patient_id));
+          const fallbackBooking = allBookings.find((b) => b.patientId && String(b.patientId) === String(fu.patient_id));
+          const fallbackOp = operations.find((o) => o.patientId && String(o.patientId) === String(fu.patient_id));
+          const patientName =
+            patientRow?.full_name ||
+            fallbackBooking?.patientName ||
+            fallbackOp?.patientName ||
+            'مريض';
+          const phone =
+            patientRow?.phone ||
+            patientRow?.phone2 ||
+            fallbackBooking?.phone ||
+            fallbackOp?.patientPhone ||
+            'غير مسجل';
+          const doctorName =
+            fu.doctor_name ||
+            fallbackBooking?.doctorName ||
+            fallbackOp?.doctorName ||
+            '';
+          const typeLabel = FOLLOWUP_TYPE_LABELS[String(fu.followup_type || '')] || 'متابعة طبية';
+          const serviceLabel = fu.reason ? `${typeLabel}: ${fu.reason}` : typeLabel;
+          return {
+            id: numericId(String(fu.id)),
+            dbId: String(fu.id),
+            patientName,
+            phone,
+            date: String(fu.scheduled_date || ''),
+            time: `متابعة (${String(fu.scheduled_date || '')})`,
+            doctorName,
+            service: serviceLabel,
+            itemType: 'followup' as const,
+          };
+        });
+      return [...bookingReminders, ...operationReminders, ...followupReminders];
   };
 
   const getDoctorStats = () => doctors.map(doc => { const bookingsCount = allBookings.filter(b => b.doctorId === doc.id && (!reportStart || b.date >= reportStart) && (!reportEnd || b.date <= reportEnd) && b.status === 'confirmed').length; const operationsCount = operations.filter(op => op.doctorName === doc.name && (!reportStart || op.date >= reportStart) && (!reportEnd || op.date <= reportEnd) && op.status === 'confirmed').length; return { ...doc, bookingsCount, operationsCount, total: bookingsCount + operationsCount }; }).sort((a,b) => { if (reportSortBy === 'bookings') return b.bookingsCount - a.bookingsCount; if (reportSortBy === 'operations') return b.operationsCount - a.operationsCount; return b.total - a.total; });
@@ -3563,6 +3638,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     <div className="h-px bg-[#DFEAF0] mx-3 my-3"></div>
                     {canAccessSection(currentUser, 'partners') && (<button onClick={() => setActiveTab('partners')} className={tabClass('partners')}><Building2 size={18} /><span>{settings.language === 'ar' ? 'شركاء النجاح' : 'Partners of Success'}</span>{renderSidebarUnreadBadge('partners')}</button>)}
                     {canAccessSection(currentUser, 'marketing') && (<button onClick={() => setActiveTab('marketing')} className={tabClass('marketing')}><Megaphone size={18} /><span>التسويق وإدارة الحملات التسويقية</span></button>)}
+                    {canAccessSection(currentUser, 'hr') && (<button onClick={() => setActiveTab('hr')} className={tabClass('hr')}><Briefcase size={18} /><span>الموارد البشرية</span></button>)}
                     {canAccessSection(currentUser, 'services') && (<button onClick={() => setActiveTab('services')} className={tabClass('services')}><LayoutTemplate size={18} /> {t.services}</button>)}
                     {canAccessSection(currentUser, 'offers') && (<button onClick={() => setActiveTab('offers')} className={tabClass('offers')}><Tag size={18} /> إدارة العروض</button>)}
                     {canAccessSection(currentUser, 'medical-videos') && (<button onClick={() => setActiveTab('medical-videos')} className={tabClass('medical-videos')}><Video size={18} /> مكتبة الفيديوهات الطبية</button>)}
@@ -3754,6 +3830,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                     if (linkedOpPatient?.id === demo.id || newOp.patientId === demo.id) {
                       applyLinkedOpPatient(demo);
                     }
+                    void refreshPanelRealtime();
                   }}
                   onCreateBookingForPatient={(patient) => {
                     setIsPatientModalOpen(false);
@@ -3812,6 +3889,17 @@ const handlePrint = (title: string, contentHtml: string) => {
                       setStaffBookingPrefillLead(lead);
                       setIsStaffBookingOpen(true);
                     }}
+                  />
+                )}
+                {activeTab === 'hr' && (
+                  <HrHub
+                    currentUser={currentUser}
+                    currentUserUuid={currentUserUuid}
+                    locations={(realtimeData.locations || []).map(rowToClinicLocation)}
+                    staffMembers={realtimeData.staffMembers}
+                    cardClass={cardClass}
+                    inputClass={inputClass}
+                    onPrintReport={handlePrint}
                   />
                 )}
                 {activeTab === 'partners' && (
@@ -4263,22 +4351,22 @@ const handlePrint = (title: string, contentHtml: string) => {
                               <select value={reminderFilterService} onChange={e => setReminderFilterService(e.target.value)} className="bg-[#F5FAFC] border border-[#DFEAF0] rounded-xl px-3 py-2 text-xs font-bold text-[#172B3A] outline-hidden"><option value="">كل الخدمات</option>{services.map(s => <option key={s.id} value={s.title}>{s.title}</option>)}</select>
                            </div>
                         </div>
-                        <p className="text-xs text-[#172B3A] mb-5 font-bold bg-[#087F8C]/8 p-3.5 rounded-xl border border-[#087F8C]/20 flex items-center gap-2"><Info size={16} className="text-[#087F8C] shrink-0" /> يتم عرض الحجوزات والعمليات المؤكدة لليوم التالي فقط لإرسال التذكيرات.</p>
+                        <p className="text-xs text-[#172B3A] mb-5 font-bold bg-[#087F8C]/8 p-3.5 rounded-xl border border-[#087F8C]/20 flex items-center gap-2"><Info size={16} className="text-[#087F8C] shrink-0" /> يتم عرض الحجوزات والعمليات المؤكدة لليوم التالي والمتابعات الطبية المجدولة لإرسال التذكيرات.</p>
                         <div className="space-y-3">
-                           {getUpcomingReminders().length === 0 && <p className="text-center text-[#718394] py-10 font-medium">لا توجد مواعيد تتطلب التذكير للغد</p>}
+                           {getUpcomingReminders().length === 0 && <p className="text-center text-[#718394] py-10 font-medium">لا توجد مواعيد تتطلب التذكير حالياً</p>}
                            {getUpcomingReminders().map((item) => (
-                              <div key={`${item.itemType}-${item.id}`} className="flex items-center justify-between p-4 bg-[#F5FAFC] border border-[#DFEAF0] rounded-2xl hover:bg-white transition-colors gap-3 flex-wrap">
+                              <div key={`${item.itemType}-${'dbId' in item && item.dbId ? item.dbId : item.id}`} className="flex items-center justify-between p-4 bg-[#F5FAFC] border border-[#DFEAF0] rounded-2xl hover:bg-white transition-colors gap-3 flex-wrap">
                                  <div className="flex items-center gap-3.5">
-                                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white ${item.itemType === 'booking' ? 'bg-[#087F8C]' : 'bg-[#1769AA]'}`}>{item.itemType === 'booking' ? <Calendar size={18}/> : <Scissors size={18}/>}</div>
+                                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white ${item.itemType === 'booking' ? 'bg-[#087F8C]' : item.itemType === 'followup' ? 'bg-emerald-600' : 'bg-[#1769AA]'}`}>{item.itemType === 'booking' ? <Calendar size={18}/> : item.itemType === 'followup' ? <Stethoscope size={18}/> : <Scissors size={18}/>}</div>
                                     <div>
                                        <h4 className="font-black text-sm text-[#172B3A]">{item.patientName}</h4>
-                                       <p className="text-xs text-[#718394] fv-num">{item.phone} • {item.time} • {item.doctorName}</p>
+                                       <p className="text-xs text-[#718394] fv-num">{item.phone} • {item.time}{item.doctorName ? ` • ${item.doctorName}` : ''}</p>
                                     </div>
                                  </div>
                                  <div className="flex gap-2">
-                                     <button onClick={() => handleSmsReminder(item)} className="bg-amber-500 text-white px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 hover:bg-amber-600 transition-all"><Mail size={15}/> إرسال SMS</button>
+                                     <button onClick={() => { if (item.itemType === 'followup' && 'dbId' in item && item.dbId) { setSentFollowupReminderIds(prev => prev.includes(item.dbId!) ? prev : [...prev, item.dbId!]); } handleSmsReminder(item); }} className="bg-amber-500 text-white px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 hover:bg-amber-600 transition-all"><Mail size={15}/> إرسال SMS</button>
                                      {item.phone && item.phone.replace(/\D/g, '').length >= 10 ? (
-                                       <button onClick={() => handleWhatsAppReminder(item)} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 hover:bg-emerald-700 transition-all"><MessageCircle size={15}/> واتساب</button>
+                                       <button onClick={() => { if (item.itemType === 'followup' && 'dbId' in item && item.dbId) { setSentFollowupReminderIds(prev => prev.includes(item.dbId!) ? prev : [...prev, item.dbId!]); } handleWhatsAppReminder(item); }} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 hover:bg-emerald-700 transition-all"><MessageCircle size={15}/> واتساب</button>
                                      ) : (
                                        <button disabled title="رقم الهاتف غير متوفر" className="bg-slate-200 text-slate-500 px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-not-allowed opacity-70"><MessageCircle size={15}/> واتساب</button>
                                      )}
@@ -4325,7 +4413,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                            <div className="flex flex-wrap items-center gap-2">
                              <button onClick={() => {
                                const esc = (v: unknown) => String(v ?? '-').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                               handlePrint('تقرير سجل الاتصالات والتذكيرات', `<table><thead><tr><th>الموظف</th><th>المريض</th><th>الهاتف</th><th>النوع</th><th>القسم</th><th>الطبيب</th><th>التاريخ</th></tr></thead><tbody>${filteredContactLogs.map(log => `<tr><td>${esc(log.staff_name)}</td><td>${esc(log.patient_name)}</td><td>${esc(log.patient_phone)}</td><td>${log.contact_type === 'whatsapp' ? 'واتساب' : 'SMS'}</td><td>${log.item_type === 'booking' ? 'حجز' : 'عملية'}</td><td>${esc(log.doctor_name)}</td><td>${esc(new Date(log.created_at).toLocaleString('ar-EG'))}</td></tr>`).join('')}</tbody></table>`);
+                               handlePrint('تقرير سجل الاتصالات والتذكيرات', `<table><thead><tr><th>الموظف</th><th>المريض</th><th>الهاتف</th><th>النوع</th><th>القسم</th><th>الطبيب</th><th>التاريخ</th></tr></thead><tbody>${filteredContactLogs.map(log => `<tr><td>${esc(log.staff_name)}</td><td>${esc(log.patient_name)}</td><td>${esc(log.patient_phone)}</td><td>${log.contact_type === 'whatsapp' ? 'واتساب' : 'SMS'}</td><td>${log.item_type === 'booking' ? 'حجز' : log.item_type === 'followup' ? 'متابعة' : 'عملية'}</td><td>${esc(log.doctor_name)}</td><td>${esc(new Date(log.created_at).toLocaleString('ar-EG'))}</td></tr>`).join('')}</tbody></table>`);
                              }} className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-[#087F8C]/10 cursor-pointer transition-colors"><Printer size={15}/> طباعة</button>
                              <button type="button" onClick={() => void fetchContactLogs(true)} disabled={contactLogsLoading} className="bg-[#F5FAFC] text-[#1769AA] border border-[#DFEAF0] px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-[#1769AA]/10 disabled:opacity-60 cursor-pointer transition-colors"><RotateCcw size={15} className={contactLogsLoading ? 'animate-spin' : ''}/> تحديث</button>
                              {currentUser?.role === 'admin' && (
@@ -4384,7 +4472,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                                     <td className="p-3.5 text-[#172B3A] font-medium">{log.patient_name}</td>
                                     <td className="p-3.5 text-xs text-[#718394] fv-mono" dir="ltr">{log.patient_phone}</td>
                                     <td className="p-3.5"><span className={`px-2.5 py-1 rounded-md text-[10px] font-black ${log.contact_type === 'whatsapp' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80' : 'bg-amber-50 text-amber-700 border border-amber-200/80'}`}>{log.contact_type === 'whatsapp' ? 'واتساب' : 'SMS'}</span></td>
-                                    <td className="p-3.5"><span className={`px-2.5 py-1 rounded-md text-[10px] font-black ${log.item_type === 'booking' ? 'bg-[#087F8C]/10 text-[#087F8C] border border-[#087F8C]/20' : 'bg-[#1769AA]/10 text-[#1769AA] border border-[#1769AA]/20'}`}>{log.item_type === 'booking' ? 'حجز' : 'عملية'}</span></td>
+                                    <td className="p-3.5"><span className={`px-2.5 py-1 rounded-md text-[10px] font-black ${log.item_type === 'booking' ? 'bg-[#087F8C]/10 text-[#087F8C] border border-[#087F8C]/20' : log.item_type === 'followup' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80' : 'bg-[#1769AA]/10 text-[#1769AA] border border-[#1769AA]/20'}`}>{log.item_type === 'booking' ? 'حجز' : log.item_type === 'followup' ? 'متابعة' : 'عملية'}</span></td>
                                     <td className="p-3.5 text-xs text-[#172B3A]">{log.doctor_name || '-'}</td>
                                     <td className="p-3.5 text-xs text-[#718394] fv-num">{new Date(log.created_at).toLocaleString('ar-EG')}</td>
                                   </tr>
@@ -5685,7 +5773,18 @@ const handleNavigate = (sectionId: string) => {
         (publicData.doctors || []).find((d: any) => d.name === data.doctorName);
       const doctorUuid = doctorData?.id || null;
       
+      let resolvedPatientId: string | undefined = data.patientId || editingBooking?.patientId;
+      if (currentUser && !resolvedPatientId) {
+        try {
+          const matchedPatient = await findDuplicatePatient(data.phone);
+          if (matchedPatient?.id) resolvedPatientId = matchedPatient.id;
+        } catch {
+          // Non-blocking patient link lookup
+        }
+      }
+
       const bookingData = {
+        ...(resolvedPatientId ? { patient_id: resolvedPatientId } : {}),
         patient_name: data.patientName,
         phone: data.phone,
         phone2: data.phone2 || null,
@@ -5729,6 +5828,7 @@ const handleNavigate = (sectionId: string) => {
                 ? {
                     ...b,
                     ...data,
+                    patientId: resolvedPatientId || b.patientId,
                     databaseId: b.databaseId || editingBooking.databaseId,
                     cancellationToken: b.cancellationToken || editingBooking.cancellationToken,
                   }
@@ -5741,6 +5841,7 @@ const handleNavigate = (sectionId: string) => {
                 ? {
                     ...b,
                     ...data,
+                    patientId: resolvedPatientId || b.patientId,
                     databaseId: b.databaseId || editingBooking.databaseId,
                     cancellationToken: b.cancellationToken || editingBooking.cancellationToken,
                   }
@@ -6384,11 +6485,25 @@ const handleNavigate = (sectionId: string) => {
     }
   };
 
-  const handleSendReminder = (id: number, itemType: 'booking' | 'operation') => {
+  const handleSendReminder = (
+    id: number,
+    itemType: 'booking' | 'operation' | 'followup',
+    dbId?: string,
+    contactMethod: 'sms' | 'whatsapp' = 'whatsapp',
+  ) => {
       if (itemType === 'booking') {
         const row = realtimeData.bookings.find((b: any) => numericId(b.id) === id);
         if (row) void markBookingReminderSent(row.id);
         setBookings(prev => prev.map(b => b.id === id ? { ...b, reminderSent: true } : b));
+      } else if (itemType === 'followup') {
+        const targetId = dbId || String(realtimeData.emrFollowups?.find((f: any) => numericId(String(f.id)) === id)?.id || '');
+        if (targetId) {
+          void markEmrFollowupReminderSent(targetId, contactMethod).then(() => {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+            }
+          });
+        }
       } else {
         const op = operations.find(o => o.id === id);
         if (op?.dbId) void setOperationFields(op.dbId, { reminder_sent: true });
@@ -6416,7 +6531,7 @@ const handleNavigate = (sectionId: string) => {
         patient_phone: item.phone || '',
         contact_type: contactType,
         item_type: item.itemType || 'booking',
-        item_id: String(item.id || ''),
+        item_id: String(item.dbId || item.id || ''),
         doctor_name: item.doctorName || '',
         message_preview: messagePreview.slice(0, 200),
       });
@@ -6424,10 +6539,10 @@ const handleNavigate = (sectionId: string) => {
   };
 
   const handleSmsReminder = (item: any) => {
-      const rawTemplate = item.itemType === 'booking' ? settings.reminderSettings.smsBody : settings.reminderSettings.opSmsBody;
+      const rawTemplate = item.itemType === 'operation' ? settings.reminderSettings.opSmsBody : settings.reminderSettings.smsBody;
       const filledMessage = fillReminderTemplate(rawTemplate, item);
       alert(`تم إرسال SMS تذكير للمريض: ${item.patientName}\nنص الرسالة:\n${filledMessage}`);
-      handleSendReminder(item.id, item.itemType);
+      handleSendReminder(item.id, item.itemType, item.dbId, 'sms');
       logContact('sms', item, filledMessage);
   };
 
@@ -6436,7 +6551,7 @@ const handleNavigate = (sectionId: string) => {
       cleanPhone = cleanPhone.replace(/[^0-9]/g, '');
       if (cleanPhone.startsWith('0')) cleanPhone = '2' + cleanPhone;
       else if (!cleanPhone.startsWith('2') && cleanPhone.length === 10) cleanPhone = '20' + cleanPhone;
-      const rawTemplate = item.itemType === 'booking' ? settings.reminderSettings.whatsappBody : settings.reminderSettings.opWhatsappBody;
+      const rawTemplate = item.itemType === 'operation' ? settings.reminderSettings.opWhatsappBody : settings.reminderSettings.whatsappBody;
       const filledMessage = fillReminderTemplate(rawTemplate, item);
       const text = encodeURIComponent(filledMessage);
       const waUrl = `https://wa.me/${cleanPhone}?text=${text}`;
@@ -6448,7 +6563,7 @@ const handleNavigate = (sectionId: string) => {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      handleSendReminder(item.id, item.itemType);
+      handleSendReminder(item.id, item.itemType, item.dbId, 'whatsapp');
       logContact('whatsapp', item, filledMessage);
   };
 

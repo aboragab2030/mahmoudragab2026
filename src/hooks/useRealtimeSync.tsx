@@ -36,6 +36,8 @@ export interface RealtimeData {
   medicalVideoCategories: any[];
   contractingCompanies: any[];
   locations: any[];
+  emrFollowups: any[];
+  patients: any[];
   staffMembers: StaffMember[];
 }
 
@@ -98,6 +100,8 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     medicalVideoCategories: [],
     contractingCompanies: [],
     locations: [],
+    emrFollowups: [],
+    patients: [],
     staffMembers: [],
   });
   
@@ -139,6 +143,8 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalCategoriesRes,
         contractingCompaniesRes,
         locationsRes,
+        emrFollowupsRes,
+        patientsRes,
         profilesRes,
         rolesRes,
       ] = await Promise.all([
@@ -157,6 +163,8 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         supabase.from('medical_video_categories').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
         supabase.from('contracting_companies').select('*').order('name', { ascending: true }),
         supabase.from('clinic_locations').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
+        supabase.from('emr_followups' as any).select('*').order('scheduled_date', { ascending: true }),
+        supabase.from('patients' as any).select('id, full_name, phone, phone2'),
         supabase.from('profiles').select('user_id, name, username, login_username, permissions, is_active'),
         supabase.from('user_roles').select('user_id, role'),
       ]);
@@ -198,6 +206,8 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalVideoCategories: medicalCategoriesData,
         contractingCompanies: contractingCompaniesRes.data || [],
         locations: locationsRes.error ? [] : (locationsRes.data || []),
+        emrFollowups: emrFollowupsRes.error ? [] : (emrFollowupsRes.data || []),
+        patients: patientsRes.error ? [] : (patientsRes.data || []),
         staffMembers,
       };
 
@@ -272,7 +282,15 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
       let newTableData = [...prev[table]];
       
       if (payload.eventType === 'INSERT') {
-        newTableData = [payload.new, ...newTableData];
+        const incomingId = payload.new?.id;
+        const existingIndex = incomingId !== undefined
+          ? newTableData.findIndex((item: any) => item.id === incomingId)
+          : -1;
+        if (existingIndex !== -1) {
+          newTableData[existingIndex] = payload.new;
+        } else {
+          newTableData = [payload.new, ...newTableData];
+        }
       } else if (payload.eventType === 'UPDATE') {
         const index = newTableData.findIndex((item: any) => item.id === payload.new.id);
         if (index !== -1) {
@@ -416,6 +434,16 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'clinic_locations' },
           (payload) => handleRealtimeChange('locations', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'emr_followups' },
+          (payload) => handleRealtimeChange('emrFollowups', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'patients' },
+          (payload) => handleRealtimeChange('patients', payload)
         )
         .on(
           'postgres_changes',

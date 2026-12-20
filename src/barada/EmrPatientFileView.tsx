@@ -34,6 +34,7 @@ import {
   ATTACHMENT_CATEGORY_LABELS,
   DIAGNOSIS_CATEGORIES,
   ENCOUNTER_TYPE_LABELS,
+  FOLLOWUP_TYPE_LABELS,
   INVESTIGATION_CATEGORY_LABELS,
   INVESTIGATION_STATUS_LABELS,
   IOP_METHOD_LABELS,
@@ -72,6 +73,7 @@ import {
   createInvestigationRequestsBatch,
   createOrFindEncounterForContext,
   deleteDraftPrescription,
+  deleteEmrFollowup,
   deleteIopMeasurement,
   deletePrescription,
   deleteRefraction,
@@ -285,6 +287,7 @@ export function EmrPatientFileView({
   const canView = hasEmrPermission(currentUser, 'emr_view');
   const canCreate = hasEmrPermission(currentUser, 'emr_create');
   const canEdit = hasEmrPermission(currentUser, 'emr_edit');
+  const canDeleteEmr = hasEmrPermission(currentUser, 'emr_delete');
   const canViewHistory = hasEmrPermission(currentUser, 'emr_view_patient_history') || canView;
   const canManageHistory = hasEmrPermission(currentUser, 'emr_manage_medical_history');
   const canManageDiagnoses = hasEmrPermission(currentUser, 'emr_manage_diagnoses');
@@ -686,6 +689,8 @@ export function EmrPatientFileView({
     reason: '',
     notes: '',
   });
+  const [confirmDeleteFollowupId, setConfirmDeleteFollowupId] = useState<string | null>(null);
+  const [deletingFollowupId, setDeletingFollowupId] = useState<string | null>(null);
 
   // Attachment upload & signed preview modal
   const [attForm, setAttForm] = useState<{
@@ -5501,6 +5506,7 @@ export function EmrPatientFileView({
                           encounterId: currentEncounter.id,
                           patientId: patient.id,
                           operationId: followupForm.operationId || undefined,
+                          doctorName: currentEncounter.doctorName || doctors[0]?.name || undefined,
                           scheduledDate: followupForm.scheduledDate,
                           followupType: followupForm.followupType,
                           isPostoperative: followupForm.followupType === 'postop' || followupForm.isPostoperative,
@@ -5512,6 +5518,9 @@ export function EmrPatientFileView({
                       toast.success('تم جدولة المتابعة الطبية');
                       setFollowupForm({ ...followupForm, reason: '', notes: '' });
                       await loadBundle(false);
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+                      }
                     } catch (err: any) {
                       toast.error(err?.message || 'تعذر الجدولة');
                     }
@@ -5525,38 +5534,92 @@ export function EmrPatientFileView({
 
             <div className="space-y-2">
               {bundle.followups.map((fu) => (
-                <div key={fu.id} className="p-3.5 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] flex items-center justify-between gap-3">
+                <div key={fu.id} className="p-3.5 bg-[#F5FAFC] rounded-xl border border-[#DFEAF0] flex items-center justify-between gap-3 flex-wrap">
                   <div className="text-xs">
                     <span className="font-black text-[#172B3A] fv-num">{fu.scheduledDate}</span>
-                    <span className="text-[#087F8C] font-bold mr-2">({fu.followupType})</span>
+                    <span className="text-[#087F8C] font-bold mr-2">
+                      ({FOLLOWUP_TYPE_LABELS[fu.followupType] || fu.followupType})
+                    </span>
                     {fu.reason && <span className="text-[#718394]"> • {fu.reason}</span>}
                   </div>
-                  {(canEdit || canCreate) && (
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await updateEmrFollowupStatus(fu, 'completed', actor);
-                          await loadBundle(false);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                          fu.status === 'completed' ? 'bg-emerald-600 text-white' : 'bg-white border border-[#DFEAF0] text-emerald-700'
-                        }`}
-                      >
-                        مكتملة
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await updateEmrFollowupStatus(fu, 'missed', actor);
-                          await loadBundle(false);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                          fu.status === 'missed' ? 'bg-red-600 text-white' : 'bg-white border border-[#DFEAF0] text-red-700'
-                        }`}
-                      >
-                        لم يحضر
-                      </button>
+                  {(canEdit || canCreate || canDeleteEmr) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(canEdit || canCreate) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateEmrFollowupStatus(fu, 'completed', actor);
+                              await loadBundle(false);
+                              if (typeof window !== 'undefined') {
+                                window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                              fu.status === 'completed' ? 'bg-emerald-600 text-white' : 'bg-white border border-[#DFEAF0] text-emerald-700'
+                            }`}
+                          >
+                            مكتملة
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateEmrFollowupStatus(fu, 'missed', actor);
+                              await loadBundle(false);
+                              if (typeof window !== 'undefined') {
+                                window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                              fu.status === 'missed' ? 'bg-red-600 text-white' : 'bg-white border border-[#DFEAF0] text-red-700'
+                            }`}
+                          >
+                            لم يحضر
+                          </button>
+                        </>
+                      )}
+                      {confirmDeleteFollowupId === fu.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={deletingFollowupId === fu.id}
+                            onClick={async () => {
+                              setDeletingFollowupId(fu.id);
+                              try {
+                                await deleteEmrFollowup(fu, actor);
+                                toast.success('تم حذف سجل المتابعة بنجاح');
+                                setConfirmDeleteFollowupId(null);
+                                await loadBundle(false);
+                                if (typeof window !== 'undefined') {
+                                  window.dispatchEvent(new CustomEvent('barada-realtime-refresh'));
+                                }
+                              } catch (err: any) {
+                                toast.error(err?.message || 'تعذر حذف سجل المتابعة');
+                              } finally {
+                                setDeletingFollowupId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-red-600 text-white rounded-lg text-[11px] font-black disabled:opacity-60"
+                          >
+                            تأكيد الحذف
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFollowupId(null)}
+                            className="px-2 py-1 bg-white border border-[#DFEAF0] rounded-lg text-[11px] font-bold text-[#718394]"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteFollowupId(fu.id)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white border border-red-200 text-red-600 inline-flex items-center gap-1 hover:bg-red-50"
+                        >
+                          <Trash2 size={12} /> حذف
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

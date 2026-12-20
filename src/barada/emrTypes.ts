@@ -488,12 +488,16 @@ export interface EmrFollowup {
   encounterId: string;
   patientId: string;
   operationId?: string;
+  doctorName?: string;
   scheduledDate: string;
   followupType: 'routine' | 'postop' | 'glaucoma' | 'retina' | 'refraction' | 'other';
   isPostoperative: boolean;
   status: 'scheduled' | 'completed' | 'missed' | 'cancelled';
   reason?: string;
   notes?: string;
+  reminderSent?: boolean;
+  reminderSentAt?: string;
+  reminderType?: string;
   createdByName?: string;
   createdAt: string;
 }

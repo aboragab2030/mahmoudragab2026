@@ -18,6 +18,7 @@ export interface ActivityLatestTimestamps {
 export interface DashboardActivityLatestTimestamps extends ActivityLatestTimestamps {
   partners: number;
   operation?: number;
+  followup?: number;
 }
 
 export type SidebarSeenTimestamps = Record<AlertableSidebarSection, number>;
@@ -35,6 +36,7 @@ export type ExtendedSidebarSectionUnreadCounts = Record<DashboardAlertSidebarSec
 export interface DashboardSidebarActivityData {
   bookings?: Array<Record<string, unknown>>;
   operations?: Array<Record<string, unknown>>;
+  emrFollowups?: Array<Record<string, unknown>>;
   payments?: Array<Record<string, unknown>>;
   paymentNotifications?: Array<Record<string, unknown>>;
   instapaySubmissions?: Array<Record<string, unknown>>;
@@ -167,6 +169,7 @@ export const computeDashboardLatestActivityTimestamps = (
   return {
     booking: getLatestRecordTimestamp(params.bookings),
     operation: getLatestRecordTimestamp(params.operations),
+    followup: getLatestRecordTimestamp(params.emrFollowups),
     payment: paymentLatest,
     evaluation: Math.max(
       getLatestRecordTimestamp(params.patientEvaluations),
@@ -197,6 +200,7 @@ export const buildInitialDashboardSeenTimestamps = (
   nowMs = Date.now(),
 ): ExtendedSidebarSeenTimestamps => {
   const lookbackCutoff = Math.max(0, nowMs - DEFAULT_INITIAL_LOOKBACK_MS);
+  const todayStr = cairoDateStr(nowMs);
   const tomorrowStr = cairoDateStr(nowMs + 24 * 60 * 60 * 1000);
 
   const oldestUnreadPaymentNotif = getOldestPendingTimestamp(
@@ -244,7 +248,23 @@ export const buildInitialDashboardSeenTimestamps = (
       o.reminder_sent !== true &&
       o.reminderSent !== true,
   );
-  const reminderPendingMin = [oldestTomorrowBookingReminder, oldestTomorrowOpReminder]
+  const oldestPendingFollowupReminder = getOldestPendingTimestamp(
+    data.emrFollowups,
+    (f) => {
+      const scheduled = String(f.scheduled_date || f.scheduledDate || '');
+      return (
+        scheduled >= todayStr &&
+        String(f.status || 'scheduled') === 'scheduled' &&
+        f.reminder_sent !== true &&
+        f.reminderSent !== true
+      );
+    },
+  );
+  const reminderPendingMin = [
+    oldestTomorrowBookingReminder,
+    oldestTomorrowOpReminder,
+    oldestPendingFollowupReminder,
+  ]
     .filter((ts) => ts > 0)
     .reduce((acc, ts) => (acc === 0 ? ts : Math.min(acc, ts)), 0);
 
@@ -292,13 +312,14 @@ export const markExtendedSidebarSectionSeen = (
   latest: DashboardActivityLatestTimestamps,
 ): ExtendedSidebarSeenTimestamps => {
   const opLatest = Number(latest.operation || 0);
+  const fuLatest = Number(latest.followup || 0);
   const targetTs =
     section === 'overview'
-      ? Math.max(latest.booking, opLatest, latest.payment, latest.evaluation, latest.partners)
+      ? Math.max(latest.booking, opLatest, fuLatest, latest.payment, latest.evaluation, latest.partners)
       : section === 'bookings'
         ? latest.booking
         : section === 'reminders'
-          ? Math.max(latest.booking, opLatest)
+          ? Math.max(latest.booking, opLatest, fuLatest)
           : section === 'payments'
             ? latest.payment
             : section === 'partners'
@@ -412,7 +433,8 @@ export const computeDashboardSidebarNotifications = (
     activeTab === 'reminders'
       ? 0
       : countRecordsAfterTimestamp(data.bookings, seen.reminders) +
-        countRecordsAfterTimestamp(data.operations, seen.reminders);
+        countRecordsAfterTimestamp(data.operations, seen.reminders) +
+        countRecordsAfterTimestamp(data.emrFollowups, seen.reminders);
   const paymentsCount =
     activeTab === 'payments' ? 0 : getLatestAndCountPayments(data, seen.payments).count;
   const evalCount =
@@ -428,6 +450,7 @@ export const computeDashboardSidebarNotifications = (
       ? 0
       : countRecordsAfterTimestamp(data.bookings, seen.overview) +
         countRecordsAfterTimestamp(data.operations, seen.overview) +
+        countRecordsAfterTimestamp(data.emrFollowups, seen.overview) +
         getLatestAndCountPayments(data, seen.overview).count +
         countRecordsAfterTimestamp(data.patientEvaluations, seen.overview) +
         countRecordsAfterTimestamp(data.complaints, seen.overview) +

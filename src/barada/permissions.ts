@@ -4,7 +4,7 @@
 
 export type DashboardSection =
   | 'overview' | 'doctors' | 'bookings' | 'patient-queue' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
-  | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'marketing' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
+  | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'marketing' | 'hr' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
   | 'complaints' | 'general-evaluation' | 'settings' | 'backup' | 'reports' | 'users' | 'paymob-settings';
 
 export const PATIENT_PERMISSIONS: { id: string; label: string; group: string }[] = [
@@ -52,6 +52,11 @@ export const ACCOUNTING_PERMISSIONS: { id: string; label: string; group: string 
   { id: 'accounting_manage_categories', label: 'إدارة تصنيفات الإيرادات والمصروفات', group: 'قسم الحسابات' },
   { id: 'accounting_manage_settings', label: 'إدارة إعدادات الحسابات', group: 'قسم الحسابات' },
   { id: 'accounting_view_sensitive_data', label: 'عرض البيانات والتفاصيل المالية الحساسة', group: 'قسم الحسابات' },
+  { id: 'accounting_payroll_view', label: 'عرض مرتبات الموظفين والدفعات المرسلة من الموارد البشرية', group: 'قسم الحسابات' },
+  { id: 'accounting_payroll_calculate', label: 'مراجعة واحتساب مرتبات الموظفين', group: 'قسم الحسابات' },
+  { id: 'accounting_payroll_approve', label: 'اعتماد ورفض وإعادة كشف المرتبات للموارد البشرية', group: 'قسم الحسابات' },
+  { id: 'accounting_payroll_register', label: 'ترحيل وتسجيل مصروف المرتبات في الحسابات', group: 'قسم الحسابات' },
+  { id: 'accounting_payroll_pay', label: 'صرف رواتب وسلف الموظفين من الخزائن والبنوك', group: 'قسم الحسابات' },
 ];
 
 export const PATIENT_BILLING_PAYMENT_PERMISSIONS: { id: string; label: string; group: string }[] = [
@@ -190,6 +195,37 @@ export const MARKETING_PERMISSIONS: { id: string; label: string; group: string }
   { id: 'marketing_manage_settings', label: 'إدارة إعدادات وقنوات التسويق', group: 'إدارة التسويق والحملات التسويقية' },
 ];
 
+export const HR_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'hr_view_employees', label: 'عرض بيانات الموظفين', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_employees', label: 'إضافة وتعديل بيانات الموظفين ومرفقاتهم', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_archive_employees', label: 'تفعيل وأرشفة الموظفين', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_export_employees', label: 'تصدير وطباعة بيانات الموظفين', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_attendance', label: 'عرض الحضور والانصراف والتقارير الشهرية', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_attendance', label: 'تسجيل وتعديل الحضور والانصراف يدوياً', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_biometric', label: 'إدارة البصمة واستيراد سجلات الأجهزة', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_advances', label: 'عرض السلف وأرصدتها', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_request_advance', label: 'تقديم طلب سلفة', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_advances', label: 'تسجيل وإدارة السلف', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_approve_advances', label: 'اعتماد ورفض طلبات السلف', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_deductions', label: 'عرض الجزاءات والخصومات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_deductions', label: 'إضافة وتعديل الجزاءات والخصومات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_approve_deductions', label: 'اعتماد ورفض الجزاءات والخصومات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_bonuses', label: 'عرض المكافآت والحوافز', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_bonuses', label: 'إضافة وتعديل المكافآت والحوافز', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_approve_bonuses', label: 'اعتماد ورفض المكافآت والحوافز', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_salaries', label: 'عرض مفردات المرتب والبيانات المالية للموظفين', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_salary_components', label: 'تعديل مفردات وهياكل المرتب', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_payroll', label: 'عرض كشف المرتبات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_payroll', label: 'إنشاء ومراجعة مسودات المرتبات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_submit_payroll_to_accounting', label: 'إرسال دفعات المرتبات المعتمدة إلى الحسابات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_approve_payroll', label: 'اعتماد وقفل وإعادة فتح كشف المرتبات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_pay_payroll', label: 'تسجيل صرف الرواتب', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_export_payroll', label: 'تصدير وطباعة كشف المرتبات', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_view_reports', label: 'عرض تقارير وإحصائيات الموارد البشرية', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_export_reports', label: 'تصدير وطباعة تقارير الموارد البشرية', group: 'الموارد البشرية (HR)' },
+  { id: 'hr_manage_settings', label: 'إدارة إعدادات وسياسات الموارد البشرية', group: 'الموارد البشرية (HR)' },
+];
+
 export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string }[] = [
   { id: 'view_overview', label: 'نظرة عامة' },
   { id: 'manage_doctors', label: 'إدارة الأطباء' },
@@ -209,6 +245,7 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   { id: 'view_contact_logs', label: 'سجل الاتصالات والتذكيرات' },
   ...PARTNER_PERMISSIONS,
   ...MARKETING_PERMISSIONS,
+  ...HR_PERMISSIONS,
   { id: 'manage_content', label: 'إدارة الخدمات' },
   ...OFFER_PERMISSIONS,
   ...MEDICAL_VIDEO_PERMISSIONS,
@@ -251,6 +288,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
   'contact-logs': ['view_contact_logs'],
   partners: PARTNER_PERMISSIONS.map(p => p.id),
   marketing: MARKETING_PERMISSIONS.map(p => p.id),
+  hr: HR_PERMISSIONS.map(p => p.id),
   services: ['manage_content'],
   offers: OFFER_PERMISSIONS.map(p => p.id),
   'medical-videos': MEDICAL_VIDEO_PERMISSIONS.map(p => p.id),
@@ -266,7 +304,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
 // Side menu order, used to pick the first section a staff member may open.
 export const SECTION_ORDER: DashboardSection[] = [
   'overview', 'doctors', 'bookings', 'patient-queue', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
-  'payments', 'accounting', 'contact-logs', 'partners', 'marketing', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
+  'payments', 'accounting', 'contact-logs', 'partners', 'marketing', 'hr', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
   'settings', 'backup', 'paymob-settings',
 ];
 
@@ -303,6 +341,11 @@ const ACCOUNTING_MANAGE_EXCLUDED_PERMS = new Set([
   'accounting_manage_opening_balances',
   'accounting_manage_settings',
   'accounting_view_sensitive_data',
+  'accounting_payroll_view',
+  'accounting_payroll_calculate',
+  'accounting_payroll_approve',
+  'accounting_payroll_register',
+  'accounting_payroll_pay',
 ]);
 
 export function hasPatientPermission(user: PermissionUser, perm: string): boolean {
@@ -420,6 +463,40 @@ export function hasAnyMarketingPermission(user: PermissionUser): boolean {
   const perms = user.permissions || [];
   return MARKETING_PERMISSIONS.some(p => perms.includes(p.id));
 }
+
+/**
+ * Strict permission check for Human Resources Management (الموارد البشرية).
+ * Never auto-granted by existing permissions or legacy staff roles.
+ */
+export function hasHrPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return perms.includes(perm);
+}
+
+export function hasAnyHrPermission(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return HR_PERMISSIONS.some(p => perms.includes(p.id));
+}
+
+export function canViewHrFinancials(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (
+    hasHrPermission(user, 'hr_view_salaries') ||
+    hasHrPermission(user, 'hr_manage_salary_components') ||
+    hasHrPermission(user, 'hr_view_payroll') ||
+    hasHrPermission(user, 'hr_manage_payroll') ||
+    hasHrPermission(user, 'hr_submit_payroll_to_accounting') ||
+    hasHrPermission(user, 'hr_approve_payroll') ||
+    hasHrPermission(user, 'hr_pay_payroll') ||
+    hasHrPermission(user, 'hr_export_payroll')
+  );
+}
+
 
 
 

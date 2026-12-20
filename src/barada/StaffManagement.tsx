@@ -12,6 +12,7 @@ import {
   DASHBOARD_PERMISSIONS,
   EMR_PERMISSIONS,
   GENERAL_EVALUATION_PERMISSIONS,
+  HR_PERMISSIONS,
   MARKETING_PERMISSIONS,
   MEDICAL_VIDEO_PERMISSIONS,
   OFFER_PERMISSIONS,
@@ -632,6 +633,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                     { title: 'الملف الطبي الإلكتروني', list: EMR_PERMISSIONS },
                     { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                     { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
+                    { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
                   ].map(group => (
                     <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">
                       <div className="flex items-center justify-between px-2 py-1">
@@ -893,6 +895,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                               { title: 'الملف الطبي الإلكتروني', list: EMR_PERMISSIONS },
                               { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                               { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
+                              { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
                             ].map(group => (
                               <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">
                                 <div className="flex items-center justify-between px-2 py-1">

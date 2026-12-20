@@ -466,8 +466,25 @@ async function appendJourneyEvent(input: {
 }
 
 /**
- * Idempotently syncs existing appointments for a given queue date into `patient_queue_entries`
- * as pre-arrival ('تم الحجز') records without altering `bookings` or creating duplicates.
+ * Helper to invoke SECURITY DEFINER RPC for same-day queue sync.
+ */
+async function syncConfirmedBookingViaRpc(
+  bookingId: string,
+): Promise<{ handled: boolean; missingRpc: boolean }> {
+  const { error } = await supabase.rpc('sync_confirmed_booking_to_queue' as any, {
+    _booking_id: bookingId,
+  });
+  if (!error) return { handled: true, missingRpc: false };
+  if (isMissingRpcError(error)) return { handled: false, missingRpc: true };
+  if (isPermissionDeniedError(error)) {
+    throw new Error('ليس لديك صلاحية تهيئة مواعيد قائمة الانتظار');
+  }
+  return { handled: false, missingRpc: false };
+}
+
+/**
+ * Ensures every confirmed booking for `queueDate` has a corresponding queue entry
+ * and keeps existing entries synced with booking/patient edits without creating duplicates.
  */
 export async function syncBookingsToQueue(
   user: PermissionUser,
@@ -511,7 +528,12 @@ export async function syncBookingsToQueue(
       demo?.resolvedAge ?? (b.age !== undefined ? calculatePatientAge(demo?.dateOfBirth, b.age) : undefined);
     const resolvedCode = demo?.fileNumber || demo?.mrn || undefined;
 
+    const reactivateCancelled =
+      existingEntry.primaryStatus === 'تم إلغاء الزيارة' ||
+      (existingEntry.primaryStatus === 'لم يحضر' && existingEntry.bookingStatusSnapshot === 'cancelled');
+
     const needsFieldSync =
+      reactivateCancelled ||
       existingEntry.patientName !== resolvedName ||
       existingEntry.patientPhone !== resolvedPhone ||
       (resolvedAddress !== undefined && (existingEntry.patientAddress || undefined) !== resolvedAddress) ||
@@ -521,20 +543,34 @@ export async function syncBookingsToQueue(
       (existingEntry.serviceName || undefined) !== (b.service || undefined) ||
       existingEntry.appointmentDate !== b.date ||
       (existingEntry.appointmentTime || undefined) !== (b.time || undefined) ||
-      existingEntry.bookingStatusSnapshot !== (b.status || 'confirmed') ||
-      (existingEntry.primaryStatus === 'تم إلغاء الزيارة' && existingEntry.bookingStatusSnapshot === 'cancelled');
+      existingEntry.bookingStatusSnapshot !== (b.status || 'confirmed');
 
     if (needsFieldSync) {
+      if (reactivateCancelled && b.databaseId) {
+        const rpcRes = await syncConfirmedBookingViaRpc(b.databaseId);
+        if (rpcRes.handled) continue;
+      }
       const nowIso = new Date().toISOString();
-      const reactivateCancelled =
-        existingEntry.primaryStatus === 'تم إلغاء الزيارة' && existingEntry.bookingStatusSnapshot === 'cancelled';
-      await supabase
+      const { error: updErr } = await supabase
         .from('patient_queue_entries' as any)
         .update({
           ...(reactivateCancelled
             ? {
                 primary_status: 'تم الحجز',
                 current_stage: 'تم الحجز',
+                is_called: false,
+                called_at: null,
+                called_by_staff_id: null,
+                called_by_name: null,
+                arrived_at: null,
+                arrived_by_staff_id: null,
+                arrived_by_name: null,
+                completed_at: null,
+                completed_by_staff_id: null,
+                completed_by_name: null,
+                no_show_at: null,
+                no_show_by_staff_id: null,
+                no_show_by_name: null,
                 cancelled_at: null,
                 cancelled_by_staff_id: null,
                 cancelled_by_name: null,
@@ -558,6 +594,10 @@ export async function syncBookingsToQueue(
           updated_at: nowIso,
         } as any)
         .eq('id', existingEntry.id);
+
+      if (updErr && isPermissionDeniedError(updErr) && b.databaseId) {
+        await syncConfirmedBookingViaRpc(b.databaseId).catch(() => undefined);
+      }
     }
   }
 
@@ -596,14 +636,18 @@ export async function syncBookingsToQueue(
 
     if (dupeCheck) {
       const dupeRow = dupeCheck as unknown as Record<string, unknown>;
-      const dupeStatus = String(dupeRow.primary_status || 'تم الحجز');
+      const dupeStatus = String(dupeRow.primary_status || 'تم الحجز') as QueuePrimaryStatus;
       const dupeQueueDate = String(dupeRow.queue_date || '');
       const canMoveToQueueDate =
-        dupeQueueDate !== queueDate &&
-        (dupeStatus === 'تم الحجز' ||
-          (dupeStatus === 'تم إلغاء الزيارة' && String(dupeRow.booking_status_snapshot || '') === 'cancelled'));
+        (dupeQueueDate !== queueDate &&
+          (dupeStatus === 'تم الحجز' || TERMINAL_PRIMARY_STATUSES.has(dupeStatus))) ||
+        dupeStatus === 'تم إلغاء الزيارة' ||
+        (dupeStatus === 'لم يحضر' && String(dupeRow.booking_status_snapshot || '') === 'cancelled');
 
       if (canMoveToQueueDate) {
+        const rpcRes = await syncConfirmedBookingViaRpc(bookingId);
+        if (rpcRes.handled) continue;
+
         const num = nextNum++;
         const nowIso = new Date().toISOString();
         await supabase
@@ -614,6 +658,19 @@ export async function syncBookingsToQueue(
             call_order: num,
             primary_status: 'تم الحجز',
             current_stage: 'تم الحجز',
+            is_called: false,
+            called_at: null,
+            called_by_staff_id: null,
+            called_by_name: null,
+            arrived_at: null,
+            arrived_by_staff_id: null,
+            arrived_by_name: null,
+            completed_at: null,
+            completed_by_staff_id: null,
+            completed_by_name: null,
+            no_show_at: null,
+            no_show_by_staff_id: null,
+            no_show_by_name: null,
             cancelled_at: null,
             cancelled_by_staff_id: null,
             cancelled_by_name: null,
@@ -638,6 +695,9 @@ export async function syncBookingsToQueue(
       }
       continue;
     }
+
+    const rpcInsertRes = await syncConfirmedBookingViaRpc(bookingId);
+    if (rpcInsertRes.handled) continue;
 
     const num = nextNum++;
     const nowIso = new Date().toISOString();

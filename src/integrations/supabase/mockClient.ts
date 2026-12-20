@@ -498,6 +498,50 @@ const createInitialTables = (): Record<string, Row[]> => ({
   marketing_booking_attributions: [],
   marketing_message_drafts: [],
   marketing_audit_logs: [],
+  hr_settings: [
+    {
+      id: 1,
+      company_working_days: ["6", "0", "1", "2", "3", "4"],
+      default_shift_name: "الوردية الصباحية",
+      default_shift_start: "09:00",
+      default_shift_end: "17:00",
+      late_grace_minutes: 15,
+      early_departure_grace_minutes: 10,
+      overtime_multiplier: 1.5,
+      overtime_min_minutes: 15,
+      absence_deduction_days: 1,
+      unexcused_absence_multiplier: 2,
+      payroll_cycle_day: 1,
+      default_payment_method: "cash",
+      max_advance_percent_of_salary: 50,
+      max_advance_installments: 12,
+      allow_employee_self_advance_request: true,
+      branch_schedules: {},
+      salary_earning_categories: ["بدل انتقال", "بدل سكن", "بدل طبيعة عمل", "حافز أداء"],
+      salary_deduction_categories: ["تأمينات اجتماعية", "ضرائب", "خصم إداري", "أخرى"],
+      deduction_categories: ["absence", "late", "early_departure", "administrative_penalty", "other"],
+      bonus_categories: ["مكافأة أداء", "حافز شهري", "مكافأة التزام", "مكافأة إضافية", "حافز مبيعات/استقبال"],
+      leave_types: ["إجازة سنوية", "إجازة مرضية", "إجازة عارضة", "إجازة رسمية", "إجازة بدون أجر"],
+      biometric_device_settings: { autoMatchByCode: true, defaultImportFormat: "csv", duplicateWindowSeconds: 60 },
+      updated_by_staff_id: null,
+      updated_by_name: null,
+      updated_at: new Date().toISOString(),
+    },
+  ],
+  hr_holidays: [],
+  hr_employees: [],
+  hr_salary_structures: [],
+  hr_attendance_records: [],
+  hr_biometric_devices: [],
+  hr_biometric_transactions: [],
+  hr_advances: [],
+  hr_advance_installments: [],
+  hr_deductions: [],
+  hr_bonuses: [],
+  hr_payrolls: [],
+  hr_payroll_items: [],
+  hr_payroll_sync_events: [],
+  hr_audit_logs: [],
 });
 
 const GENERAL_EVALUATION_PERMS_LIST = [
@@ -516,7 +560,7 @@ const GENERAL_EVALUATION_PERMS_LIST = [
 
 function checkMockPermission(
   uid: string,
-  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "queue" | "marketing" | "settings",
+  domain: "patient" | "staff_booking" | "accounting" | "patient_billing" | "general_evaluation" | "emr" | "queue" | "marketing" | "hr" | "settings",
   perm: string,
 ): boolean {
   if (!uid) return false;
@@ -550,6 +594,12 @@ function checkMockPermission(
     }
     return perms.includes(perm);
   }
+  if (domain === "hr") {
+    if (perm === "*any*") {
+      return perms.some((p) => p.startsWith("hr_"));
+    }
+    return perms.includes(perm);
+  }
   if (perms.includes(perm)) return true;
   if (domain === "patient" && perms.includes("manage_bookings")) {
     return ["patients_view", "patients_search", "patients_view_history"].includes(perm);
@@ -558,7 +608,16 @@ function checkMockPermission(
     return ["staff_bookings_view", "staff_bookings_edit", "staff_bookings_cancel", "staff_bookings_view_all"].includes(perm);
   }
   if (domain === "accounting" && perms.includes("accounting_manage")) {
-    return !["accounting_manage_opening_balances", "accounting_manage_settings", "accounting_view_sensitive_data"].includes(perm);
+    return ![
+      "accounting_manage_opening_balances",
+      "accounting_manage_settings",
+      "accounting_view_sensitive_data",
+      "accounting_payroll_view",
+      "accounting_payroll_calculate",
+      "accounting_payroll_approve",
+      "accounting_payroll_register",
+      "accounting_payroll_pay",
+    ].includes(perm);
   }
   if (domain === "general_evaluation" && perms.includes("general_evaluation_manage")) {
     return ![
@@ -842,44 +901,47 @@ function getNextMockQueueNumberForDate(queueDate: string, excludeId?: string): n
   return maxNum + 1;
 }
 
+function normalizeMockPhoneDigits(value: unknown): string {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (digits.startsWith("201") && digits.length === 12) return digits.slice(1);
+  return digits;
+}
+
+function findMockPatientForBooking(row: Row): Row | undefined {
+  if (row.patient_id) {
+    const byId = tables.patients.find((p) => String(p.id) === String(row.patient_id));
+    if (byId) return byId;
+  }
+  const phoneDigits = normalizeMockPhoneDigits(row.phone);
+  if (!phoneDigits) return undefined;
+  return tables.patients.find((p) => {
+    const p1 = normalizeMockPhoneDigits(p.phone);
+    const p2 = normalizeMockPhoneDigits(p.phone2);
+    return (p1 && p1 === phoneDigits) || (p2 && p2 === phoneDigits);
+  });
+}
+
 function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
   const bookingId = String(nextRow.id || "");
   if (!bookingId) return;
-
-  if (prevRow) {
-    const relevantChanged =
-      String(nextRow.date || "") !== String(prevRow.date || "") ||
-      String(nextRow.time || "") !== String(prevRow.time || "") ||
-      String(nextRow.doctor_id || "") !== String(prevRow.doctor_id || "") ||
-      String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "") ||
-      String(nextRow.service || "") !== String(prevRow.service || "") ||
-      String(nextRow.patient_id || "") !== String(prevRow.patient_id || "") ||
-      String(nextRow.patient_name || "") !== String(prevRow.patient_name || "") ||
-      String(nextRow.phone || "") !== String(prevRow.phone || "") ||
-      String(nextRow.address || "") !== String(prevRow.address || "") ||
-      String(nextRow.age ?? "") !== String(prevRow.age ?? "") ||
-      String(nextRow.status || "") !== String(prevRow.status || "");
-
-    if (!relevantChanged) return;
-  }
 
   const entryIdx = tables.patient_queue_entries.findIndex(
     (e) => String(e.booking_id || "") === bookingId,
   );
   const nowIso = new Date().toISOString();
   const newDate = String(nextRow.date || "").trim();
+  const nextStatus = String(nextRow.status || "confirmed");
   const actorName =
     String(nextRow.updated_by_staff_name || nextRow.created_by_staff_name || "").trim() || "حجوزاتي";
 
   if (entryIdx < 0) {
     const today = mockCairoTodayStr();
     const autoSync = tables.patient_queue_settings?.[0]?.auto_sync_today_bookings !== false;
-    if (!autoSync || String(nextRow.status || "confirmed") === "cancelled" || !newDate || newDate !== today) {
+    if (!autoSync || nextStatus === "cancelled" || !newDate || newDate !== today) {
       return;
     }
-    const patientRow = nextRow.patient_id
-      ? tables.patients.find((p) => String(p.id) === String(nextRow.patient_id))
-      : undefined;
+    const patientRow = findMockPatientForBooking(nextRow);
+    const resolvedPatientId = nextRow.patient_id ?? patientRow?.id ?? null;
     const queueNum = getNextMockQueueNumberForDate(newDate);
     const newEntryId = crypto.randomUUID();
     const newEntry: Row = {
@@ -889,7 +951,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       call_order: queueNum,
       booking_id: bookingId,
       booking_ref: `APT-${bookingId.replace(/-/g, "").slice(-6).toUpperCase()}`,
-      patient_id: nextRow.patient_id ?? null,
+      patient_id: resolvedPatientId,
       patient_code: patientRow?.file_number ?? null,
       patient_name: String(nextRow.patient_name || patientRow?.full_name || ""),
       patient_phone: String(nextRow.phone || patientRow?.phone || ""),
@@ -900,7 +962,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       service_name: nextRow.service ?? null,
       appointment_date: newDate,
       appointment_time: nextRow.time ?? null,
-      booking_status_snapshot: String(nextRow.status || "confirmed"),
+      booking_status_snapshot: nextStatus,
       primary_status: "تم الحجز",
       current_stage: "تم الحجز",
       priority_level: "normal",
@@ -934,7 +996,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       id: crypto.randomUUID(),
       queue_entry_id: newEntryId,
       booking_id: bookingId,
-      patient_id: nextRow.patient_id ?? null,
+      patient_id: resolvedPatientId,
       event_type: "status_change",
       from_primary_status: null,
       to_primary_status: "تم الحجز",
@@ -959,18 +1021,46 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
 
   const entry = tables.patient_queue_entries[entryIdx];
   const oldDate = String(prevRow.date || "").trim();
+  const prevStatus = String(prevRow.status || "confirmed");
+  const entryPrimaryStatus = String(entry.primary_status || "تم الحجز");
+  const entryQueueDate = String(entry.queue_date || "").trim();
   const dateChanged = newDate !== oldDate;
+  const queueDateMismatch = Boolean(newDate && entryQueueDate !== newDate && nextStatus !== "cancelled");
   const timeChanged = String(nextRow.time || "") !== String(prevRow.time || "");
   const doctorChanged = String(nextRow.doctor_name || "") !== String(prevRow.doctor_name || "");
   const serviceChanged = String(nextRow.service || "") !== String(prevRow.service || "");
-  const reconfirmed =
-    String(prevRow.status || "confirmed") === "cancelled" &&
-    String(nextRow.status || "confirmed") !== "cancelled" &&
-    String(entry.primary_status || "") === "تم إلغاء الزيارة";
+
+  const relevantChanged =
+    dateChanged ||
+    timeChanged ||
+    doctorChanged ||
+    serviceChanged ||
+    String(nextRow.patient_id || "") !== String(prevRow.patient_id || "") ||
+    String(nextRow.patient_name || "") !== String(prevRow.patient_name || "") ||
+    String(nextRow.phone || "") !== String(prevRow.phone || "") ||
+    String(nextRow.address || "") !== String(prevRow.address || "") ||
+    String(nextRow.age ?? "") !== String(prevRow.age ?? "") ||
+    nextStatus !== prevStatus ||
+    String(nextRow.doctor_id || "") !== String(prevRow.doctor_id || "");
+
   const cancelledFromBooking =
-    String(prevRow.status || "confirmed") !== "cancelled" &&
-    String(nextRow.status || "confirmed") === "cancelled" &&
-    String(entry.primary_status || "تم الحجز") === "تم الحجز";
+    prevStatus !== "cancelled" &&
+    nextStatus === "cancelled" &&
+    entryPrimaryStatus === "تم الحجز";
+
+  const reconfirmed =
+    nextStatus !== "cancelled" &&
+    (entryPrimaryStatus === "تم إلغاء الزيارة" ||
+      (entryPrimaryStatus === "لم يحضر" &&
+        (prevStatus === "cancelled" || dateChanged || queueDateMismatch || timeChanged || doctorChanged || serviceChanged)) ||
+      ((dateChanged || queueDateMismatch) && entryPrimaryStatus !== "تم الحجز"));
+
+  if (!relevantChanged && !reconfirmed && !cancelledFromBooking && !queueDateMismatch) {
+    return;
+  }
+
+  const patientRow = findMockPatientForBooking(nextRow);
+  const resolvedPatientId = nextRow.patient_id ?? entry.patient_id ?? patientRow?.id ?? null;
 
   const updatedEntry: Row = {
     ...entry,
@@ -979,12 +1069,13 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
     doctor_id: nextRow.doctor_id ?? null,
     doctor_name: String(nextRow.doctor_name || entry.doctor_name || ""),
     service_name: nextRow.service ?? null,
-    patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+    patient_id: resolvedPatientId,
+    patient_code: entry.patient_code ?? patientRow?.file_number ?? null,
     patient_name: String(nextRow.patient_name || entry.patient_name || ""),
     patient_phone: String(nextRow.phone || entry.patient_phone || ""),
     patient_address: nextRow.address ?? entry.patient_address ?? null,
     patient_age: nextRow.age ?? entry.patient_age ?? null,
-    booking_status_snapshot: String(nextRow.status || entry.booking_status_snapshot || "confirmed"),
+    booking_status_snapshot: nextStatus,
     last_updated_by_staff_id: nextRow.updated_by_staff_id ?? entry.last_updated_by_staff_id ?? null,
     last_updated_by_name: actorName,
     last_updated_at: nowIso,
@@ -999,6 +1090,19 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
     updatedEntry.call_order = nextNum;
     updatedEntry.primary_status = "تم الحجز";
     updatedEntry.current_stage = "تم الحجز";
+    updatedEntry.is_called = false;
+    updatedEntry.called_at = null;
+    updatedEntry.called_by_staff_id = null;
+    updatedEntry.called_by_name = null;
+    updatedEntry.arrived_at = null;
+    updatedEntry.arrived_by_staff_id = null;
+    updatedEntry.arrived_by_name = null;
+    updatedEntry.completed_at = null;
+    updatedEntry.completed_by_staff_id = null;
+    updatedEntry.completed_by_name = null;
+    updatedEntry.no_show_at = null;
+    updatedEntry.no_show_by_staff_id = null;
+    updatedEntry.no_show_by_name = null;
     updatedEntry.cancelled_at = null;
     updatedEntry.cancelled_by_staff_id = null;
     updatedEntry.cancelled_by_name = null;
@@ -1010,7 +1114,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
     updatedEntry.cancelled_by_staff_id = nextRow.updated_by_staff_id ?? null;
     updatedEntry.cancelled_by_name = actorName;
     updatedEntry.cancellation_reason = "تم إلغاء الحجز";
-  } else if (dateChanged && newDate && String(entry.primary_status || "تم الحجز") === "تم الحجز") {
+  } else if ((dateChanged || queueDateMismatch) && newDate && entryPrimaryStatus === "تم الحجز") {
     const nextNum = getNextMockQueueNumberForDate(newDate, String(entry.id));
     updatedEntry.queue_date = newDate;
     updatedEntry.queue_number = nextNum;
@@ -1025,7 +1129,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       id: crypto.randomUUID(),
       queue_entry_id: entry.id,
       booking_id: bookingId,
-      patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+      patient_id: resolvedPatientId,
       event_type: "status_change",
       from_primary_status: entry.primary_status,
       to_primary_status: reconfirmed ? "تم الحجز" : "تم إلغاء الزيارة",
@@ -1034,7 +1138,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       actor_staff_id: nextRow.updated_by_staff_id ?? null,
       actor_staff_name: actorName,
       notes: reconfirmed
-        ? "إعادة تفعيل الموعد في قائمة الانتظار بعد إعادة تأكيد الحجز"
+        ? "إعادة تفعيل الموعد في قائمة الانتظار بعد تحديث بيانات الحجز"
         : "تم إلغاء الزيارة تلقائياً بعد إلغاء الحجز",
       reason: null,
       is_correction: false,
@@ -1051,7 +1155,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       id: crypto.randomUUID(),
       queue_entry_id: entry.id,
       booking_id: bookingId,
-      patient_id: nextRow.patient_id ?? entry.patient_id ?? null,
+      patient_id: resolvedPatientId,
       event_type: "note",
       from_primary_status: activePrimary,
       to_primary_status: activePrimary,
@@ -1069,17 +1173,28 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
   }
 }
 
-function syncPatientUpdateToMockQueue(patientRow: Row) {
+function syncPatientUpdateToMockQueue(prevPatientRow: Row | null, patientRow: Row) {
   const pid = String(patientRow.id || "");
   if (!pid) return;
   const nowIso = new Date().toISOString();
+  const today = mockCairoTodayStr();
+  const phoneCandidates = new Set(
+    [patientRow.phone, patientRow.phone2, prevPatientRow?.phone, prevPatientRow?.phone2]
+      .map(normalizeMockPhoneDigits)
+      .filter(Boolean),
+  );
+
   for (let i = 0; i < tables.patient_queue_entries.length; i++) {
     const entry = tables.patient_queue_entries[i];
-    if (String(entry.patient_id || "") !== pid) continue;
+    const sameId = String(entry.patient_id || "") === pid;
+    const unlinkedSamePhone =
+      !entry.patient_id && phoneCandidates.has(normalizeMockPhoneDigits(entry.patient_phone));
+    if (!sameId && !unlinkedSamePhone) continue;
     const status = String(entry.primary_status || "تم الحجز");
     if (status !== "تم الحجز" && status !== "وصل المريض") continue;
     const updatedEntry: Row = {
       ...entry,
+      patient_id: pid,
       patient_code: patientRow.file_number ?? entry.patient_code ?? null,
       patient_name: String(patientRow.full_name || entry.patient_name || ""),
       patient_phone: String(patientRow.phone || entry.patient_phone || ""),
@@ -1089,6 +1204,32 @@ function syncPatientUpdateToMockQueue(patientRow: Row) {
     };
     tables.patient_queue_entries[i] = updatedEntry;
     emitMockRealtime("patient_queue_entries", "UPDATE", updatedEntry, entry);
+  }
+
+  // Synchronize matching today/upcoming confirmed bookings and ensure today's queue entry exists
+  for (let i = 0; i < tables.bookings.length; i++) {
+    const booking = tables.bookings[i];
+    if (String(booking.status || "confirmed") === "cancelled") continue;
+    const bDate = String(booking.date || "").trim();
+    if (!bDate || bDate < today) continue;
+    const sameId = String(booking.patient_id || "") === pid;
+    const unlinkedSamePhone =
+      !booking.patient_id && phoneCandidates.has(normalizeMockPhoneDigits(booking.phone));
+    if (!sameId && !unlinkedSamePhone) continue;
+
+    const prevBooking = { ...booking };
+    const updatedBooking: Row = {
+      ...booking,
+      patient_id: pid,
+      patient_name: String(patientRow.full_name || booking.patient_name || ""),
+      phone: String(patientRow.phone || booking.phone || ""),
+      address: patientRow.address ?? booking.address ?? null,
+      age: patientRow.age ?? booking.age ?? null,
+      updated_at: nowIso,
+    };
+    tables.bookings[i] = updatedBooking;
+    emitMockRealtime("bookings", "UPDATE", updatedBooking, prevBooking);
+    syncBookingUpdateToMockQueue(prevBooking, updatedBooking);
   }
 }
 
@@ -1430,6 +1571,41 @@ function findMatchingRestoreRowIndex(tableName: string, existingRows: Row[], inc
       const did = String(incoming.id || "").trim();
       return did ? existingRows.findIndex((r) => String(r.id || "").trim() === did) : -1;
     }
+    case "hr_settings": {
+      return existingRows.findIndex((r) => Number(r.id) === 1 || r.id === incoming.id);
+    }
+    case "hr_employees": {
+      const code = String(incoming.employee_code || "").trim().toUpperCase();
+      return code ? existingRows.findIndex((r) => String(r.employee_code || "").trim().toUpperCase() === code) : -1;
+    }
+    case "hr_attendance_records": {
+      const eid = String(incoming.employee_id || "").trim();
+      const dt = String(incoming.attendance_date || "").trim();
+      return eid && dt ? existingRows.findIndex((r) => String(r.employee_id || "") === eid && String(r.attendance_date || "") === dt) : -1;
+    }
+    case "hr_biometric_devices": {
+      const dc = String(incoming.device_code || "").trim().toUpperCase();
+      return dc ? existingRows.findIndex((r) => String(r.device_code || "").trim().toUpperCase() === dc) : -1;
+    }
+    case "hr_advances": {
+      const rn = String(incoming.request_number || "").trim().toUpperCase();
+      return rn ? existingRows.findIndex((r) => String(r.request_number || "").trim().toUpperCase() === rn) : -1;
+    }
+    case "hr_advance_installments": {
+      const aid = String(incoming.advance_id || "").trim();
+      const pm = String(incoming.payroll_month || "").trim();
+      return aid && pm ? existingRows.findIndex((r) => String(r.advance_id || "") === aid && String(r.payroll_month || "") === pm) : -1;
+    }
+    case "hr_payrolls": {
+      const pm = String(incoming.payroll_month || "").trim();
+      const bid = String(incoming.branch_id || "");
+      return pm ? existingRows.findIndex((r) => String(r.payroll_month || "") === pm && String(r.branch_id || "") === bid) : -1;
+    }
+    case "hr_payroll_items": {
+      const eid = String(incoming.employee_id || "").trim();
+      const pm = String(incoming.payroll_month || "").trim();
+      return eid && pm ? existingRows.findIndex((r) => String(r.employee_id || "") === eid && String(r.payroll_month || "") === pm) : -1;
+    }
     default:
       return -1;
   }
@@ -1549,6 +1725,94 @@ function makeQueryBuilder(tableName: string) {
         if (!canSelect) {
           return { data: null, error: { code: "42501", message: "ليس لديك صلاحية عرض بيانات التسويق" } };
         }
+      }
+      if (tableName.startsWith("hr_")) {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid) {
+          return { data: null, error: { code: "42501", message: "permission denied: authentication required" } };
+        }
+        const canViewFinancials =
+          checkMockPermission(uid, "hr", "hr_view_salaries") ||
+          checkMockPermission(uid, "hr", "hr_manage_salary_components") ||
+          checkMockPermission(uid, "hr", "hr_view_payroll") ||
+          checkMockPermission(uid, "hr", "hr_manage_payroll") ||
+          checkMockPermission(uid, "hr", "hr_submit_payroll_to_accounting") ||
+          checkMockPermission(uid, "hr", "hr_approve_payroll") ||
+          checkMockPermission(uid, "hr", "hr_pay_payroll") ||
+          checkMockPermission(uid, "hr", "hr_export_payroll");
+        const hasAccountingPayrollAny =
+          checkMockPermission(uid, "accounting", "accounting_payroll_view") ||
+          checkMockPermission(uid, "accounting", "accounting_payroll_calculate") ||
+          checkMockPermission(uid, "accounting", "accounting_payroll_approve") ||
+          checkMockPermission(uid, "accounting", "accounting_payroll_register") ||
+          checkMockPermission(uid, "accounting", "accounting_payroll_pay");
+        const canSelect =
+          tableName === "hr_salary_structures"
+            ? canViewFinancials
+            : tableName === "hr_payrolls" || tableName === "hr_payroll_items" || tableName === "hr_payroll_sync_events"
+              ? checkMockPermission(uid, "hr", "hr_view_payroll") ||
+                checkMockPermission(uid, "hr", "hr_manage_payroll") ||
+                checkMockPermission(uid, "hr", "hr_submit_payroll_to_accounting") ||
+                checkMockPermission(uid, "hr", "hr_approve_payroll") ||
+                checkMockPermission(uid, "hr", "hr_pay_payroll") ||
+                checkMockPermission(uid, "hr", "hr_export_payroll") ||
+                hasAccountingPayrollAny
+              : tableName === "hr_advances" || tableName === "hr_advance_installments"
+                ? checkMockPermission(uid, "hr", "hr_view_advances") ||
+                  checkMockPermission(uid, "hr", "hr_manage_advances") ||
+                  checkMockPermission(uid, "hr", "hr_approve_advances") ||
+                  checkMockPermission(uid, "hr", "hr_request_advance") ||
+                  canViewFinancials ||
+                  hasAccountingPayrollAny
+                : tableName === "hr_deductions"
+                  ? checkMockPermission(uid, "hr", "hr_view_deductions") ||
+                    checkMockPermission(uid, "hr", "hr_manage_deductions") ||
+                    checkMockPermission(uid, "hr", "hr_approve_deductions") ||
+                    canViewFinancials
+                  : tableName === "hr_bonuses"
+                    ? checkMockPermission(uid, "hr", "hr_view_bonuses") ||
+                      checkMockPermission(uid, "hr", "hr_manage_bonuses") ||
+                      checkMockPermission(uid, "hr", "hr_approve_bonuses") ||
+                      canViewFinancials
+                    : tableName === "hr_employees"
+                      ? checkMockPermission(uid, "hr", "*any*") || hasAccountingPayrollAny
+                      : checkMockPermission(uid, "hr", "*any*");
+        if (!canSelect) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية عرض بيانات الموارد البشرية" } };
+        }
+        let result = rows.filter((r) => filters.every((fn) => fn(r)));
+        if (tableName === "hr_advances" && !checkMockPermission(uid, "hr", "hr_view_advances") && !checkMockPermission(uid, "hr", "hr_manage_advances") && !checkMockPermission(uid, "hr", "hr_approve_advances") && !canViewFinancials && !hasAccountingPayrollAny) {
+          result = result.filter((r) => String(r.requested_by_user_id || "") === uid);
+        }
+        if (tableName === "hr_employees" && !canViewFinancials) {
+          result = result.map((r) => ({
+            ...r,
+            basic_salary: 0,
+            fixed_allowances: 0,
+            variable_allowances: 0,
+            bank_name: null,
+            bank_account_number: null,
+            iban_or_wallet: null,
+          }));
+        }
+        const total = result.length;
+        if (orderBys.length > 0) {
+          result = [...result].sort((a, b) => {
+            for (const { col, ascending } of orderBys) {
+              const cmp = compareValues(a[col], b[col]) * (ascending ? 1 : -1);
+              if (cmp !== 0) return cmp;
+            }
+            return 0;
+          });
+        }
+        if (limitVal !== null) result = result.slice(0, limitVal);
+        if (headOnly) return { data: null, error: null, count: wantCount ? total : null };
+        if (singleMode === "maybeSingle") return { data: result[0] ?? null, error: null };
+        if (singleMode === "single") {
+          if (!result[0]) return { data: null, error: { code: "PGRST116", message: "No rows found" } };
+          return { data: result[0], error: null };
+        }
+        return { data: result, error: null, ...(wantCount ? { count: total } : {}) };
       }
       let result = rows.filter((r) => filters.every((fn) => fn(r)));
       const total = result.length;
@@ -1883,6 +2147,161 @@ function makeQueryBuilder(tableName: string) {
           return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنشاء مسودات الرسائل" } };
         }
       }
+      if (tableName === "emr_followups") {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (uid && !checkMockPermission(uid, "emr", "emr_create") && !checkMockPermission(uid, "emr", "emr_edit")) {
+          return { data: null, error: { code: "42501", message: "ليس لديك صلاحية جدولة المتابعات الطبية" } };
+        }
+        for (const item of items) {
+          if (item.reminder_sent === undefined) item.reminder_sent = false;
+          if (item.reminder_sent_at === undefined) item.reminder_sent_at = null;
+          if (item.reminder_type === undefined) item.reminder_type = null;
+          if (!item.doctor_name && item.encounter_id) {
+            const enc = tables.emr_encounters.find((e) => e.id === item.encounter_id);
+            if (enc?.doctor_name) item.doctor_name = enc.doctor_name;
+          }
+          if (item.doctor_name === undefined) item.doctor_name = null;
+        }
+      }
+
+      if (tableName.startsWith("hr_")) {
+        const uid = getActiveMockSession()?.user?.id || "";
+        if (!uid) return { data: null, error: { code: "42501", message: "permission denied" } };
+        if (tableName === "hr_settings" || tableName === "hr_holidays") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_settings")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل إعدادات الموارد البشرية" } };
+          }
+        } else if (tableName === "hr_employees") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_employees")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إضافة الموظفين" } };
+          }
+          for (const item of items) {
+            const code = String(item.employee_code || "").trim().toUpperCase();
+            const nat = String(item.national_id || "").trim();
+            const mob = String(item.mobile_number || "").replace(/\D/g, "");
+            const bio = String(item.biometric_code || "").trim().toUpperCase();
+            if (!code) return { data: null, error: { code: "23514", message: "كود الموظف مطلوب" } };
+            if (rows.some((r) => String(r.employee_code || "").trim().toUpperCase() === code)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس كود الموظف" } };
+            }
+            if (nat && rows.some((r) => String(r.national_id || "").trim() === nat)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس الرقم القومي" } };
+            }
+            if (mob && rows.some((r) => String(r.mobile_number || "").replace(/\D/g, "") === mob)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس رقم الموبايل" } };
+            }
+            if (bio && rows.some((r) => String(r.biometric_code || "").trim().toUpperCase() === bio)) {
+              return { data: null, error: { code: "23505", message: "كود البصمة مستخدم لموظف آخر" } };
+            }
+          }
+        } else if (tableName === "hr_salary_structures") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_salary_components")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مفردات المرتب" } };
+          }
+        } else if (tableName === "hr_attendance_records") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_attendance") && !checkMockPermission(uid, "hr", "hr_manage_biometric")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل الحضور والانصراف" } };
+          }
+          for (const item of items) {
+            if (rows.some((r) => String(r.employee_id || "") === String(item.employee_id || "") && String(r.attendance_date || "") === String(item.attendance_date || ""))) {
+              return { data: null, error: { code: "23505", message: "يوجد سجل حضور مسجل مسبقاً لهذا الموظف في نفس اليوم" } };
+            }
+          }
+        } else if (tableName === "hr_biometric_devices") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_biometric") && !checkMockPermission(uid, "hr", "hr_manage_settings")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إدارة أجهزة البصمة" } };
+          }
+          for (const item of items) {
+            const dc = String(item.device_code || "").trim().toUpperCase();
+            if (rows.some((r) => String(r.device_code || "").trim().toUpperCase() === dc)) {
+              return { data: null, error: { code: "23505", message: "كود جهاز البصمة مسجل مسبقاً" } };
+            }
+          }
+        } else if (tableName === "hr_biometric_transactions") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_biometric")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية استيراد حركات البصمة" } };
+          }
+          for (const item of items) {
+            const st = String(item.sync_status || "imported");
+            if (st === "imported" || st === "processed") {
+              const dup = rows.some(
+                (r) =>
+                  (r.sync_status === "imported" || r.sync_status === "processed") &&
+                  String(r.device_code || "").trim().toUpperCase() === String(item.device_code || "").trim().toUpperCase() &&
+                  String(r.biometric_code || "").trim().toUpperCase() === String(item.biometric_code || "").trim().toUpperCase() &&
+                  String(r.punch_time || "") === String(item.punch_time || ""),
+              );
+              if (dup) {
+                return { data: null, error: { code: "23505", message: "تم استيراد حركة البصمة هذه مسبقاً" } };
+              }
+            }
+          }
+        } else if (tableName === "hr_advances") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_advances") && !checkMockPermission(uid, "hr", "hr_request_advance")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل طلبات السلف" } };
+          }
+          for (const item of items) {
+            const rn = String(item.request_number || "").trim().toUpperCase();
+            if (rows.some((r) => String(r.request_number || "").trim().toUpperCase() === rn)) {
+              return { data: null, error: { code: "23505", message: "رقم طلب السلفة مكرر" } };
+            }
+          }
+        } else if (tableName === "hr_advance_installments") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_payroll") && !checkMockPermission(uid, "hr", "hr_approve_payroll")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية خصم أقساط السلف" } };
+          }
+          for (const item of items) {
+            if (rows.some((r) => String(r.advance_id || "") === String(item.advance_id || "") && String(r.payroll_month || "") === String(item.payroll_month || ""))) {
+              return { data: null, error: { code: "23505", message: "تم خصم قسط هذه السلفة مسبقاً في نفس الشهر" } };
+            }
+          }
+        } else if (tableName === "hr_deductions") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_deductions")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل الخصومات والجزاءات" } };
+          }
+        } else if (tableName === "hr_bonuses") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_bonuses")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل المكافآت والحوافز" } };
+          }
+        } else if (tableName === "hr_payrolls") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_payroll")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إنشاء كشف المرتبات" } };
+          }
+          for (const item of items) {
+            if (rows.some((r) => String(r.payroll_month || "") === String(item.payroll_month || "") && String(r.branch_id || "") === String(item.branch_id || ""))) {
+              return { data: null, error: { code: "23505", message: "يوجد كشف مرتبات مسجل مسبقاً لهذا الشهر والفرع" } };
+            }
+          }
+        } else if (tableName === "hr_payroll_items") {
+          if (!checkMockPermission(uid, "hr", "hr_manage_payroll")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إضافة بنود المرتبات" } };
+          }
+          for (const item of items) {
+            if (rows.some((r) => String(r.employee_id || "") === String(item.employee_id || "") && String(r.payroll_month || "") === String(item.payroll_month || ""))) {
+              return { data: null, error: { code: "23505", message: "لا يمكن صرف راتب مكرر لنفس الموظف في نفس الشهر" } };
+            }
+          }
+        } else if (tableName === "hr_payroll_sync_events") {
+          const hasAccPayrollAny =
+            checkMockPermission(uid, "accounting", "accounting_payroll_view") ||
+            checkMockPermission(uid, "accounting", "accounting_payroll_calculate") ||
+            checkMockPermission(uid, "accounting", "accounting_payroll_approve") ||
+            checkMockPermission(uid, "accounting", "accounting_payroll_register") ||
+            checkMockPermission(uid, "accounting", "accounting_payroll_pay");
+          if (
+            !checkMockPermission(uid, "hr", "hr_submit_payroll_to_accounting") &&
+            !checkMockPermission(uid, "hr", "hr_manage_payroll") &&
+            !checkMockPermission(uid, "hr", "hr_approve_payroll") &&
+            !hasAccPayrollAny
+          ) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل أحداث مزامنة المرتبات" } };
+          }
+        } else if (tableName === "hr_audit_logs") {
+          if (!checkMockPermission(uid, "hr", "*any*")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل تدقيق الموارد البشرية" } };
+          }
+        }
+      }
 
       rows.push(...items);
       if (tableName === "profiles") syncProfilesToMockAuth(items);
@@ -1946,6 +2365,7 @@ function makeQueryBuilder(tableName: string) {
       const updated: Row[] = [];
       const newlyCancelledBookings: Row[] = [];
       const updatedBookingPairs: Array<{ prev: Row; next: Row }> = [];
+      const updatedPatientPairs: Array<{ prev: Row; next: Row }> = [];
       for (let i = 0; i < rows.length; i++) {
         if (filters.every((fn) => fn(rows[i]))) {
           const prevSnapshot = { ...rows[i] };
@@ -2159,10 +2579,86 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مسودات الرسائل" } };
             }
           }
+          if (tableName === "emr_followups") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              uid &&
+              !checkMockPermission(uid, "emr", "emr_edit") &&
+              !checkMockPermission(uid, "emr", "emr_create") &&
+              !checkMockPermission(uid, "settings", "manage_reminders")
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل سجل المتابعة" } };
+            }
+          }
+          if (tableName === "hr_audit_logs") {
+            return { data: null, error: { code: "P0001", message: "سجل تدقيق الموارد البشرية غير قابل للتعديل أو الحذف" } };
+          }
+          if (tableName === "hr_settings" || tableName === "hr_holidays") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "hr", "hr_manage_settings")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل إعدادات الموارد البشرية" } };
+            }
+          }
+          if (tableName === "hr_employees") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              !uid ||
+              (!checkMockPermission(uid, "hr", "hr_manage_employees") &&
+                !checkMockPermission(uid, "hr", "hr_archive_employees") &&
+                !checkMockPermission(uid, "hr", "hr_manage_salary_components"))
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل بيانات الموظفين" } };
+            }
+            const code = String(nextRow.employee_code || "").trim().toUpperCase();
+            const nat = String(nextRow.national_id || "").trim();
+            const mob = String(nextRow.mobile_number || "").replace(/\D/g, "");
+            if (rows.some((r, idx) => idx !== i && String(r.employee_code || "").trim().toUpperCase() === code)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس كود الموظف" } };
+            }
+            if (nat && rows.some((r, idx) => idx !== i && String(r.national_id || "").trim() === nat)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس الرقم القومي" } };
+            }
+            if (mob && rows.some((r, idx) => idx !== i && String(r.mobile_number || "").replace(/\D/g, "") === mob)) {
+              return { data: null, error: { code: "23505", message: "يوجد موظف مسجل مسبقاً بنفس رقم الموبايل" } };
+            }
+          }
+          if (tableName === "hr_salary_structures") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "hr", "hr_manage_salary_components")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل مفردات المرتب" } };
+            }
+          }
+          if (tableName === "hr_attendance_records") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_manage_attendance") && !checkMockPermission(uid, "hr", "hr_manage_biometric"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل سجلات الحضور" } };
+            }
+          }
+          if (tableName === "hr_deductions") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_manage_deductions") && !checkMockPermission(uid, "hr", "hr_approve_deductions") && !checkMockPermission(uid, "hr", "hr_manage_payroll"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل الخصومات" } };
+            }
+          }
+          if (tableName === "hr_bonuses") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_manage_bonuses") && !checkMockPermission(uid, "hr", "hr_approve_bonuses") && !checkMockPermission(uid, "hr", "hr_manage_payroll"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل المكافآت" } };
+            }
+          }
+          if (tableName === "hr_payrolls" || tableName === "hr_payroll_items") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_manage_payroll") && !checkMockPermission(uid, "hr", "hr_approve_payroll") && !checkMockPermission(uid, "hr", "hr_pay_payroll"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تعديل كشف المرتبات" } };
+            }
+          }
           rows[i] = nextRow;
           updated.push(rows[i]);
           if (tableName === "bookings") {
             updatedBookingPairs.push({ prev: prevSnapshot, next: nextRow });
+          }
+          if (tableName === "patients") {
+            updatedPatientPairs.push({ prev: prevSnapshot, next: nextRow });
           }
           if (tableName === "bookings" && nextRow.status === "cancelled" && prevStatus !== "cancelled") {
             newlyCancelledBookings.push(nextRow);
@@ -2178,7 +2674,7 @@ function makeQueryBuilder(tableName: string) {
         for (const row of newlyCancelledBookings) pushMockBookingCancelledNotice(row);
       }
       if (tableName === "patients") {
-        for (const row of updated) syncPatientUpdateToMockQueue(row);
+        for (const pair of updatedPatientPairs) syncPatientUpdateToMockQueue(pair.prev, pair.next);
       }
       if (tableName === "payments") {
         for (const row of updated) syncPaidPaymentToMockBillingAndAccounting(row);
@@ -2268,12 +2764,76 @@ function makeQueryBuilder(tableName: string) {
               return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف مسودات الرسائل" } };
             }
           }
+          if (tableName === "emr_followups") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (
+              uid &&
+              !checkMockPermission(uid, "emr", "emr_edit") &&
+              !checkMockPermission(uid, "emr", "emr_create") &&
+              !checkMockPermission(uid, "emr", "emr_delete")
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف سجل المتابعة المجدولة" } };
+            }
+          }
+          if (tableName === "hr_audit_logs") {
+            return { data: null, error: { code: "P0001", message: "سجل تدقيق الموارد البشرية غير قابل للتعديل أو الحذف" } };
+          }
+          if (tableName === "hr_deductions") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "hr", "hr_manage_deductions") || r.approval_status !== "pending" || r.payroll_item_id) {
+              return { data: null, error: { code: "42501", message: "لا يمكن حذف خصم معتمد أو مرتبط بكشف مرتبات" } };
+            }
+          }
+          if (tableName === "hr_bonuses") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            const canManage = Boolean(uid) && checkMockPermission(uid, "hr", "hr_manage_bonuses");
+            const canDeleteStatus =
+              r.approval_status === "pending" ||
+              r.approval_status === "rejected" ||
+              (Boolean(uid) && checkMockPermission(uid, "hr", "hr_approve_bonuses"));
+            if (!canManage || Boolean(r.payroll_item_id) || !canDeleteStatus) {
+              return { data: null, error: { code: "42501", message: "لا يمكن حذف مكافأة مرتبطة بكشف مرتبات أو بدون صلاحية" } };
+            }
+          }
+          if (tableName === "hr_payrolls") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            const canDelDraft =
+              Boolean(uid) &&
+              (checkMockPermission(uid, "hr", "hr_manage_payroll") ||
+                checkMockPermission(uid, "hr", "hr_approve_payroll"));
+            const hasPaidItem = tables.hr_payroll_items.some(
+              (it) =>
+                String(it.payroll_id) === String(r.id) &&
+                (it.payment_status === "paid" || it.payment_status === "partial"),
+            );
+            if (!canDelDraft || r.status !== "draft" || hasPaidItem || Boolean(r.accounting_expense_id)) {
+              return { data: null, error: { code: "42501", message: "يمكن حذف مسودة كشف المرتبات غير المرحّلة للحسابات فقط" } };
+            }
+          }
+          if (tableName === "hr_salary_structures") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || !checkMockPermission(uid, "hr", "hr_manage_salary_components")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف هيكل الراتب" } };
+            }
+          }
+          if (tableName === "hr_holidays" || tableName === "hr_biometric_devices") {
+            const uid = getActiveMockSession()?.user?.id || "";
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_manage_settings") && !checkMockPermission(uid, "hr", "hr_manage_biometric"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية الحذف" } };
+            }
+          }
           removed.push(r);
         } else {
           kept.push(r);
         }
       }
       tables[tableName] = kept;
+      if (tableName === "hr_payrolls" && removed.length > 0) {
+        const deletedPayrollIds = new Set(removed.map((row) => String(row.id)));
+        tables.hr_payroll_items = tables.hr_payroll_items.filter(
+          (it) => !deletedPayrollIds.has(String(it.payroll_id)),
+        );
+      }
       if (removed.length > 0) {
         persistMockTables();
         for (const row of removed) {
@@ -2756,6 +3316,141 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           emitMockRealtime("bookings", "UPDATE", nextRow, prevRow);
           persistMockTables();
           return { data: true, error: null };
+        }
+        case "sync_confirmed_booking_to_queue": {
+          const session = getActiveMockSession();
+          const uid = session?.user?.id || "";
+          const allowed =
+            Boolean(uid) &&
+            (checkMockPermission(uid, "queue", "*any*") ||
+              checkMockPermission(uid, "staff_booking", "staff_bookings_edit") ||
+              checkMockPermission(uid, "staff_booking", "staff_bookings_create") ||
+              checkMockPermission(uid, "patient", "patients_edit"));
+          if (!allowed) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية مزامنة قائمة الانتظار" } };
+          }
+          const bId = String(params._booking_id || "");
+          const bookingRow = tables.bookings.find((b) => String(b.id) === bId);
+          if (!bookingRow || String(bookingRow.status || "confirmed") === "cancelled") {
+            return { data: null, error: null };
+          }
+          const bDate = String(bookingRow.date || "").trim();
+          if (!bDate) return { data: null, error: null };
+          const existingIdx = tables.patient_queue_entries.findIndex(
+            (e) => String(e.booking_id || "") === bId,
+          );
+          if (existingIdx < 0) {
+            const patientRow = findMockPatientForBooking(bookingRow);
+            const resolvedPatientId = bookingRow.patient_id ?? patientRow?.id ?? null;
+            const queueNum = getNextMockQueueNumberForDate(bDate);
+            const nowIso = new Date().toISOString();
+            const newId = crypto.randomUUID();
+            const created: Row = {
+              id: newId,
+              queue_date: bDate,
+              queue_number: queueNum,
+              call_order: queueNum,
+              booking_id: bId,
+              booking_ref: `APT-${bId.replace(/-/g, "").slice(-6).toUpperCase()}`,
+              patient_id: resolvedPatientId,
+              patient_code: patientRow?.file_number ?? null,
+              patient_name: String(bookingRow.patient_name || patientRow?.full_name || ""),
+              patient_phone: String(bookingRow.phone || patientRow?.phone || ""),
+              patient_address: bookingRow.address ?? patientRow?.address ?? null,
+              patient_age: bookingRow.age ?? patientRow?.age ?? null,
+              doctor_id: bookingRow.doctor_id ?? null,
+              doctor_name: String(bookingRow.doctor_name || ""),
+              service_name: bookingRow.service ?? null,
+              appointment_date: bDate,
+              appointment_time: bookingRow.time ?? null,
+              booking_status_snapshot: String(bookingRow.status || "confirmed"),
+              primary_status: "تم الحجز",
+              current_stage: "تم الحجز",
+              priority_level: "normal",
+              priority_reason: null,
+              is_called: false,
+              called_at: null,
+              called_by_staff_id: null,
+              called_by_name: null,
+              arrived_at: null,
+              arrived_by_staff_id: null,
+              arrived_by_name: null,
+              completed_at: null,
+              completed_by_staff_id: null,
+              completed_by_name: null,
+              no_show_at: null,
+              no_show_by_staff_id: null,
+              no_show_by_name: null,
+              cancelled_at: null,
+              cancelled_by_staff_id: null,
+              cancelled_by_name: null,
+              cancellation_reason: null,
+              last_updated_by_staff_id: uid || null,
+              last_updated_by_name: String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف"),
+              last_updated_at: nowIso,
+              notes: null,
+              created_at: nowIso,
+              updated_at: nowIso,
+            };
+            tables.patient_queue_entries.push(created);
+            emitMockRealtime("patient_queue_entries", "INSERT", created, {});
+            persistMockTables();
+            return { data: created, error: null };
+          }
+          const prevEntry = tables.patient_queue_entries[existingIdx];
+          const prevStatus = String(prevEntry.primary_status || "تم الحجز");
+          const needsMoveOrReset =
+            String(prevEntry.queue_date || "") !== bDate ||
+            prevStatus === "تم إلغاء الزيارة" ||
+            (prevStatus === "لم يحضر" && String(prevEntry.booking_status_snapshot || "") === "cancelled");
+          const nextNum = needsMoveOrReset ? getNextMockQueueNumberForDate(bDate, String(prevEntry.id)) : Number(prevEntry.queue_number || 1);
+          const nowIso = new Date().toISOString();
+          const patientRow = findMockPatientForBooking(bookingRow);
+          const updated: Row = {
+            ...prevEntry,
+            queue_date: bDate,
+            queue_number: nextNum,
+            call_order: needsMoveOrReset ? nextNum : prevEntry.call_order,
+            primary_status: needsMoveOrReset ? "تم الحجز" : prevEntry.primary_status,
+            current_stage: needsMoveOrReset ? "تم الحجز" : prevEntry.current_stage,
+            is_called: needsMoveOrReset ? false : prevEntry.is_called,
+            called_at: needsMoveOrReset ? null : prevEntry.called_at,
+            called_by_staff_id: needsMoveOrReset ? null : prevEntry.called_by_staff_id,
+            called_by_name: needsMoveOrReset ? null : prevEntry.called_by_name,
+            arrived_at: needsMoveOrReset ? null : prevEntry.arrived_at,
+            arrived_by_staff_id: needsMoveOrReset ? null : prevEntry.arrived_by_staff_id,
+            arrived_by_name: needsMoveOrReset ? null : prevEntry.arrived_by_name,
+            completed_at: needsMoveOrReset ? null : prevEntry.completed_at,
+            completed_by_staff_id: needsMoveOrReset ? null : prevEntry.completed_by_staff_id,
+            completed_by_name: needsMoveOrReset ? null : prevEntry.completed_by_name,
+            no_show_at: needsMoveOrReset ? null : prevEntry.no_show_at,
+            no_show_by_staff_id: needsMoveOrReset ? null : prevEntry.no_show_by_staff_id,
+            no_show_by_name: needsMoveOrReset ? null : prevEntry.no_show_by_name,
+            cancelled_at: needsMoveOrReset ? null : prevEntry.cancelled_at,
+            cancelled_by_staff_id: needsMoveOrReset ? null : prevEntry.cancelled_by_staff_id,
+            cancelled_by_name: needsMoveOrReset ? null : prevEntry.cancelled_by_name,
+            cancellation_reason: needsMoveOrReset ? null : prevEntry.cancellation_reason,
+            patient_id: bookingRow.patient_id ?? prevEntry.patient_id ?? patientRow?.id ?? null,
+            patient_code: prevEntry.patient_code ?? patientRow?.file_number ?? null,
+            patient_name: String(bookingRow.patient_name || prevEntry.patient_name || ""),
+            patient_phone: String(bookingRow.phone || prevEntry.patient_phone || ""),
+            patient_address: bookingRow.address ?? prevEntry.patient_address ?? null,
+            patient_age: bookingRow.age ?? prevEntry.patient_age ?? null,
+            doctor_id: bookingRow.doctor_id ?? prevEntry.doctor_id ?? null,
+            doctor_name: String(bookingRow.doctor_name || prevEntry.doctor_name || ""),
+            service_name: bookingRow.service ?? null,
+            appointment_date: bDate,
+            appointment_time: bookingRow.time ?? null,
+            booking_status_snapshot: String(bookingRow.status || "confirmed"),
+            last_updated_by_staff_id: uid || prevEntry.last_updated_by_staff_id || null,
+            last_updated_by_name: String(tables.profiles.find((p) => p.user_id === uid)?.name || prevEntry.last_updated_by_name || "موظف"),
+            last_updated_at: nowIso,
+            updated_at: nowIso,
+          };
+          tables.patient_queue_entries[existingIdx] = updated;
+          emitMockRealtime("patient_queue_entries", "UPDATE", updated, prevEntry);
+          persistMockTables();
+          return { data: updated, error: null };
         }
         case "instapay_amount_due": {
           return {
@@ -4939,6 +5634,1208 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           persistMockTables();
           return { data: attrId, error: null };
         }
+        case "mark_emr_followup_reminder_sent": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (
+            uid &&
+            !checkMockPermission(uid, "emr", "emr_edit") &&
+            !checkMockPermission(uid, "emr", "emr_create") &&
+            !checkMockPermission(uid, "settings", "manage_reminders")
+          ) {
+            return { data: null, error: { code: "42501", message: "Permission denied: manage_reminders or emr_edit required" } };
+          }
+          const fuId = String(params._followup_id || "").trim();
+          if (!fuId) return { data: false, error: null };
+          const idx = tables.emr_followups.findIndex((f) => String(f.id) === fuId);
+          if (idx < 0) return { data: false, error: null };
+          const nowIso = new Date().toISOString();
+          const rType = String(params._reminder_type || "").trim() || "whatsapp";
+          const nextFu: Row = {
+            ...tables.emr_followups[idx],
+            reminder_sent: true,
+            reminder_sent_at: nowIso,
+            reminder_type: rType,
+          };
+          tables.emr_followups[idx] = nextFu;
+          persistMockTables();
+          emitMockRealtime("emr_followups", "UPDATE", nextFu, {});
+          return { data: true, error: null };
+        }
+        case "has_hr_permission": {
+          return {
+            data: checkMockPermission(String(params._uid || ""), "hr", String(params._perm || "")),
+            error: null,
+          };
+        }
+        case "has_any_hr_permission": {
+          return {
+            data: checkMockPermission(String(params._uid || ""), "hr", "*any*"),
+            error: null,
+          };
+        }
+        case "hr_review_advance": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid || !checkMockPermission(uid, "hr", "hr_approve_advances")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية اعتماد أو رفض السلف" } };
+          }
+          const advId = String(params._advance_id || "");
+          const decision = String(params._decision || "");
+          const idx = tables.hr_advances.findIndex((a) => String(a.id) === advId);
+          if (idx < 0) return { data: null, error: { code: "P0001", message: "طلب السلفة غير موجود" } };
+          const adv = tables.hr_advances[idx];
+          if (adv.approval_status !== "pending") {
+            return { data: null, error: { code: "P0001", message: "لا يمكن تعديل حالة طلب سلفة تم البت فيه مسبقاً" } };
+          }
+          const emp = tables.hr_employees.find((e) => String(e.id) === String(adv.employee_id));
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!isAdmin && (String(adv.requested_by_user_id || "") === uid || String(emp?.linked_user_id || "") === uid)) {
+            return { data: null, error: { code: "42501", message: "لا يمكنك اعتماد طلب سلفة يخص حسابك الشخصي" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          let nextAdv: Row;
+          if (decision === "approved") {
+            const reqAmt = Number(adv.requested_amount || 0);
+            const appAmt = params._approved_amount != null ? Number(params._approved_amount) : reqAmt;
+            if (appAmt <= 0 || appAmt > reqAmt) {
+              return { data: null, error: { code: "23514", message: "المبلغ المعتمد يجب أن يكون أكبر من صفر ولا يتجاوز المطلوب" } };
+            }
+            const instCount = Math.max(Number(adv.installments_count || 1), 1);
+            const instAmt =
+              adv.repayment_method === "full_next_payroll"
+                ? appAmt
+                : Math.round((appAmt / instCount) * 100) / 100;
+            nextAdv = {
+              ...adv,
+              approval_status: "approved",
+              approved_amount: appAmt,
+              remaining_balance: appAmt,
+              installment_amount: instAmt,
+              approved_by_user_id: uid,
+              approved_by_name: actorName,
+              approved_at: nowIso,
+              disbursement_date: params._disbursement_date || adv.disbursement_date || nowIso.slice(0, 10),
+              advance_status: "active",
+              updated_by_staff_id: uid,
+              updated_by_name: actorName,
+              updated_at: nowIso,
+            };
+          } else {
+            nextAdv = {
+              ...adv,
+              approval_status: "rejected",
+              approved_amount: 0,
+              remaining_balance: 0,
+              rejection_reason: String(params._rejection_reason || "").trim() || null,
+              approved_by_user_id: uid,
+              approved_by_name: actorName,
+              approved_at: nowIso,
+              advance_status: "rejected",
+              updated_by_staff_id: uid,
+              updated_by_name: actorName,
+              updated_at: nowIso,
+            };
+          }
+          tables.hr_advances[idx] = nextAdv;
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: decision === "approved" ? "ADVANCE_APPROVED" : "ADVANCE_REJECTED",
+            entity_type: "hr_advances",
+            entity_id: advId,
+            summary: `${decision === "approved" ? "اعتماد" : "رفض"} سلفة ${String(adv.request_number || "")}`,
+            new_values: nextAdv,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextAdv, error: null };
+        }
+        case "hr_review_deduction": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid || !checkMockPermission(uid, "hr", "hr_approve_deductions")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية اعتماد أو رفض الخصومات والجزاءات" } };
+          }
+          const dedId = String(params._deduction_id || "");
+          const decision = String(params._decision || "");
+          const idx = tables.hr_deductions.findIndex((d) => String(d.id) === dedId);
+          if (idx < 0) return { data: null, error: { code: "P0001", message: "سجل الخصم غير موجود" } };
+          const ded = tables.hr_deductions[idx];
+          if (ded.approval_status !== "pending") {
+            return { data: null, error: { code: "P0001", message: "تم البت في هذا الخصم مسبقاً" } };
+          }
+          const emp = tables.hr_employees.find((e) => String(e.id) === String(ded.employee_id));
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!isAdmin && String(emp?.linked_user_id || "") === uid) {
+            return { data: null, error: { code: "42501", message: "لا يمكنك اعتماد خصم يخص حسابك الشخصي" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          const nextDed: Row = {
+            ...ded,
+            approval_status: decision,
+            approved_by_user_id: uid,
+            approved_by_name: actorName,
+            approved_at: nowIso,
+            rejection_reason: decision === "rejected" ? String(params._rejection_reason || "").trim() || null : null,
+            updated_by_staff_id: uid,
+            updated_by_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.hr_deductions[idx] = nextDed;
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: decision === "approved" ? "DEDUCTION_APPROVED" : "DEDUCTION_REJECTED",
+            entity_type: "hr_deductions",
+            entity_id: dedId,
+            summary: `${decision === "approved" ? "اعتماد" : "رفض"} خصم للموظف`,
+            new_values: nextDed,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextDed, error: null };
+        }
+        case "hr_review_bonus": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid || !checkMockPermission(uid, "hr", "hr_approve_bonuses")) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية اعتماد أو رفض المكافآت والحوافز" } };
+          }
+          const bonId = String(params._bonus_id || "");
+          const decision = String(params._decision || "");
+          const idx = tables.hr_bonuses.findIndex((b) => String(b.id) === bonId);
+          if (idx < 0) return { data: null, error: { code: "P0001", message: "سجل المكافأة غير موجود" } };
+          const bon = tables.hr_bonuses[idx];
+          if (bon.approval_status !== "pending") {
+            return { data: null, error: { code: "P0001", message: "تم البت في هذه المكافأة مسبقاً" } };
+          }
+          const emp = tables.hr_employees.find((e) => String(e.id) === String(bon.employee_id));
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!isAdmin && String(emp?.linked_user_id || "") === uid) {
+            return { data: null, error: { code: "42501", message: "لا يمكنك اعتماد مكافأة تخص حسابك الشخصي" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          const nextBon: Row = {
+            ...bon,
+            approval_status: decision,
+            approved_by_user_id: uid,
+            approved_by_name: actorName,
+            approved_at: nowIso,
+            rejection_reason: decision === "rejected" ? String(params._rejection_reason || "").trim() || null : null,
+            updated_by_staff_id: uid,
+            updated_by_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.hr_bonuses[idx] = nextBon;
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: decision === "approved" ? "BONUS_APPROVED" : "BONUS_REJECTED",
+            entity_type: "hr_bonuses",
+            entity_id: bonId,
+            summary: `${decision === "approved" ? "اعتماد" : "رفض"} مكافأة للموظف`,
+            new_values: nextBon,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextBon, error: null };
+        }
+        case "hr_transition_payroll_status": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const pId = String(params._payroll_id || "");
+          const nextStatus = String(params._next_status || "");
+          const reason = String(params._reason || "").trim();
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === pId);
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "كشف المرتبات غير موجود" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+
+          if (nextStatus === "approved" || nextStatus === "locked") {
+            if (!uid || (!checkMockPermission(uid, "hr", "hr_approve_payroll") && !checkMockPermission(uid, "hr", "hr_manage_payroll"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية اعتماد أو قفل كشف المرتبات" } };
+            }
+            if (payroll.status === "draft") {
+              const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+              for (const item of items) {
+                const dedIds = Array.isArray(item.applied_deduction_ids) ? (item.applied_deduction_ids as string[]) : [];
+                for (const did of dedIds) {
+                  const d = tables.hr_deductions.find((x) => String(x.id) === String(did));
+                  if (d && d.approval_status === "approved" && !d.payroll_item_id) {
+                    d.payroll_item_id = item.id;
+                    d.updated_at = nowIso;
+                  }
+                }
+                const bonIds = Array.isArray(item.applied_bonus_ids) ? (item.applied_bonus_ids as string[]) : [];
+                for (const bid of bonIds) {
+                  const b = tables.hr_bonuses.find((x) => String(x.id) === String(bid));
+                  if (b && b.approval_status === "approved" && !b.payroll_item_id) {
+                    b.payroll_item_id = item.id;
+                    b.updated_at = nowIso;
+                  }
+                }
+                const advIds = Array.isArray(item.applied_advance_ids) ? (item.applied_advance_ids as string[]) : [];
+                for (const aid of advIds) {
+                  const adv = tables.hr_advances.find((x) => String(x.id) === String(aid));
+                  if (!adv || adv.advance_status !== "active" || Number(adv.remaining_balance || 0) <= 0) continue;
+                  const alreadyDeducted = tables.hr_advance_installments.some(
+                    (inst) => String(inst.advance_id) === String(adv.id) && String(inst.payroll_month) === String(item.payroll_month),
+                  );
+                  if (alreadyDeducted) continue;
+                  const rem = Number(adv.remaining_balance || 0);
+                  const dedAmt =
+                    adv.repayment_method === "full_next_payroll"
+                      ? rem
+                      : Math.min(Math.max(Number(adv.installment_amount || 0), 0), rem);
+                  if (dedAmt > 0) {
+                    tables.hr_advance_installments.push({
+                      id: crypto.randomUUID(),
+                      advance_id: adv.id,
+                      employee_id: item.employee_id,
+                      payroll_month: item.payroll_month,
+                      payroll_item_id: item.id,
+                      deducted_amount: dedAmt,
+                      created_by_name: actorName,
+                      created_at: nowIso,
+                    });
+                    const newBal = Math.max(Math.round((rem - dedAmt) * 100) / 100, 0);
+                    adv.remaining_balance = newBal;
+                    adv.advance_status = newBal <= 0 ? "completed" : "active";
+                    adv.updated_at = nowIso;
+                  }
+                }
+              }
+            }
+            const nextPayroll: Row = {
+              ...payroll,
+              status: nextStatus,
+              approved_by_user_id: payroll.approved_by_user_id || uid,
+              approved_by_name: payroll.approved_by_name || actorName,
+              approved_at: payroll.approved_at || nowIso,
+              locked_at: nextStatus === "locked" ? nowIso : payroll.locked_at || null,
+              updated_at: nowIso,
+            };
+            tables.hr_payrolls[pIdx] = nextPayroll;
+            tables.hr_audit_logs.push({
+              id: crypto.randomUUID(),
+              actor_user_id: uid,
+              actor_name: actorName,
+              action: `PAYROLL_STATUS_${nextStatus.toUpperCase()}`,
+              entity_type: "hr_payrolls",
+              entity_id: pId,
+              summary: `تغيير حالة كشف المرتبات ${String(payroll.payroll_month)} إلى ${nextStatus}`,
+              new_values: nextPayroll,
+              created_at: nowIso,
+            });
+            persistMockTables();
+            return { data: nextPayroll, error: null };
+          }
+          if (nextStatus === "draft") {
+            if (!uid || (!isAdmin && !checkMockPermission(uid, "hr", "hr_approve_payroll"))) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إعادة فتح كشف المرتبات" } };
+            }
+            if (!reason) {
+              return { data: null, error: { code: "23514", message: "يجب توثيق سبب إعادة فتح كشف المرتبات" } };
+            }
+            const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+            if (items.some((it) => it.payment_status === "paid")) {
+              return { data: null, error: { code: "P0001", message: "لا يمكن إعادة فتح كشف يحتوي على مرتبات تم صرفها" } };
+            }
+            for (const item of items) {
+              for (const d of tables.hr_deductions) {
+                if (String(d.payroll_item_id || "") === String(item.id)) d.payroll_item_id = null;
+              }
+              for (const b of tables.hr_bonuses) {
+                if (String(b.payroll_item_id || "") === String(item.id)) b.payroll_item_id = null;
+              }
+              const toRemove = tables.hr_advance_installments.filter((inst) => String(inst.payroll_item_id || "") === String(item.id));
+              for (const inst of toRemove) {
+                const adv = tables.hr_advances.find((a) => String(a.id) === String(inst.advance_id));
+                if (adv) {
+                  adv.remaining_balance = Math.round((Number(adv.remaining_balance || 0) + Number(inst.deducted_amount || 0)) * 100) / 100;
+                  adv.advance_status = "active";
+                  adv.updated_at = nowIso;
+                }
+              }
+              tables.hr_advance_installments = tables.hr_advance_installments.filter(
+                (inst) => String(inst.payroll_item_id || "") !== String(item.id),
+              );
+            }
+            const nextPayroll: Row = {
+              ...payroll,
+              status: "draft",
+              locked_at: null,
+              reopen_reason: reason,
+              reopened_by_name: actorName,
+              reopened_at: nowIso,
+              updated_at: nowIso,
+            };
+            tables.hr_payrolls[pIdx] = nextPayroll;
+            tables.hr_audit_logs.push({
+              id: crypto.randomUUID(),
+              actor_user_id: uid,
+              actor_name: actorName,
+              action: "PAYROLL_STATUS_DRAFT",
+              entity_type: "hr_payrolls",
+              entity_id: pId,
+              summary: `إعادة فتح كشف المرتبات ${String(payroll.payroll_month)}: ${reason}`,
+              new_values: nextPayroll,
+              created_at: nowIso,
+            });
+            persistMockTables();
+            return { data: nextPayroll, error: null };
+          }
+          return { data: null, error: { code: "P0001", message: "حالة غير مدعومة" } };
+        }
+        case "hr_delete_payroll": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid) return { data: null, error: { code: "42501", message: "يجب تسجيل الدخول" } };
+          const pId = String(params._payroll_id || "");
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === pId);
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "كشف المرتبات غير موجود" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          if (payroll.accounting_expense_id) {
+            return {
+              data: null,
+              error: {
+                code: "P0001",
+                message: `لا يمكن حذف كشف مرتبات مرحّل في الحسابات (رقم المستند: ${String(payroll.accounting_doc_number || payroll.accounting_expense_id)})`,
+              },
+            };
+          }
+          const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+          if (payroll.status === "paid" || items.some((it) => it.payment_status === "paid" || it.payment_status === "partial")) {
+            return { data: null, error: { code: "P0001", message: "لا يمكن حذف كشف مرتبات يحتوي على رواتب تم صرفها" } };
+          }
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (payroll.status === "draft") {
+            if (
+              !isAdmin &&
+              !checkMockPermission(uid, "hr", "hr_manage_payroll") &&
+              !checkMockPermission(uid, "hr", "hr_approve_payroll")
+            ) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية حذف مسودة كشف المرتبات" } };
+            }
+          } else if (!isAdmin && !checkMockPermission(uid, "hr", "hr_approve_payroll")) {
+            return { data: null, error: { code: "42501", message: "حذف كشف مرتبات معتمد أو مقفل يتطلب صلاحية اعتماد المرتبات" } };
+          }
+
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          for (const item of items) {
+            for (const d of tables.hr_deductions) {
+              if (String(d.payroll_item_id || "") === String(item.id)) d.payroll_item_id = null;
+            }
+            for (const b of tables.hr_bonuses) {
+              if (String(b.payroll_item_id || "") === String(item.id)) b.payroll_item_id = null;
+            }
+            const toRemove = tables.hr_advance_installments.filter(
+              (inst) => String(inst.payroll_item_id || "") === String(item.id),
+            );
+            for (const inst of toRemove) {
+              const adv = tables.hr_advances.find((a) => String(a.id) === String(inst.advance_id));
+              if (adv) {
+                adv.remaining_balance =
+                  Math.round((Number(adv.remaining_balance || 0) + Number(inst.deducted_amount || 0)) * 100) / 100;
+                adv.advance_status = "active";
+                adv.updated_at = nowIso;
+              }
+            }
+            tables.hr_advance_installments = tables.hr_advance_installments.filter(
+              (inst) => String(inst.payroll_item_id || "") !== String(item.id),
+            );
+          }
+
+          tables.hr_payroll_items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) !== pId);
+          tables.hr_payrolls.splice(pIdx, 1);
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: "PAYROLL_DELETED",
+            entity_type: "hr_payrolls",
+            entity_id: pId,
+            summary: `حذف كشف المرتبات ${String(payroll.payroll_month)}${payroll.branch_name ? ` (${String(payroll.branch_name)})` : ""}`,
+            previous_values: { ...payroll, deleted_items_count: items.length },
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return {
+            data: { id: pId, payroll_month: payroll.payroll_month, deleted_items_count: items.length },
+            error: null,
+          };
+        }
+        case "hr_record_payroll_item_payment": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid || (!checkMockPermission(uid, "hr", "hr_pay_payroll") && !checkMockPermission(uid, "hr", "hr_manage_payroll"))) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية تسجيل صرف الرواتب" } };
+          }
+          const itemId = String(params._item_id || "");
+          const idx = tables.hr_payroll_items.findIndex((it) => String(it.id) === itemId);
+          if (idx < 0) return { data: null, error: { code: "P0001", message: "بند المرتب غير موجود" } };
+          const item = tables.hr_payroll_items[idx];
+          if (item.payment_status === "paid") {
+            return { data: null, error: { code: "P0001", message: "تم تسجيل صرف هذا المرتب مسبقاً" } };
+          }
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === String(item.payroll_id));
+          const payroll = pIdx >= 0 ? tables.hr_payrolls[pIdx] : null;
+          if (!payroll || !["approved", "locked", "paid"].includes(String(payroll.status))) {
+            return { data: null, error: { code: "P0001", message: "يجب اعتماد كشف المرتبات قبل صرف الرواتب" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          const nextItem: Row = {
+            ...item,
+            payment_status: "paid",
+            payment_method: String(params._payment_method || item.payment_method || "cash"),
+            payment_date: String(params._payment_date || nowIso.slice(0, 10)),
+            payment_reference: String(params._payment_reference || "").trim() || null,
+            paid_by_user_id: uid,
+            paid_by_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.hr_payroll_items[idx] = nextItem;
+          const unpaidCount = tables.hr_payroll_items.filter(
+            (it) => String(it.payroll_id) === String(payroll.id) && it.payment_status === "unpaid",
+          ).length;
+          if (unpaidCount === 0 && pIdx >= 0) {
+            tables.hr_payrolls[pIdx] = { ...payroll, status: "paid", updated_at: nowIso };
+          }
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: "PAYROLL_ITEM_PAID",
+            entity_type: "hr_payroll_items",
+            entity_id: itemId,
+            summary: `صرف راتب ${String(item.employee_name_snapshot)} لشهر ${String(item.payroll_month)}`,
+            new_values: nextItem,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextItem, error: null };
+        }
+        case "hr_submit_payroll_to_accounting": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (
+            !uid ||
+            (!isAdmin &&
+              !checkMockPermission(uid, "hr", "hr_submit_payroll_to_accounting") &&
+              !checkMockPermission(uid, "hr", "hr_approve_payroll") &&
+              !checkMockPermission(uid, "hr", "hr_manage_payroll"))
+          ) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية إرسال كشف المرتبات إلى قسم الحسابات" } };
+          }
+          const pId = String(params._payroll_id || "");
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === pId);
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "كشف المرتبات غير موجود" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          const prevAccStatus = String(payroll.accounting_status || "not_submitted");
+          if (!["not_submitted", "returned_to_hr", "rejected"].includes(prevAccStatus)) {
+            return { data: null, error: { code: "P0001", message: "تم إرسال هذه الدفعة إلى قسم الحسابات مسبقاً ولا يمكن تكرار إرسالها" } };
+          }
+          const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+          if (items.length === 0) {
+            return { data: null, error: { code: "P0001", message: "لا يمكن إرسال كشف مرتبات فارغ بدون موظفين" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "موظف");
+          const nowIso = new Date().toISOString();
+          const notes = String(params._notes || "").trim() || null;
+          let batchNumber = payroll.batch_number ? String(payroll.batch_number) : "";
+          if (!batchNumber) {
+            const seq =
+              tables.hr_payrolls.filter(
+                (p) => String(p.payroll_month) === String(payroll.payroll_month) && Boolean(p.batch_number),
+              ).length + 1;
+            const monthKey = String(payroll.payroll_month || "").replace(/-/g, "");
+            const shortId = pId.replace(/-/g, "").slice(0, 4).toUpperCase();
+            batchNumber = `PRB-${monthKey}-${String(seq).padStart(3, "0")}-${shortId}`;
+          }
+          const nextPayroll: Row = {
+            ...payroll,
+            batch_number: batchNumber,
+            accounting_status: "submitted",
+            submitted_by_user_id: uid,
+            submitted_by_name: actorName,
+            submitted_at: nowIso,
+            accounting_rejection_reason: null,
+            last_synced_at: nowIso,
+            notes: notes || payroll.notes || null,
+            updated_at: nowIso,
+          };
+          tables.hr_payrolls[pIdx] = nextPayroll;
+          tables.hr_payroll_sync_events.push({
+            id: crypto.randomUUID(),
+            payroll_id: pId,
+            batch_number: batchNumber,
+            direction: "hr_to_accounting",
+            event_type: "PAYROLL_SUBMITTED",
+            from_status: prevAccStatus,
+            to_status: "submitted",
+            reason: notes,
+            actor_user_id: uid,
+            actor_name: actorName,
+            payload: {
+              employees_count: nextPayroll.employees_count,
+              total_net: nextPayroll.total_net,
+              total_gross: nextPayroll.total_gross,
+            },
+            created_at: nowIso,
+          });
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: "PAYROLL_SUBMITTED_TO_ACCOUNTING",
+            entity_type: "hr_payrolls",
+            entity_id: pId,
+            summary: `إرسال دفعة المرتبات ${batchNumber} إلى قسم الحسابات`,
+            new_values: nextPayroll,
+            created_at: nowIso,
+          });
+          tables.clinic_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            module: "accounting",
+            action: "HR_PAYROLL_RECEIVED",
+            entity_type: "hr_payrolls",
+            entity_id: pId,
+            summary: `استلام دفعة مرتبات ${batchNumber} من الموارد البشرية`,
+            reason: notes,
+            new_values: { batch_number: batchNumber, payroll_month: nextPayroll.payroll_month, total_net: nextPayroll.total_net },
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextPayroll, error: null };
+        }
+        case "accounting_review_payroll": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          if (!uid) return { data: null, error: { code: "42501", message: "يجب تسجيل الدخول" } };
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          const pId = String(params._payroll_id || "");
+          const action = String(params._action || "");
+          const reason = String(params._reason || "").trim() || null;
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === pId);
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "دفعة المرتبات غير موجودة" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          const prevStatus = String(payroll.accounting_status || "not_submitted");
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "محاسب");
+          const nowIso = new Date().toISOString();
+          let nextStatus = prevStatus;
+          let nextPayroll: Row = { ...payroll };
+
+          if (action === "start_review") {
+            if (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_calculate")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية مراجعة واحتساب مرتبات الموظفين" } };
+            }
+            if (!["submitted", "under_review", "calculated"].includes(prevStatus)) {
+              return { data: null, error: { code: "P0001", message: "حالة الدفعة لا تسمح ببدء المراجعة المالية" } };
+            }
+            nextStatus = "under_review";
+            nextPayroll = {
+              ...nextPayroll,
+              accounting_status: nextStatus,
+              reviewed_by_user_id: uid,
+              reviewed_by_name: actorName,
+              reviewed_at: nowIso,
+              last_synced_at: nowIso,
+              updated_at: nowIso,
+            };
+          } else if (action === "complete_calculation") {
+            if (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_calculate")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية احتساب مرتبات الموظفين" } };
+            }
+            if (!["submitted", "under_review", "calculated", "awaiting_approval"].includes(prevStatus)) {
+              return { data: null, error: { code: "P0001", message: "حالة الدفعة لا تسمح بإتمام الاحتساب المحاسبي" } };
+            }
+            const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+            const tGross = Math.round(items.reduce((s, it) => s + Number(it.gross_salary || 0), 0) * 100) / 100;
+            const tDed = Math.round(items.reduce((s, it) => s + Number(it.total_deductions || 0), 0) * 100) / 100;
+            const tNet =
+              Math.round(
+                items.reduce(
+                  (s, it) => s + (Number(it.gross_salary || 0) - Number(it.total_deductions || 0) + Number(it.manual_adjustment || 0)),
+                  0,
+                ) * 100,
+              ) / 100;
+            nextStatus = "awaiting_approval";
+            nextPayroll = {
+              ...nextPayroll,
+              accounting_status: nextStatus,
+              total_gross: tGross,
+              total_deductions: tDed,
+              total_net: tNet,
+              employees_count: items.length,
+              calculated_by_user_id: uid,
+              calculated_by_name: actorName,
+              calculated_at: nowIso,
+              last_synced_at: nowIso,
+              updated_at: nowIso,
+            };
+          } else if (action === "approve") {
+            if (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_approve")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية اعتماد كشف المرتبات مالياً" } };
+            }
+            if (!["awaiting_approval", "calculated", "under_review", "submitted"].includes(prevStatus)) {
+              return { data: null, error: { code: "P0001", message: "حالة الدفعة لا تسمح بالاعتماد المالي" } };
+            }
+            if (!isAdmin && String(payroll.submitted_by_user_id || "") === uid) {
+              return { data: null, error: { code: "42501", message: "لا يمكن لنفس الموظف الذي أرسل الدفعة من الموارد البشرية اعتمادها مالياً" } };
+            }
+            const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+            for (const item of items) {
+              const dedIds = Array.isArray(item.applied_deduction_ids) ? item.applied_deduction_ids.map(String) : [];
+              for (const d of tables.hr_deductions) {
+                if (dedIds.includes(String(d.id)) && d.approval_status === "approved" && !d.payroll_item_id) {
+                  d.payroll_item_id = item.id;
+                  d.updated_at = nowIso;
+                }
+              }
+              const bonIds = Array.isArray(item.applied_bonus_ids) ? item.applied_bonus_ids.map(String) : [];
+              for (const b of tables.hr_bonuses) {
+                if (bonIds.includes(String(b.id)) && b.approval_status === "approved" && !b.payroll_item_id) {
+                  b.payroll_item_id = item.id;
+                  b.updated_at = nowIso;
+                }
+              }
+              const advIds = Array.isArray(item.applied_advance_ids) ? item.applied_advance_ids.map(String) : [];
+              for (const aid of advIds) {
+                const adv = tables.hr_advances.find((a) => String(a.id) === aid);
+                if (adv && adv.advance_status === "active" && Number(adv.remaining_balance || 0) > 0) {
+                  const exists = tables.hr_advance_installments.some(
+                    (inst) => String(inst.advance_id) === aid && String(inst.payroll_month) === String(item.payroll_month),
+                  );
+                  if (!exists) {
+                    const deduct =
+                      adv.repayment_method === "full_next_payroll"
+                        ? Number(adv.remaining_balance || 0)
+                        : Math.min(Math.max(Number(adv.installment_amount || 0), 0), Number(adv.remaining_balance || 0));
+                    if (deduct > 0) {
+                      tables.hr_advance_installments.push({
+                        id: crypto.randomUUID(),
+                        advance_id: adv.id,
+                        employee_id: item.employee_id,
+                        payroll_month: item.payroll_month,
+                        payroll_item_id: item.id,
+                        deducted_amount: deduct,
+                        created_by_name: actorName,
+                        created_at: nowIso,
+                      });
+                      const nextBal = Math.max(Math.round((Number(adv.remaining_balance || 0) - deduct) * 100) / 100, 0);
+                      adv.remaining_balance = nextBal;
+                      adv.advance_status = nextBal <= 0 ? "completed" : "active";
+                      adv.updated_at = nowIso;
+                    }
+                  }
+                }
+              }
+            }
+            nextStatus = "approved";
+            nextPayroll = {
+              ...nextPayroll,
+              accounting_status: nextStatus,
+              status: nextPayroll.status === "draft" ? "approved" : nextPayroll.status,
+              accounting_approved_by_user_id: uid,
+              accounting_approved_by_name: actorName,
+              accounting_approved_at: nowIso,
+              approved_by_user_id: nextPayroll.approved_by_user_id || uid,
+              approved_by_name: nextPayroll.approved_by_name || actorName,
+              approved_at: nextPayroll.approved_at || nowIso,
+              accounting_rejection_reason: null,
+              last_synced_at: nowIso,
+              updated_at: nowIso,
+            };
+          } else if (action === "return_to_hr" || action === "reject") {
+            if (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_approve")) {
+              return { data: null, error: { code: "42501", message: "ليس لديك صلاحية رفض أو إعادة دفعة المرتبات للموارد البشرية" } };
+            }
+            if (!reason) {
+              return { data: null, error: { code: "P0001", message: "يجب كتابة سبب الرفض أو الإعادة للموارد البشرية" } };
+            }
+            if (payroll.accounting_expense_id || ["registered", "partially_paid", "paid"].includes(prevStatus)) {
+              return { data: null, error: { code: "P0001", message: "لا يمكن رفض أو إعادة دفعة تم ترحيلها أو صرفها في الحسابات" } };
+            }
+            const items = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === pId);
+            for (const item of items) {
+              for (const d of tables.hr_deductions) {
+                if (String(d.payroll_item_id || "") === String(item.id)) d.payroll_item_id = null;
+              }
+              for (const b of tables.hr_bonuses) {
+                if (String(b.payroll_item_id || "") === String(item.id)) b.payroll_item_id = null;
+              }
+              const toRemove = tables.hr_advance_installments.filter(
+                (inst) => String(inst.payroll_item_id || "") === String(item.id),
+              );
+              for (const inst of toRemove) {
+                const adv = tables.hr_advances.find((a) => String(a.id) === String(inst.advance_id));
+                if (adv) {
+                  adv.remaining_balance = Math.round((Number(adv.remaining_balance || 0) + Number(inst.deducted_amount || 0)) * 100) / 100;
+                  adv.advance_status = "active";
+                  adv.updated_at = nowIso;
+                }
+              }
+              tables.hr_advance_installments = tables.hr_advance_installments.filter(
+                (inst) => String(inst.payroll_item_id || "") !== String(item.id),
+              );
+            }
+            nextStatus = action === "reject" ? "rejected" : "returned_to_hr";
+            nextPayroll = {
+              ...nextPayroll,
+              accounting_status: nextStatus,
+              status: "draft",
+              accounting_rejection_reason: reason,
+              last_synced_at: nowIso,
+              updated_at: nowIso,
+            };
+          } else {
+            return { data: null, error: { code: "P0001", message: "إجراء المراجعة غير صالح" } };
+          }
+
+          tables.hr_payrolls[pIdx] = nextPayroll;
+          tables.hr_payroll_sync_events.push({
+            id: crypto.randomUUID(),
+            payroll_id: pId,
+            batch_number: nextPayroll.batch_number || null,
+            direction: "accounting_to_hr",
+            event_type: action.toUpperCase(),
+            from_status: prevStatus,
+            to_status: nextStatus,
+            reason,
+            actor_user_id: uid,
+            actor_name: actorName,
+            payload: {
+              total_gross: nextPayroll.total_gross,
+              total_deductions: nextPayroll.total_deductions,
+              total_net: nextPayroll.total_net,
+            },
+            created_at: nowIso,
+          });
+          tables.clinic_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            module: "accounting",
+            action: `PAYROLL_${action.toUpperCase()}`,
+            entity_type: "hr_payrolls",
+            entity_id: pId,
+            summary: `مراجعة محاسبية لدفعة المرتبات ${String(nextPayroll.batch_number || nextPayroll.payroll_month)} -> ${nextStatus}`,
+            reason,
+            new_values: nextPayroll,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextPayroll, error: null };
+        }
+        case "accounting_register_payroll_expense": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!uid || (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_register"))) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية ترحيل وتسجيل مصروف المرتبات في الحسابات" } };
+          }
+          const pId = String(params._payroll_id || "");
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === pId);
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "دفعة المرتبات غير موجودة" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          if (payroll.accounting_expense_id) {
+            return {
+              data: null,
+              error: { code: "P0001", message: `تم تسجيل هذا الكشف في الحسابات مسبقاً برقم مستند ${String(payroll.accounting_doc_number || payroll.accounting_expense_id)}` },
+            };
+          }
+          if (String(payroll.accounting_status || "") !== "approved") {
+            return { data: null, error: { code: "P0001", message: "يجب اعتماد دفعة المرتبات مالياً قبل ترحيلها إلى المصروفات" } };
+          }
+          const totalNet = Number(payroll.total_net || 0);
+          if (totalNet <= 0) {
+            return { data: null, error: { code: "P0001", message: "صافي كشف المرتبات يجب أن يكون أكبر من صفر" } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "محاسب");
+          const nowIso = new Date().toISOString();
+          const expDate = String(params._expense_date || nowIso.slice(0, 10));
+          const notes = String(params._notes || "").trim() || null;
+          const cat = tables.accounting_categories.find((c) => c.kind === "expense" && c.code === "exp_salaries");
+          const docNumber = `PAY-${String(payroll.batch_number || `${String(payroll.payroll_month).replace(/-/g, "")}-${pId.replace(/-/g, "").slice(0, 6).toUpperCase()}`)}`;
+          const expId = crypto.randomUUID();
+          tables.accounting_expenses.push({
+            id: expId,
+            doc_number: docNumber,
+            expense_date: expDate,
+            category_id: cat?.id || null,
+            category_name: cat?.name_ar || "رواتب وأجور",
+            description: `مرتبات الموظفين - شهر ${String(payroll.payroll_month)}${payroll.branch_name ? ` (${String(payroll.branch_name)})` : ""} - دفعة ${String(payroll.batch_number || "")}`,
+            total_amount: totalNet,
+            paid_amount: 0,
+            payment_status: "unpaid",
+            payment_method: null,
+            account_id: null,
+            beneficiary: `مرتبات الموظفين (${Number(payroll.employees_count || 0)} موظف) - ${String(payroll.payroll_month)}`,
+            invoice_number: payroll.batch_number || null,
+            responsible_staff_id: uid,
+            responsible_staff_name: actorName,
+            approval_status: "approved",
+            approved_by: payroll.accounting_approved_by_user_id || uid,
+            approved_by_name: payroll.accounting_approved_by_name || actorName,
+            approved_at: payroll.accounting_approved_at || nowIso,
+            notes,
+            attachments: [],
+            status: "posted",
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+            updated_at: nowIso,
+          });
+          const nextPayroll: Row = {
+            ...payroll,
+            accounting_status: "registered",
+            status: "locked",
+            locked_at: payroll.locked_at || nowIso,
+            accounting_expense_id: expId,
+            accounting_doc_number: docNumber,
+            accounting_registered_at: nowIso,
+            accounting_registered_by_name: actorName,
+            last_synced_at: nowIso,
+            updated_at: nowIso,
+          };
+          tables.hr_payrolls[pIdx] = nextPayroll;
+          tables.hr_payroll_sync_events.push({
+            id: crypto.randomUUID(),
+            payroll_id: pId,
+            batch_number: nextPayroll.batch_number || null,
+            direction: "accounting_to_hr",
+            event_type: "REGISTERED_IN_ACCOUNTING",
+            from_status: "approved",
+            to_status: "registered",
+            reason: notes,
+            actor_user_id: uid,
+            actor_name: actorName,
+            payload: { accounting_expense_id: expId, accounting_doc_number: docNumber, total_net: totalNet },
+            created_at: nowIso,
+          });
+          tables.clinic_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            module: "accounting",
+            action: "PAYROLL_EXPENSE_REGISTERED",
+            entity_type: "accounting_expense",
+            entity_id: expId,
+            summary: `ترحيل مصروف مرتبات ${docNumber} بقيمة ${totalNet} ج.م`,
+            new_values: nextPayroll,
+            created_at: nowIso,
+          });
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: "PAYROLL_REGISTERED_IN_ACCOUNTING",
+            entity_type: "hr_payrolls",
+            entity_id: pId,
+            summary: `تم قيد كشف المرتبات في الحسابات برقم مستند ${docNumber}`,
+            new_values: nextPayroll,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextPayroll, error: null };
+        }
+        case "accounting_pay_payroll_item": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!uid || (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_pay"))) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية صرف مرتبات الموظفين من الحسابات" } };
+          }
+          const accountId = String(params._account_id || "");
+          if (!accountId) return { data: null, error: { code: "P0001", message: "يجب اختيار الخزينة أو الحساب البنكي للصرف" } };
+          const method = String(params._payment_method || "");
+          if (!["cash", "instapay", "wallet", "bank_transfer", "card", "other"].includes(method)) {
+            return { data: null, error: { code: "P0001", message: "طريقة الدفع غير صالحة" } };
+          }
+          const itemId = String(params._item_id || "");
+          const iIdx = tables.hr_payroll_items.findIndex((it) => String(it.id) === itemId);
+          if (iIdx < 0) return { data: null, error: { code: "P0001", message: "بند راتب الموظف غير موجود" } };
+          const item = tables.hr_payroll_items[iIdx];
+          const pIdx = tables.hr_payrolls.findIndex((p) => String(p.id) === String(item.payroll_id));
+          if (pIdx < 0) return { data: null, error: { code: "P0001", message: "كشف المرتبات غير موجود" } };
+          const payroll = tables.hr_payrolls[pIdx];
+          if (!payroll.accounting_expense_id || !["registered", "partially_paid"].includes(String(payroll.accounting_status || ""))) {
+            return { data: null, error: { code: "P0001", message: "يجب ترحيل كشف المرتبات في الحسابات قبل تسجيل الصرف" } };
+          }
+          const expIdx = tables.accounting_expenses.findIndex((e) => String(e.id) === String(payroll.accounting_expense_id));
+          if (expIdx < 0 || tables.accounting_expenses[expIdx].status === "reversed") {
+            return { data: null, error: { code: "P0001", message: "قيد مصروف المرتبات غير متاح أو تم عكسه" } };
+          }
+          const exp = tables.accounting_expenses[expIdx];
+          const net = Number(item.net_salary || 0);
+          const alreadyPaid = Number(item.paid_amount || (item.payment_status === "paid" ? net : 0));
+          const remaining = Math.round(Math.max(net - alreadyPaid, 0) * 100) / 100;
+          const payAmt = Math.round((Number(params._amount) || 0) * 100) / 100;
+          if (remaining <= 0) return { data: null, error: { code: "P0001", message: "تم سداد صافي راتب هذا الموظف بالكامل مسبقاً" } };
+          if (payAmt <= 0 || payAmt > remaining + 0.001) {
+            return { data: null, error: { code: "P0001", message: `مبلغ الصرف يجب أن يكون أكبر من صفر ولا يتجاوز المتبقي (${remaining}) ج.م` } };
+          }
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "محاسب");
+          const nowIso = new Date().toISOString();
+          const payDate = String(params._payment_date || nowIso.slice(0, 10));
+          const payRef = String(params._payment_reference || "").trim() || null;
+          const payId = crypto.randomUUID();
+          tables.accounting_expense_payments.push({
+            id: payId,
+            expense_id: exp.id,
+            payment_date: payDate,
+            amount: payAmt,
+            payment_method: method,
+            account_id: accountId,
+            notes: `صرف راتب ${String(item.employee_name_snapshot)} (${String(item.employee_code_snapshot)}) - ${String(item.payroll_month)}${payRef ? ` - مرجع: ${payRef}` : ""}`,
+            status: "posted",
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+          });
+          tables.accounting_account_transactions.push({
+            id: crypto.randomUUID(),
+            account_id: accountId,
+            transaction_date: payDate,
+            direction: "out",
+            entry_type: "expense_payment",
+            amount: payAmt,
+            reference_table: "accounting_expense_payments",
+            reference_id: payId,
+            description: `${String(exp.doc_number)} - صرف راتب ${String(item.employee_name_snapshot)} (${String(item.payroll_month)})`,
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+          });
+          let voucherId: string | null = null;
+          if (params._issue_voucher) {
+            voucherId = crypto.randomUUID();
+            const voucherNo = `DIS-${payDate.replace(/-/g, "")}-${payId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+            tables.accounting_vouchers.push({
+              id: voucherId,
+              voucher_kind: "disbursement",
+              voucher_number: voucherNo,
+              voucher_date: payDate,
+              party_name: String(item.employee_name_snapshot),
+              amount: payAmt,
+              reason: `صرف راتب شهر ${String(item.payroll_month)} (${String(exp.doc_number)})`,
+              payment_method: method,
+              account_id: accountId,
+              affects_account: false,
+              expense_id: exp.id,
+              responsible_staff_id: uid,
+              responsible_staff_name: actorName,
+              notes: payRef,
+              status: "posted",
+              created_by: uid,
+              created_by_name: actorName,
+              created_at: nowIso,
+            });
+          }
+          const newExpPaid = Math.round(Math.min(Number(exp.paid_amount || 0) + payAmt, Number(exp.total_amount || 0)) * 100) / 100;
+          tables.accounting_expenses[expIdx] = {
+            ...exp,
+            paid_amount: newExpPaid,
+            payment_status: newExpPaid >= Number(exp.total_amount || 0) - 0.001 ? "paid" : "partial",
+            account_id: accountId,
+            payment_method: method,
+            updated_by: uid,
+            updated_by_name: actorName,
+            updated_at: nowIso,
+          };
+          const hrPm = ["cash", "bank_transfer", "instapay", "wallet"].includes(method) ? method : "bank_transfer";
+          const newItemPaid = Math.round(Math.min(alreadyPaid + payAmt, net) * 100) / 100;
+          const nextItem: Row = {
+            ...item,
+            paid_amount: newItemPaid,
+            payment_status: newItemPaid >= net - 0.001 ? "paid" : "partial",
+            payment_method: hrPm,
+            payment_date: payDate,
+            payment_reference: payRef || item.payment_reference || null,
+            paid_by_user_id: uid,
+            paid_by_name: actorName,
+            accounting_account_id: accountId,
+            accounting_expense_payment_id: payId,
+            accounting_voucher_id: voucherId || item.accounting_voucher_id || null,
+            updated_at: nowIso,
+          };
+          tables.hr_payroll_items[iIdx] = nextItem;
+          const allItems = tables.hr_payroll_items.filter((it) => String(it.payroll_id) === String(payroll.id));
+          const newPayrollPaid = Math.round(allItems.reduce((s, it) => s + Number(it.paid_amount || 0), 0) * 100) / 100;
+          const unpaidCount = allItems.filter((it) => it.payment_status !== "paid").length;
+          const nextAccStatus = unpaidCount === 0 ? "paid" : "partially_paid";
+          tables.hr_payrolls[pIdx] = {
+            ...payroll,
+            accounting_total_paid: newPayrollPaid,
+            accounting_status: nextAccStatus,
+            status: unpaidCount === 0 ? "paid" : payroll.status,
+            last_synced_at: nowIso,
+            updated_at: nowIso,
+          };
+          tables.hr_payroll_sync_events.push({
+            id: crypto.randomUUID(),
+            payroll_id: payroll.id,
+            batch_number: payroll.batch_number || null,
+            direction: "accounting_to_hr",
+            event_type: unpaidCount === 0 ? "SALARY_FULLY_PAID" : "SALARY_PARTIALLY_PAID",
+            from_status: String(payroll.accounting_status || "registered"),
+            to_status: nextAccStatus,
+            reason: payRef,
+            actor_user_id: uid,
+            actor_name: actorName,
+            payload: {
+              employee_id: item.employee_id,
+              employee_name: item.employee_name_snapshot,
+              paid_now: payAmt,
+              item_paid_total: newItemPaid,
+              payroll_paid_total: newPayrollPaid,
+            },
+            created_at: nowIso,
+          });
+          tables.clinic_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            module: "accounting",
+            action: "PAYROLL_PAYMENT_POSTED",
+            entity_type: "accounting_expense_payment",
+            entity_id: payId,
+            summary: `صرف ${payAmt} ج.م من راتب ${String(item.employee_name_snapshot)} (${String(exp.doc_number)})`,
+            new_values: nextItem,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextItem, error: null };
+        }
+        case "accounting_disburse_hr_advance": {
+          const uid = getActiveMockSession()?.user?.id || "";
+          const isAdmin = tables.user_roles.some((r) => r.user_id === uid && r.role === "admin");
+          if (!uid || (!isAdmin && !checkMockPermission(uid, "accounting", "accounting_payroll_pay"))) {
+            return { data: null, error: { code: "42501", message: "ليس لديك صلاحية صرف سلف الموظفين من الحسابات" } };
+          }
+          const accountId = String(params._account_id || "");
+          if (!accountId) return { data: null, error: { code: "P0001", message: "يجب اختيار الخزينة أو الحساب البنكي لصرف السلفة" } };
+          const method = String(params._payment_method || "");
+          if (!["cash", "instapay", "wallet", "bank_transfer", "card", "other"].includes(method)) {
+            return { data: null, error: { code: "P0001", message: "طريقة الدفع غير صالحة" } };
+          }
+          const advId = String(params._advance_id || "");
+          const aIdx = tables.hr_advances.findIndex((a) => String(a.id) === advId);
+          if (aIdx < 0) return { data: null, error: { code: "P0001", message: "طلب السلفة غير موجود" } };
+          const adv = tables.hr_advances[aIdx];
+          if (adv.approval_status !== "approved") {
+            return { data: null, error: { code: "P0001", message: "يجب اعتماد السلفة من الموارد البشرية قبل صرفها مالياً" } };
+          }
+          if (adv.disbursement_status === "disbursed" || adv.accounting_expense_id) {
+            return { data: null, error: { code: "P0001", message: "تم صرف هذه السلفة مالياً مسبقاً" } };
+          }
+          const empName = String(tables.hr_employees.find((e) => String(e.id) === String(adv.employee_id))?.full_name || "موظف");
+          const actorName = String(tables.profiles.find((p) => p.user_id === uid)?.name || "محاسب");
+          const cat = tables.accounting_categories.find((c) => c.kind === "expense" && c.code === "exp_salaries");
+          const nowIso = new Date().toISOString();
+          const dDate = String(params._disbursement_date || nowIso.slice(0, 10));
+          const docNumber = `ADV-${String(adv.request_number || advId.slice(0, 6))}`;
+          const amt = Number(adv.approved_amount || 0);
+          const expId = crypto.randomUUID();
+          const payId = crypto.randomUUID();
+          tables.accounting_expenses.push({
+            id: expId,
+            doc_number: docNumber,
+            expense_date: dDate,
+            category_id: cat?.id || null,
+            category_name: cat?.name_ar || "رواتب وأجور",
+            description: `صرف سلفة موظف: ${empName} (${String(adv.request_number)})`,
+            total_amount: amt,
+            paid_amount: amt,
+            payment_status: "paid",
+            payment_method: method,
+            account_id: accountId,
+            beneficiary: empName,
+            invoice_number: adv.request_number || null,
+            responsible_staff_id: uid,
+            responsible_staff_name: actorName,
+            approval_status: "approved",
+            approved_by: uid,
+            approved_by_name: actorName,
+            approved_at: nowIso,
+            notes: String(params._notes || "").trim() || null,
+            attachments: [],
+            status: "posted",
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+            updated_at: nowIso,
+          });
+          tables.accounting_expense_payments.push({
+            id: payId,
+            expense_id: expId,
+            payment_date: dDate,
+            amount: amt,
+            payment_method: method,
+            account_id: accountId,
+            notes: `صرف سلفة ${String(adv.request_number)} للموظف ${empName}`,
+            status: "posted",
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+          });
+          tables.accounting_account_transactions.push({
+            id: crypto.randomUUID(),
+            account_id: accountId,
+            transaction_date: dDate,
+            direction: "out",
+            entry_type: "expense_payment",
+            amount: amt,
+            reference_table: "accounting_expense_payments",
+            reference_id: payId,
+            description: `${docNumber} - صرف سلفة ${empName}`,
+            created_by: uid,
+            created_by_name: actorName,
+            created_at: nowIso,
+          });
+          const nextAdv: Row = {
+            ...adv,
+            disbursement_status: "disbursed",
+            disbursement_date: dDate,
+            accounting_expense_id: expId,
+            accounting_account_id: accountId,
+            disbursed_by_user_id: uid,
+            disbursed_by_name: actorName,
+            disbursed_at: nowIso,
+            updated_by_staff_id: uid,
+            updated_by_name: actorName,
+            updated_at: nowIso,
+          };
+          tables.hr_advances[aIdx] = nextAdv;
+          tables.clinic_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            module: "accounting",
+            action: "HR_ADVANCE_DISBURSED",
+            entity_type: "hr_advances",
+            entity_id: advId,
+            summary: `صرف سلفة ${String(adv.request_number)} للموظف ${empName} بقيمة ${amt} ج.م`,
+            new_values: nextAdv,
+            created_at: nowIso,
+          });
+          tables.hr_audit_logs.push({
+            id: crypto.randomUUID(),
+            actor_user_id: uid,
+            actor_name: actorName,
+            action: "ADVANCE_DISBURSED_BY_ACCOUNTING",
+            entity_type: "hr_advances",
+            entity_id: advId,
+            summary: `تم صرف السلفة ${String(adv.request_number)} فعلياً من قسم الحسابات`,
+            new_values: nextAdv,
+            created_at: nowIso,
+          });
+          persistMockTables();
+          return { data: nextAdv, error: null };
+        }
         case "backup_export": {
           const exportedTables: Record<string, Row[]> = {};
           for (const [tableName, rows] of Object.entries(tables)) {
@@ -5322,6 +7219,12 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             if (bucketId === "marketing-assets") {
               const uid = getActiveMockSession()?.user?.id || "";
               if (!uid || !checkMockPermission(uid, "marketing", "marketing_manage_creatives")) {
+                return { data: null, error: { message: "Permission denied" } };
+              }
+            }
+            if (bucketId === "hr-documents") {
+              const uid = getActiveMockSession()?.user?.id || "";
+              if (!uid || !checkMockPermission(uid, "hr", "hr_manage_employees")) {
                 return { data: null, error: { message: "Permission denied" } };
               }
             }

@@ -556,12 +556,16 @@ const mapFollowupRow = (r: Record<string, unknown>): EmrFollowup => ({
   encounterId: String(r.encounter_id || ''),
   patientId: String(r.patient_id || ''),
   operationId: r.operation_id ? String(r.operation_id) : undefined,
+  doctorName: r.doctor_name ? String(r.doctor_name) : undefined,
   scheduledDate: String(r.scheduled_date || ''),
   followupType: (r.followup_type as EmrFollowup['followupType']) || 'routine',
   isPostoperative: Boolean(r.is_postoperative),
   status: (r.status as EmrFollowup['status']) || 'scheduled',
   reason: r.reason ? String(r.reason) : undefined,
   notes: r.notes ? String(r.notes) : undefined,
+  reminderSent: Boolean(r.reminder_sent),
+  reminderSentAt: r.reminder_sent_at ? String(r.reminder_sent_at) : undefined,
+  reminderType: r.reminder_type ? String(r.reminder_type) : undefined,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
   createdAt: String(r.created_at || ''),
 });
@@ -2384,6 +2388,7 @@ export async function createEmrFollowup(
     encounterId: string;
     patientId: string;
     operationId?: string;
+    doctorName?: string;
     scheduledDate: string;
     followupType: EmrFollowup['followupType'];
     isPostoperative: boolean;
@@ -2400,12 +2405,14 @@ export async function createEmrFollowup(
       encounter_id: input.encounterId,
       patient_id: input.patientId,
       operation_id: input.operationId || null,
+      doctor_name: input.doctorName?.trim() || null,
       scheduled_date: input.scheduledDate,
       followup_type: input.followupType,
       is_postoperative: input.isPostoperative,
       status: 'scheduled',
       reason: input.reason?.trim() || null,
       notes: input.notes?.trim() || null,
+      reminder_sent: false,
       created_by_name: actor.name || 'طبيب',
     } as any)
     .select()
@@ -2449,6 +2456,68 @@ export async function updateEmrFollowupStatus(
     newValues: { status },
   });
   return mapFollowupRow(data as unknown as Record<string, unknown>);
+}
+
+export async function deleteEmrFollowup(followup: EmrFollowup, actor: StaffActor): Promise<void> {
+  const { error } = await supabase
+    .from('emr_followups' as any)
+    .delete()
+    .eq('id', followup.id);
+  if (error) {
+    if (error.code === '42501') {
+      throw new Error('ليس لديك صلاحية حذف سجل المتابعة المجدولة');
+    }
+    throw new Error(error.message || 'تعذر حذف سجل المتابعة');
+  }
+  await recordEmrAudit({
+    patientId: followup.patientId,
+    medicalRecordId: followup.medicalRecordId,
+    encounterId: followup.encounterId,
+    actor,
+    actionType: 'FOLLOWUP_DELETED',
+    entityType: 'emr_followup',
+    entityId: followup.id,
+    previousValues: {
+      scheduledDate: followup.scheduledDate,
+      followupType: followup.followupType,
+      status: followup.status,
+      reason: followup.reason,
+    },
+  });
+}
+
+export async function markEmrFollowupReminderSent(
+  followupId: string,
+  reminderType: 'sms' | 'whatsapp' = 'whatsapp',
+): Promise<void> {
+  const cleanId = String(followupId || '').trim();
+  if (!cleanId) return;
+  const { error } = await (supabase as any).rpc('mark_emr_followup_reminder_sent', {
+    _followup_id: cleanId,
+    _reminder_type: reminderType,
+  });
+  if (error) {
+    const errMsg = String(error.message || '');
+    const isMissingRpc =
+      error.code === '42883' ||
+      error.code === 'PGRST202' ||
+      /mark_emr_followup_reminder_sent|could not find the function/i.test(errMsg);
+    if (isMissingRpc) {
+      const { error: updErr } = await supabase
+        .from('emr_followups' as any)
+        .update({
+          reminder_sent: true,
+          reminder_sent_at: new Date().toISOString(),
+          reminder_type: reminderType,
+        } as any)
+        .eq('id', cleanId);
+      if (updErr) {
+        console.error('Follow-up reminder update failed:', updErr);
+      }
+      return;
+    }
+    console.error('Follow-up reminder RPC failed:', error);
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -60,6 +60,15 @@ export const ENCOUNTER_TYPE_LABELS: Record<string, string> = {
   emergency: 'طوارئ عيون',
 };
 
+export const FOLLOWUP_TYPE_LABELS: Record<string, string> = {
+  routine: 'متابعة روتينية',
+  postop: 'متابعة ما بعد العملية',
+  glaucoma: 'متابعة ضغط العين',
+  retina: 'متابعة الشبكية',
+  refraction: 'مراجعة نظارة',
+  other: 'متابعة أخرى',
+};
+
 export const LATERALITY_LABELS: Record<string, string> = {
   OD: 'العين اليمنى (OD)',
   OS: 'العين اليسرى (OS)',

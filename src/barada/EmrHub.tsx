@@ -238,6 +238,17 @@ export function EmrHub({
     void loadData(false);
   }, [loadData]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleRefresh = () => {
+      void loadData(false);
+    };
+    window.addEventListener('barada-realtime-refresh', handleRefresh);
+    return () => {
+      window.removeEventListener('barada-realtime-refresh', handleRefresh);
+    };
+  }, [loadData]);
+
   // Resolve incoming deep link from Bookings / Operations / Patient Modal
   useEffect(() => {
     if (!initialContext) return;
