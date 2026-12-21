@@ -32,6 +32,13 @@ const MAX_TRANSIENT_RETRIES = 2;
 let cachedContext: { text: string; at: number } | null = null;
 
 const clean = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+export const cleanSecret = (v: unknown) => {
+  const s = clean(v).replace(/^\uFEFF/, "");
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+};
 const list = (v: unknown) => (Array.isArray(v) ? v.map(clean).filter(Boolean) : []);
 
 export function extractGroundingSources(chunks: unknown): GroundingSource[] {
@@ -230,7 +237,7 @@ async function callGemini(apiKey: string, system: string, turns: ChatTurn[]): Pr
   // Optional Cloudflare AI Gateway in front of Google (…/google-ai-studio); direct calls from
   // Workers to Google can stall.
   const baseUrl = clean(process.env["GEMINI_BASE_URL"]).replace(/\/+$/, "");
-  const gatewayToken = clean(process.env["CF_AIG_TOKEN"]);
+  const gatewayToken = cleanSecret(process.env["CF_AIG_TOKEN"]);
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -330,7 +337,7 @@ export async function generateClinicReply(message: string, language: string, his
   const turns: ChatTurn[] = [...history, { role: "user", text: message }];
   while (turns.length && turns[0].role !== "user") turns.shift();
 
-  const geminiKey = clean(process.env["GEMINI_API_KEY"]);
+  const geminiKey = cleanSecret(process.env["GEMINI_API_KEY"]);
   console.log(`ai-chat: provider=${geminiKey ? "gemini" : "lovable-gateway"} context=${clinicContext.length} chars`);
   return geminiKey ? callGemini(geminiKey, system, turns) : callLovableGateway(system, turns);
 }

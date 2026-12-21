@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSystemPrompt,
+  cleanSecret,
   DEFAULT_GEMINI_MODEL,
   extractGroundingSources,
   resolveGeminiModel,
@@ -49,5 +50,13 @@ describe("ai chat helpers", () => {
       { uri: "https://example.com/eye-care", title: "Eye Care Guide" },
       { uri: "http://clinic.example.org/info", title: "http://clinic.example.org/info" },
     ]);
+  });
+
+  it("strips whitespace, BOM, and accidental surrounding quotes from secret values", () => {
+    expect(cleanSecret('  "AIzaSyTest123"  ')).toBe("AIzaSyTest123");
+    expect(cleanSecret("  'AIzaSyTest456' \n")).toBe("AIzaSyTest456");
+    expect(cleanSecret("\uFEFFAIzaSyTest789")).toBe("AIzaSyTest789");
+    expect(cleanSecret("   ")).toBe("");
+    expect(cleanSecret(undefined)).toBe("");
   });
 });
