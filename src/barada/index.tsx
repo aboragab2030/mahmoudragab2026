@@ -3662,6 +3662,17 @@ const handlePrint = (title: string, contentHtml: string) => {
                     cardClass={cardClass}
                     inputClass={inputClass}
                     onRefresh={handleRefreshAll}
+                    currentUser={currentUser}
+                    onNavigate={(section) => {
+                      setActiveTab(section);
+                      if (section === 'contact-logs' && contactLogs.length === 0) fetchContactLogs();
+                      if (section === 'emr') setEmrTargetContext(null);
+                    }}
+                    servicesCount={services.length}
+                    heroImagesCount={heroImages.length}
+                    staffCount={users.length}
+                    contractingCompaniesCount={contractingList.length}
+                    complaintsFallback={complaints}
                   />
                 )}
                 {activeTab === 'doctors' && (

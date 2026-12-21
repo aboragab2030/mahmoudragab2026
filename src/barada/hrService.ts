@@ -2743,6 +2743,506 @@ export async function generatePayrollDraft(params: {
   return mapPayroll(payrollData as Row);
 }
 
+export async function recalculatePayrollDraftFromAttendance(params: {
+  payroll: HrPayrollRecord;
+  bundle: HrBundle;
+  actor: StaffActor;
+}): Promise<HrPayrollRecord> {
+  if (params.payroll.status !== 'draft') {
+    throw new Error('يمكن إعادة احتساب مسودة كشف المرتبات فقط قبل الاعتماد أو القفل');
+  }
+  if (params.payroll.accountingExpenseId) {
+    throw new Error('لا يمكن إعادة احتساب كشف مرتبات تم ترحيله في الحسابات');
+  }
+  const existingItems = params.bundle.payrollItems.filter((it) => it.payrollId === params.payroll.id);
+  if (existingItems.length === 0) return params.payroll;
+
+  let totalGross = 0;
+  let totalDeductions = 0;
+  let totalNet = 0;
+
+  for (const prevItem of existingItems) {
+    const emp = params.bundle.employees.find((e) => e.id === prevItem.employeeId);
+    if (!emp) {
+      totalGross = round2(totalGross + prevItem.grossSalary);
+      totalDeductions = round2(totalDeductions + prevItem.totalDeductions);
+      totalNet = round2(totalNet + prevItem.netSalary);
+      continue;
+    }
+
+    const structure = selectSalaryStructureForPayrollMonth(
+      params.bundle.salaryStructures,
+      emp.id,
+      params.payroll.payrollMonth,
+    );
+
+    const recomputed = computeEmployeePayrollDraftItem({
+      employee: emp,
+      salaryStructure: structure,
+      payrollMonth: params.payroll.payrollMonth,
+      attendance: params.bundle.attendance,
+      holidays: params.bundle.holidays,
+      settings: params.bundle.settings,
+      deductions: params.bundle.deductions,
+      bonuses: params.bundle.bonuses,
+      advances: params.bundle.advances,
+      advanceInstallments: params.bundle.advanceInstallments,
+    });
+
+    const manualAdj = round2(num(prevItem.manualAdjustment));
+    const netSalary = round2(recomputed.grossSalary - recomputed.totalDeductions + manualAdj);
+
+    await supabase
+      .from('hr_payroll_items' as any)
+      .update({
+        basic_salary: recomputed.basicSalary,
+        fixed_allowances: recomputed.fixedAllowances,
+        variable_allowances: recomputed.variableAllowances,
+        overtime_hours: recomputed.overtimeHours,
+        overtime_amount: recomputed.overtimeAmount,
+        bonuses_amount: recomputed.bonusesAmount,
+        gross_salary: recomputed.grossSalary,
+        absence_deduction: recomputed.absenceDeduction,
+        late_deduction: recomputed.lateDeduction,
+        penalties_amount: recomputed.penaltiesAmount,
+        advance_deduction: recomputed.advanceDeduction,
+        other_deductions: recomputed.otherDeductions,
+        total_deductions: recomputed.totalDeductions,
+        net_salary: netSalary,
+        attendance_days: recomputed.attendanceDays,
+        absent_days: recomputed.absentDays,
+        late_minutes: recomputed.lateMinutes,
+        early_departure_minutes: recomputed.earlyDepartureMinutes,
+        payment_method: recomputed.paymentMethod,
+        applied_advance_ids: recomputed.appliedAdvanceIds,
+        applied_deduction_ids: recomputed.appliedDeductionIds,
+        applied_bonus_ids: recomputed.appliedBonusIds,
+        component_breakdown: recomputed.componentBreakdown || {},
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', prevItem.id);
+
+    totalGross = round2(totalGross + recomputed.grossSalary);
+    totalDeductions = round2(totalDeductions + recomputed.totalDeductions);
+    totalNet = round2(totalNet + netSalary);
+  }
+
+  const { data: updatedPayroll, error: updErr } = await supabase
+    .from('hr_payrolls' as any)
+    .update({
+      total_gross: totalGross,
+      total_deductions: totalDeductions,
+      total_net: totalNet,
+      updated_at: new Date().toISOString(),
+    } as any)
+    .eq('id', params.payroll.id)
+    .select('*')
+    .single();
+  if (updErr || !updatedPayroll) {
+    throw new Error(updErr?.message || 'تعذر تحديث إجماليات مسودة كشف المرتبات');
+  }
+
+  await recordHrAudit({
+    actor: params.actor,
+    action: 'PAYROLL_DRAFT_RECALCULATED',
+    entityType: 'hr_payrolls',
+    entityId: params.payroll.id,
+    summary: `إعادة احتساب مسودة كشف مرتبات ${params.payroll.payrollMonth} من الحضور والبصمة وهياكل المرتبات (صافي ${totalNet} ج.م)`,
+  });
+
+  return mapPayroll(updatedPayroll as Row);
+}
+
+/**
+ * Automatically adopts a single employee's latest applicable salary structure
+ * into every draft, unposted payroll containing that employee.
+ * Approved, locked, paid, or accounting-registered payrolls are never altered.
+ */
+export async function recalculatePayrollDraftsForEmployee(params: {
+  employeeId: string;
+  bundle: HrBundle;
+  effectiveDate?: string;
+  actor: StaffActor;
+}): Promise<{ updatedPayrolls: HrPayrollRecord[]; skippedLockedMonths: string[] }> {
+  const emp = params.bundle.employees.find((e) => e.id === params.employeeId);
+  if (!emp) return { updatedPayrolls: [], skippedLockedMonths: [] };
+
+  const effectiveMonth = params.effectiveDate ? params.effectiveDate.slice(0, 7) : '';
+  const updatedPayrolls: HrPayrollRecord[] = [];
+  const skippedLockedMonths: string[] = [];
+
+  for (const payroll of params.bundle.payrolls) {
+    const existingItem = params.bundle.payrollItems.find(
+      (it) => it.payrollId === payroll.id && it.employeeId === emp.id,
+    );
+    if (!existingItem) continue;
+
+    const isLockedOrPosted = payroll.status !== 'draft' || Boolean(payroll.accountingExpenseId);
+    if (isLockedOrPosted) {
+      if (!effectiveMonth || payroll.payrollMonth >= effectiveMonth) {
+        if (!skippedLockedMonths.includes(payroll.payrollMonth)) {
+          skippedLockedMonths.push(payroll.payrollMonth);
+        }
+      }
+      continue;
+    }
+
+    const structure = selectSalaryStructureForPayrollMonth(
+      params.bundle.salaryStructures,
+      emp.id,
+      payroll.payrollMonth,
+    );
+
+    const recomputed = computeEmployeePayrollDraftItem({
+      employee: emp,
+      salaryStructure: structure,
+      payrollMonth: payroll.payrollMonth,
+      attendance: params.bundle.attendance,
+      holidays: params.bundle.holidays,
+      settings: params.bundle.settings,
+      deductions: params.bundle.deductions,
+      bonuses: params.bundle.bonuses,
+      advances: params.bundle.advances,
+      advanceInstallments: params.bundle.advanceInstallments,
+    });
+
+    const manualAdj = round2(num(existingItem.manualAdjustment));
+    const netSalary = round2(recomputed.grossSalary - recomputed.totalDeductions + manualAdj);
+
+    const { error: itemErr } = await supabase
+      .from('hr_payroll_items' as any)
+      .update({
+        basic_salary: recomputed.basicSalary,
+        fixed_allowances: recomputed.fixedAllowances,
+        variable_allowances: recomputed.variableAllowances,
+        overtime_hours: recomputed.overtimeHours,
+        overtime_amount: recomputed.overtimeAmount,
+        bonuses_amount: recomputed.bonusesAmount,
+        gross_salary: recomputed.grossSalary,
+        absence_deduction: recomputed.absenceDeduction,
+        late_deduction: recomputed.lateDeduction,
+        penalties_amount: recomputed.penaltiesAmount,
+        advance_deduction: recomputed.advanceDeduction,
+        other_deductions: recomputed.otherDeductions,
+        total_deductions: recomputed.totalDeductions,
+        net_salary: netSalary,
+        attendance_days: recomputed.attendanceDays,
+        absent_days: recomputed.absentDays,
+        late_minutes: recomputed.lateMinutes,
+        early_departure_minutes: recomputed.earlyDepartureMinutes,
+        payment_method: recomputed.paymentMethod,
+        applied_advance_ids: recomputed.appliedAdvanceIds,
+        applied_deduction_ids: recomputed.appliedDeductionIds,
+        applied_bonus_ids: recomputed.appliedBonusIds,
+        component_breakdown: recomputed.componentBreakdown || {},
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', existingItem.id);
+    if (itemErr) throw new Error(itemErr.message || 'تعذر تحديث بند الموظف في مسودة كشف المرتبات');
+
+    const { data: allItems } = await supabase
+      .from('hr_payroll_items' as any)
+      .select('gross_salary,total_deductions,net_salary')
+      .eq('payroll_id', payroll.id);
+
+    const rows = Array.isArray(allItems) ? allItems : [];
+    const totalGross = round2(rows.reduce((s, r: any) => s + num(r.gross_salary), 0));
+    const totalDeductions = round2(rows.reduce((s, r: any) => s + num(r.total_deductions), 0));
+    const totalNet = round2(rows.reduce((s, r: any) => s + num(r.net_salary), 0));
+
+    const { data: updPayroll, error: pErr } = await supabase
+      .from('hr_payrolls' as any)
+      .update({
+        employees_count: rows.length,
+        total_gross: totalGross,
+        total_deductions: totalDeductions,
+        total_net: totalNet,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', payroll.id)
+      .select('*')
+      .single();
+    if (pErr || !updPayroll) {
+      throw new Error(pErr?.message || 'تعذر تحديث إجماليات مسودة كشف المرتبات');
+    }
+
+    await recordHrAudit({
+      actor: params.actor,
+      action: 'PAYROLL_ITEM_SYNCED_FROM_SALARY_STRUCTURE',
+      entityType: 'hr_payroll_items',
+      entityId: existingItem.id,
+      summary: `اعتماد هيكل راتب ${emp.fullName} في مسودة كشف مرتبات ${payroll.payrollMonth} (صافي ${netSalary} ج.م)`,
+    });
+
+    updatedPayrolls.push(mapPayroll(updPayroll as Row));
+  }
+
+  return { updatedPayrolls, skippedLockedMonths };
+}
+
+export async function updatePayrollItemDraft(params: {
+  item: HrPayrollItemRecord;
+  payroll: HrPayrollRecord;
+  basicSalary?: number;
+  fixedAllowances?: number;
+  variableAllowances?: number;
+  overtimeAmount?: number;
+  bonusesAmount?: number;
+  absenceDeduction?: number;
+  lateDeduction?: number;
+  penaltiesAmount?: number;
+  advanceDeduction?: number;
+  otherDeductions?: number;
+  manualAdjustment: number;
+  manualAdjustmentNote?: string;
+  actor: StaffActor;
+}): Promise<HrPayrollItemRecord> {
+  if (params.payroll.status !== 'draft') {
+    throw new Error('لا يمكن تعديل بنود كشف مرتبات معتمد أو مقفل');
+  }
+  if (params.payroll.accountingExpenseId) {
+    throw new Error('لا يمكن تعديل بنود كشف مرتبات تم ترحيله في الحسابات');
+  }
+
+  const basicSalary = round2(Math.max(num(params.basicSalary ?? params.item.basicSalary), 0));
+  const fixedAllowances = round2(Math.max(num(params.fixedAllowances ?? params.item.fixedAllowances), 0));
+  const variableAllowances = round2(Math.max(num(params.variableAllowances ?? params.item.variableAllowances), 0));
+  const overtimeAmount = round2(Math.max(num(params.overtimeAmount ?? params.item.overtimeAmount), 0));
+  const bonusesAmount = round2(Math.max(num(params.bonusesAmount ?? params.item.bonusesAmount), 0));
+
+  const absenceDeduction = round2(Math.max(num(params.absenceDeduction ?? params.item.absenceDeduction), 0));
+  const lateDeduction = round2(Math.max(num(params.lateDeduction ?? params.item.lateDeduction), 0));
+  const penaltiesAmount = round2(Math.max(num(params.penaltiesAmount ?? params.item.penaltiesAmount), 0));
+  const advanceDeduction = round2(Math.max(num(params.advanceDeduction ?? params.item.advanceDeduction), 0));
+  const otherDeductions = round2(Math.max(num(params.otherDeductions ?? params.item.otherDeductions), 0));
+
+  const grossSalary = round2(basicSalary + fixedAllowances + variableAllowances + overtimeAmount + bonusesAmount);
+  const totalDeductions = round2(absenceDeduction + lateDeduction + penaltiesAmount + advanceDeduction + otherDeductions);
+  const adj = round2(num(params.manualAdjustment));
+  const netSalary = round2(grossSalary - totalDeductions + adj);
+
+  const nextBreakdown = {
+    ...(params.item.componentBreakdown || {}),
+    editedManually: true,
+  };
+
+  const { data: updatedRow, error } = await supabase
+    .from('hr_payroll_items' as any)
+    .update({
+      basic_salary: basicSalary,
+      fixed_allowances: fixedAllowances,
+      variable_allowances: variableAllowances,
+      overtime_amount: overtimeAmount,
+      bonuses_amount: bonusesAmount,
+      gross_salary: grossSalary,
+      absence_deduction: absenceDeduction,
+      late_deduction: lateDeduction,
+      penalties_amount: penaltiesAmount,
+      advance_deduction: advanceDeduction,
+      other_deductions: otherDeductions,
+      total_deductions: totalDeductions,
+      manual_adjustment: adj,
+      manual_adjustment_note: (params.manualAdjustmentNote || '').trim() || null,
+      net_salary: netSalary,
+      component_breakdown: nextBreakdown,
+      updated_at: new Date().toISOString(),
+    } as any)
+    .eq('id', params.item.id)
+    .select('*')
+    .single();
+  if (error || !updatedRow) throw new Error(error?.message || 'تعذر تعديل بند المرتب');
+
+  const { data: allItems } = await supabase
+    .from('hr_payroll_items' as any)
+    .select('gross_salary,total_deductions,net_salary')
+    .eq('payroll_id', params.payroll.id);
+  if (Array.isArray(allItems)) {
+    const tGross = round2(allItems.reduce((s, r: any) => s + num(r.gross_salary), 0));
+    const tDed = round2(allItems.reduce((s, r: any) => s + num(r.total_deductions), 0));
+    const tNet = round2(allItems.reduce((s, r: any) => s + num(r.net_salary), 0));
+    await supabase
+      .from('hr_payrolls' as any)
+      .update({
+        employees_count: allItems.length,
+        total_gross: tGross,
+        total_deductions: tDed,
+        total_net: tNet,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', params.payroll.id);
+  }
+
+  await recordHrAudit({
+    actor: params.actor,
+    action: 'PAYROLL_ITEM_EDITED',
+    entityType: 'hr_payroll_items',
+    entityId: params.item.id,
+    summary: `تعديل بند مرتب ${params.item.employeeNameSnapshot} (صافي ${netSalary} ج.م، تسوية ${adj} ج.م)`,
+  });
+
+  return mapPayrollItem(updatedRow as Row);
+}
+
+export async function deletePayrollItemDraft(params: {
+  item: HrPayrollItemRecord;
+  payroll: HrPayrollRecord;
+  actor: StaffActor;
+}): Promise<void> {
+  if (params.payroll.status !== 'draft') {
+    throw new Error('لا يمكن حذف بنود من كشف مرتبات معتمد أو مقفل');
+  }
+  if (params.payroll.accountingExpenseId) {
+    throw new Error('لا يمكن حذف بنود من كشف مرتبات تم ترحيله في الحسابات');
+  }
+  if (params.item.paymentStatus === 'paid' || params.item.paymentStatus === 'partial') {
+    throw new Error('لا يمكن حذف بند راتب تم صرفه كلياً أو جزئياً');
+  }
+
+  await supabase
+    .from('hr_deductions' as any)
+    .update({ payroll_item_id: null } as any)
+    .eq('payroll_item_id', params.item.id);
+  await supabase
+    .from('hr_bonuses' as any)
+    .update({ payroll_item_id: null } as any)
+    .eq('payroll_item_id', params.item.id);
+
+  const { error } = await supabase
+    .from('hr_payroll_items' as any)
+    .delete()
+    .eq('id', params.item.id);
+  if (error) throw new Error(error.message || 'تعذر حذف بند الموظف من كشف المرتبات');
+
+  const { data: allItems } = await supabase
+    .from('hr_payroll_items' as any)
+    .select('gross_salary,total_deductions,net_salary')
+    .eq('payroll_id', params.payroll.id);
+  if (Array.isArray(allItems)) {
+    const tGross = round2(allItems.reduce((s, r: any) => s + num(r.gross_salary), 0));
+    const tDed = round2(allItems.reduce((s, r: any) => s + num(r.total_deductions), 0));
+    const tNet = round2(allItems.reduce((s, r: any) => s + num(r.net_salary), 0));
+    await supabase
+      .from('hr_payrolls' as any)
+      .update({
+        employees_count: allItems.length,
+        total_gross: tGross,
+        total_deductions: tDed,
+        total_net: tNet,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', params.payroll.id);
+  }
+
+  await recordHrAudit({
+    actor: params.actor,
+    action: 'PAYROLL_ITEM_DELETED',
+    entityType: 'hr_payroll_items',
+    entityId: params.item.id,
+    summary: `حذف بند مرتب ${params.item.employeeNameSnapshot} من مسودة كشف مرتبات ${params.payroll.payrollMonth}`,
+  });
+}
+
+/**
+ * Deletes an employee payroll item from a payroll regardless of payment or payroll status
+ * (unpaid, partial, paid, draft, approved, locked, or registered).
+ * Safely unlinks deductions/bonuses, restores advance installments, recomputes payroll totals,
+ * and logs an audit entry with the previous payment state.
+ */
+export async function deleteHrPayrollItem(params: {
+  item: HrPayrollItemRecord;
+  payroll: HrPayrollRecord;
+  actor: StaffActor;
+}): Promise<void> {
+  await supabase
+    .from('hr_deductions' as any)
+    .update({ payroll_item_id: null } as any)
+    .eq('payroll_item_id', params.item.id);
+  await supabase
+    .from('hr_bonuses' as any)
+    .update({ payroll_item_id: null } as any)
+    .eq('payroll_item_id', params.item.id);
+
+  const { data: installments } = await supabase
+    .from('hr_advance_installments' as any)
+    .select('id,advance_id,deducted_amount')
+    .eq('payroll_item_id', params.item.id);
+
+  if (Array.isArray(installments)) {
+    for (const inst of installments as any[]) {
+      const { data: advRow } = await supabase
+        .from('hr_advances' as any)
+        .select('remaining_balance')
+        .eq('id', inst.advance_id)
+        .single();
+      if (advRow) {
+        const restored = round2(num((advRow as any).remaining_balance) + num(inst.deducted_amount));
+        await supabase
+          .from('hr_advances' as any)
+          .update({
+            remaining_balance: restored,
+            advance_status: 'active',
+            updated_at: new Date().toISOString(),
+          } as any)
+          .eq('id', inst.advance_id);
+      }
+      await supabase
+        .from('hr_advance_installments' as any)
+        .delete()
+        .eq('id', inst.id);
+    }
+  }
+
+  const { error } = await supabase
+    .from('hr_payroll_items' as any)
+    .delete()
+    .eq('id', params.item.id);
+  if (error) throw new Error(error.message || 'تعذر حذف بند الموظف من كشف المرتبات');
+
+  const { data: allItems } = await supabase
+    .from('hr_payroll_items' as any)
+    .select('gross_salary,total_deductions,net_salary,paid_amount,payment_status')
+    .eq('payroll_id', params.payroll.id);
+  if (Array.isArray(allItems)) {
+    const tGross = round2(allItems.reduce((s, r: any) => s + num(r.gross_salary), 0));
+    const tDed = round2(allItems.reduce((s, r: any) => s + num(r.total_deductions), 0));
+    const tNet = round2(allItems.reduce((s, r: any) => s + num(r.net_salary), 0));
+    const tPaid = round2(
+      allItems.reduce(
+        (s, r: any) =>
+          s + (r.paid_amount != null ? num(r.paid_amount) : r.payment_status === 'paid' ? num(r.net_salary) : 0),
+        0,
+      ),
+    );
+    await supabase
+      .from('hr_payrolls' as any)
+      .update({
+        employees_count: allItems.length,
+        total_gross: tGross,
+        total_deductions: tDed,
+        total_net: tNet,
+        accounting_total_paid: tPaid,
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq('id', params.payroll.id);
+  }
+
+  await recordHrAudit({
+    actor: params.actor,
+    action: 'PAYROLL_ITEM_DELETED',
+    entityType: 'hr_payroll_items',
+    entityId: params.item.id,
+    summary: `حذف بند مرتب ${params.item.employeeNameSnapshot} من كشف مرتبات ${params.payroll.payrollMonth} (حالة الصرف: ${params.item.paymentStatus === 'paid' ? 'تم الصرف' : params.item.paymentStatus === 'partial' ? 'جزئي' : 'غير مصروف'})`,
+    previousValues: {
+      payroll_id: params.payroll.id,
+      payroll_status: params.payroll.status,
+      payment_status: params.item.paymentStatus,
+      paid_amount: params.item.paidAmount ?? 0,
+      net_salary: params.item.netSalary,
+      accounting_expense_id: params.payroll.accountingExpenseId || null,
+    },
+  });
+}
+
 export async function updatePayrollItemDraftAdjustment(params: {
   item: HrPayrollItemRecord;
   payroll: HrPayrollRecord;

@@ -1221,6 +1221,13 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
               },
               { label: 'إجمالي رصيد الخزائن', val: fmtMoney(dashboardMetrics.cashboxBalance), icon: Wallet, color: 'text-[#087F8C] bg-[#087F8C]/10 border-[#087F8C]/20' },
               {
+                label: 'المتبقي في الخزنة الرئيسية',
+                val: fmtMoney(dashboardMetrics.mainCashboxBalance),
+                hint: dashboardMetrics.mainCashboxName || 'لا توجد خزينة نشطة',
+                icon: Wallet,
+                color: dashboardMetrics.mainCashboxBalance >= 0 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-red-700 bg-red-50 border-red-200',
+              },
+              {
                 label: 'إجمالي أرصدة البنوك',
                 val: canViewSensitive ? fmtMoney(dashboardMetrics.bankBalance) : 'مقيد الصلاحية',
                 icon: Building2,
@@ -1245,6 +1252,9 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
                     </span>
                   </div>
                   <div className="text-lg font-black text-[#172B3A] fv-num">{kpi.val}</div>
+                  {'hint' in kpi && kpi.hint && (
+                    <div className="text-[11px] font-bold text-[#718394] mt-1">{kpi.hint}</div>
+                  )}
                 </div>
               );
             })}
@@ -2499,6 +2509,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
       {subTab === 'payroll' && canViewPayrollTab && bundle && (
         <AccountingPayrollTab
           currentUser={currentUser}
+          currentUserUuid={currentUserUuid}
           payrollBundle={payrollBundle}
           accounts={bundle.accounts}
           accountBalances={payrollAccountBalances}

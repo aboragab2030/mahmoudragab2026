@@ -18,20 +18,26 @@ import {
   accountingReviewPayroll,
   createHrAdvanceRequest,
   deleteHrPayroll,
+  deleteHrPayrollItem,
+  deletePayrollItemDraft,
   generatePayrollDraft,
   hasAnyAccountingPayrollPermission,
   importBiometricCsvText,
   loadAccountingPayrollBundle,
   loadHrBundle,
+  recalculatePayrollDraftFromAttendance,
+  recalculatePayrollDraftsForEmployee,
   reviewHrAdvance,
   reviewHrBonus,
   reviewHrDeduction,
   saveHrBonus,
   saveHrDeduction,
   saveHrEmployee,
+  saveHrSalaryStructure,
   saveHrSettings,
   submitPayrollToAccounting,
   syncBiometricTransactionsToAttendance,
+  updatePayrollItemDraft,
 } from '@/barada/hrService';
 
 const ADMIN_USER = {
@@ -604,5 +610,525 @@ describe('HR <-> Existing Accounting Unified Payroll Integration', () => {
       expect(refreshBtn).not.toBeDisabled();
       expect(screen.getAllByText(/2026-08/).length).toBeGreaterThan(0);
     });
+    const batchSelect = screen.getByDisplayValue(/شهر 2026-/) as HTMLSelectElement;
+    fireEvent.change(batchSelect, { target: { value: draft.id } });
+    const deleteBatchBtns = await screen.findAllByRole('button', { name: 'حذف كشف مرتبات 2026-08' });
+    expect(deleteBatchBtns.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(deleteBatchBtns[deleteBatchBtns.length - 1]);
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد حذف كشف المرتبات')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+  });
+
+  it('recalculates draft payroll overtime & late deductions while preserving manualAdjustment and shows them in salary history', async () => {
+    const initialBundle = await loadHrBundle(ADMIN_USER);
+    await saveHrSettings(
+      {
+        ...initialBundle.settings,
+        defaultShiftStart: '09:00',
+        defaultShiftEnd: '17:00',
+        lateGraceMinutes: 0,
+        overtimeMultiplier: 1.5,
+      },
+      ADMIN_ACTOR,
+    );
+
+    const emp = await saveHrEmployee(
+      {
+        employeeCode: 'EMP-9301',
+        fullName: 'محمود سامي',
+        mobileNumber: '01099887766',
+        gender: 'ذكر',
+        jobTitle: 'أخصائي',
+        department: 'التمريض',
+        employmentStartDate: '2026-01-01',
+        contractType: 'full_time',
+        employmentStatus: 'active',
+        isActive: true,
+        biometricCode: 'BIO-9301',
+        basicSalary: 7200, // hourlyRate = 30, overtimeRate = 45, lateHourRate fallback = 30
+        fixedAllowances: 600,
+        variableAllowances: 0,
+        paymentMethod: 'cash',
+      },
+      [],
+      ADMIN_ACTOR,
+      true,
+    );
+
+    const b1 = await loadHrBundle(ADMIN_USER);
+    await importBiometricCsvText({
+      rawText: [
+        'biometric_code,timestamp,punch_type',
+        'BIO-9301,2026-09-01 10:00:00,check_in', // 60m late -> 30
+        'BIO-9301,2026-09-01 19:00:00,check_out', // 120m OT -> 90
+      ].join('\n'),
+      fileName: 'sep_p1.csv',
+      deviceCode: 'ZK-REC',
+      employees: b1.employees,
+      existingTransactions: b1.biometricTransactions,
+      existingAttendance: b1.attendance,
+      settings: b1.settings,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b2 = await loadHrBundle(ADMIN_USER);
+    await syncBiometricTransactionsToAttendance({
+      month: '2026-09',
+      employees: b2.employees,
+      transactions: b2.biometricTransactions,
+      existingAttendance: b2.attendance,
+      settings: b2.settings,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b3 = await loadHrBundle(ADMIN_USER);
+    const draft = await generatePayrollDraft({
+      payrollMonth: '2026-09',
+      bundle: b3,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b4 = await loadHrBundle(ADMIN_USER);
+    const item1 = b4.payrollItems.find((it) => it.payrollId === draft.id && it.employeeId === emp.id)!;
+    expect(item1.overtimeAmount).toBe(90);
+    expect(item1.lateDeduction).toBe(30);
+
+    // Apply a manual adjustment on the draft item and ensure recalculation preserves it
+    await supabase
+      .from('hr_payroll_items' as any)
+      .update({ manual_adjustment: 200 } as any)
+      .eq('id', item1.id);
+
+    // Import second day with 60m OT (+45) and 30m late (+15)
+    const b5 = await loadHrBundle(ADMIN_USER);
+    await importBiometricCsvText({
+      rawText: [
+        'biometric_code,timestamp,punch_type',
+        'BIO-9301,2026-09-02 09:30:00,check_in', // 30m late -> 15
+        'BIO-9301,2026-09-02 18:00:00,check_out', // 60m OT -> 45
+      ].join('\n'),
+      fileName: 'sep_p2.csv',
+      deviceCode: 'ZK-REC',
+      employees: b5.employees,
+      existingTransactions: b5.biometricTransactions,
+      existingAttendance: b5.attendance,
+      settings: b5.settings,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b6 = await loadHrBundle(ADMIN_USER);
+    await syncBiometricTransactionsToAttendance({
+      month: '2026-09',
+      employees: b6.employees,
+      transactions: b6.biometricTransactions,
+      existingAttendance: b6.attendance,
+      settings: b6.settings,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b7 = await loadHrBundle(ADMIN_USER);
+    const updatedDraft = await recalculatePayrollDraftFromAttendance({
+      payroll: b7.payrolls.find((p) => p.id === draft.id)!,
+      bundle: b7,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b8 = await loadHrBundle(ADMIN_USER);
+    const item2 = b8.payrollItems.find((it) => it.payrollId === draft.id && it.employeeId === emp.id)!;
+    expect(item2.overtimeHours).toBe(3);
+    expect(item2.overtimeAmount).toBe(135);
+    expect(item2.lateMinutes).toBe(90);
+    expect(item2.lateDeduction).toBe(45);
+    expect(item2.manualAdjustment).toBe(200);
+    expect(item2.grossSalary).toBe(7200 + 600 + 135);
+    expect(item2.netSalary).toBe(item2.grossSalary - item2.totalDeductions + 200);
+    const expectedDraftTotalNet = b8.payrollItems
+      .filter((it) => it.payrollId === draft.id)
+      .reduce((s, it) => s + Number(it.netSalary || 0), 0);
+    expect(updatedDraft.totalNet).toBe(expectedDraftTotalNet);
+
+    // UI check: salary history table shows overtime, late deduction, and effective net salary columns
+    render(
+      <HrHub
+        currentUser={ADMIN_USER}
+        currentUserUuid={ADMIN_ACTOR.userId}
+        locations={[]}
+        staffMembers={[]}
+        cardClass="card"
+        inputClass="input"
+        onPrintReport={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /مفردات المرتب/ }));
+    const monthInput = await screen.findByLabelText('شهر احتساب الحضور والبصمة');
+    const empSelect = screen.getByDisplayValue(/\(EMP-/) as HTMLSelectElement;
+    fireEvent.change(empSelect, { target: { value: emp.id } });
+    fireEvent.change(monthInput, { target: { value: '2026-09' } });
+
+    await waitFor(() => {
+      const historyHeading = screen.getByText('السجل التاريخي لهياكل المرتبات للموظف');
+      expect(historyHeading).toBeInTheDocument();
+      const historyTable = historyHeading.closest('.card')?.querySelector('table');
+      expect(historyTable).toBeTruthy();
+      const headerText = historyTable?.querySelector('thead')?.textContent || '';
+      expect(headerText).toContain('الساعات الإضافية');
+      expect(headerText).toContain('خصم التأخير');
+      expect(headerText).toContain('الصافي الفعلي');
+    });
+  });
+
+  it('auto-syncs new salary structures into draft payrolls, supports payroll item edit/delete, and prints salary history', async () => {
+    const emp = await saveHrEmployee(
+      {
+        employeeCode: 'EMP-9401',
+        fullName: 'ياسر عبد الرحمن',
+        mobileNumber: '01012345678',
+        gender: 'ذكر',
+        jobTitle: 'محاسب',
+        department: 'الإدارة',
+        employmentStartDate: '2026-01-01',
+        contractType: 'full_time',
+        employmentStatus: 'active',
+        isActive: true,
+        basicSalary: 5000,
+        fixedAllowances: 500,
+        variableAllowances: 0,
+        paymentMethod: 'cash',
+      },
+      [],
+      ADMIN_ACTOR,
+      true,
+    );
+
+    const b0 = await loadHrBundle(ADMIN_USER);
+    const draft = await generatePayrollDraft({
+      payrollMonth: '2026-10',
+      bundle: b0,
+      actor: ADMIN_ACTOR,
+    });
+
+    // 1. Save a new salary structure and sync it into draft payrolls
+    await saveHrSalaryStructure({
+      employee: emp,
+      effectiveDate: '2026-10-01',
+      basicSalary: 6500,
+      fixedAllowances: 800,
+      transportationAllowance: 200,
+      housingAllowance: 0,
+      incentiveAllowance: 0,
+      variableAllowances: 0,
+      otherAllowances: [],
+      fixedDeductions: 100,
+      absenceDayRate: 0,
+      lateHourRate: 0,
+      overtimeHourRate: 0,
+      otherDeductions: [],
+      paymentMethod: 'cash',
+      changeReason: 'ترقية سنوية',
+      actor: ADMIN_ACTOR,
+    });
+
+    const b1 = await loadHrBundle(ADMIN_USER);
+    const syncRes = await recalculatePayrollDraftsForEmployee({
+      employeeId: emp.id,
+      bundle: b1,
+      effectiveDate: '2026-10-01',
+      actor: ADMIN_ACTOR,
+    });
+    expect(syncRes.updatedPayrolls.some((p) => p.id === draft.id)).toBe(true);
+
+    const b2 = await loadHrBundle(ADMIN_USER);
+    const syncedItem = b2.payrollItems.find((it) => it.payrollId === draft.id && it.employeeId === emp.id)!;
+    expect(syncedItem.basicSalary).toBe(6500);
+    expect(syncedItem.fixedAllowances).toBe(1000);
+    expect(syncedItem.otherDeductions).toBe(100);
+    expect(syncedItem.netSalary).toBe(7400);
+
+    // 2. Edit a draft payroll item directly
+    const edited = await updatePayrollItemDraft({
+      item: syncedItem,
+      payroll: b2.payrolls.find((p) => p.id === draft.id)!,
+      basicSalary: 7000,
+      fixedAllowances: 1000,
+      variableAllowances: 0,
+      overtimeAmount: 250,
+      bonusesAmount: 150,
+      absenceDeduction: 0,
+      lateDeduction: 50,
+      penaltiesAmount: 0,
+      advanceDeduction: 0,
+      otherDeductions: 100,
+      manualAdjustment: 100,
+      manualAdjustmentNote: 'تعديل إداري',
+      actor: ADMIN_ACTOR,
+    });
+    expect(edited.grossSalary).toBe(8400);
+    expect(edited.totalDeductions).toBe(150);
+    expect(edited.netSalary).toBe(8350);
+
+    // 3. UI: print button for salary history calls onPrintReport with structured HTML
+    const onPrintReport = vi.fn();
+    render(
+      <HrHub
+        currentUser={ADMIN_USER}
+        currentUserUuid={ADMIN_ACTOR.userId}
+        locations={[]}
+        staffMembers={[]}
+        cardClass="card"
+        inputClass="input"
+        onPrintReport={onPrintReport}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /مفردات المرتب/ }));
+    const empSelect = await screen.findByDisplayValue(/\(EMP-/);
+    fireEvent.change(empSelect, { target: { value: emp.id } });
+
+    const printHistoryBtn = await screen.findByRole('button', { name: /طباعة السجل التاريخي/ });
+    fireEvent.click(printHistoryBtn);
+    expect(onPrintReport).toHaveBeenCalledTimes(1);
+    expect(onPrintReport.mock.calls[0][0]).toContain('السجل التاريخي لهيكل المرتبات');
+    expect(onPrintReport.mock.calls[0][1]).toContain('ترقية سنوية');
+    expect(onPrintReport.mock.calls[0][1]).toContain('الساعات الإضافية');
+    expect(onPrintReport.mock.calls[0][1]).toContain('خصم التأخير');
+    expect(onPrintReport.mock.calls[0][1]).toContain('الصافي الفعلي');
+
+    // 4. Delete single item from draft payroll and confirm totals/count update
+    const b3 = await loadHrBundle(ADMIN_USER);
+    const prevCount = b3.payrollItems.filter((it) => it.payrollId === draft.id).length;
+    await deletePayrollItemDraft({
+      item: edited,
+      payroll: b3.payrolls.find((p) => p.id === draft.id)!,
+      actor: ADMIN_ACTOR,
+    });
+    const b4 = await loadHrBundle(ADMIN_USER);
+    expect(b4.payrollItems.filter((it) => it.payrollId === draft.id).length).toBe(prevCount - 1);
+    expect(b4.payrolls.find((p) => p.id === draft.id)?.employeesCount).toBe(prevCount - 1);
+  });
+
+  it('shows delete button next to both paid and unpaid employee rows and deletes paid items with full cleanup', async () => {
+    const empPaid = await saveHrEmployee(
+      {
+        employeeCode: 'EMP-9501',
+        fullName: 'طارق السيد',
+        mobileNumber: '01055551111',
+        gender: 'ذكر',
+        jobTitle: 'أخصائي تمريض',
+        department: 'التمريض',
+        employmentStartDate: '2026-01-01',
+        contractType: 'full_time',
+        employmentStatus: 'active',
+        isActive: true,
+        basicSalary: 6000,
+        fixedAllowances: 0,
+        variableAllowances: 0,
+        paymentMethod: 'cash',
+      },
+      [],
+      ADMIN_ACTOR,
+      true,
+    );
+
+    const empUnpaid = await saveHrEmployee(
+      {
+        employeeCode: 'EMP-9502',
+        fullName: 'ندى فؤاد',
+        mobileNumber: '01055552222',
+        gender: 'أنثى',
+        jobTitle: 'منسقة استقبال',
+        department: 'الاستقبال',
+        employmentStartDate: '2026-01-01',
+        contractType: 'full_time',
+        employmentStatus: 'active',
+        isActive: true,
+        basicSalary: 4000,
+        fixedAllowances: 0,
+        variableAllowances: 0,
+        paymentMethod: 'cash',
+      },
+      [empPaid],
+      ADMIN_ACTOR,
+      true,
+    );
+
+    const bonus = await saveHrBonus({
+      employeeId: empPaid.id,
+      bonusDate: '2026-11-05',
+      bonusCategory: 'مكافأة أداء',
+      reason: 'التزام ممتاز',
+      amount: 300,
+      payrollMonth: '2026-11',
+      actor: ADMIN_ACTOR,
+    });
+    await reviewHrBonus(bonus.id, 'approved');
+
+    const ded = await saveHrDeduction({
+      employeeId: empPaid.id,
+      deductionDate: '2026-11-06',
+      deductionCategory: 'administrative_penalty',
+      reason: 'تأخير إداري',
+      amount: 100,
+      payrollMonth: '2026-11',
+      actor: ADMIN_ACTOR,
+    });
+    await reviewHrDeduction(ded.id, 'approved');
+
+    const adv = await createHrAdvanceRequest({
+      employee: empPaid,
+      requestedAmount: 500,
+      reason: 'سلفة شخصية',
+      repaymentMethod: 'full_next_payroll',
+      installmentsCount: 1,
+      deductionStartMonth: '2026-11',
+      existingAdvances: (await loadHrBundle(ADMIN_USER)).advances,
+      actor: ADMIN_ACTOR,
+    });
+    await reviewHrAdvance({
+      advanceId: adv.id,
+      decision: 'approved',
+      approvedAmount: 500,
+    });
+
+    const b0 = await loadHrBundle(ADMIN_USER);
+    const payroll = await generatePayrollDraft({
+      payrollMonth: '2026-11',
+      bundle: b0,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b1 = await loadHrBundle(ADMIN_USER);
+    const paidItemRaw = b1.payrollItems.find((it) => it.payrollId === payroll.id && it.employeeId === empPaid.id)!;
+    const unpaidItemRaw = b1.payrollItems.find((it) => it.payrollId === payroll.id && it.employeeId === empUnpaid.id)!;
+
+    // Link bonus, deduction, and advance installment directly to simulate a finalized & paid payroll item
+    await supabase.from('hr_bonuses' as any).update({ payroll_item_id: paidItemRaw.id } as any).eq('id', bonus.id);
+    await supabase.from('hr_deductions' as any).update({ payroll_item_id: paidItemRaw.id } as any).eq('id', ded.id);
+    await supabase.from('hr_advances' as any).update({ remaining_balance: 0, advance_status: 'settled' } as any).eq('id', adv.id);
+    await supabase.from('hr_advance_installments' as any).insert([
+      {
+        advance_id: adv.id,
+        employee_id: empPaid.id,
+        payroll_id: payroll.id,
+        payroll_item_id: paidItemRaw.id,
+        payroll_month: '2026-11',
+        deducted_amount: 500,
+        deduction_date: '2026-11-30',
+      },
+    ] as any);
+
+    // Mark payroll registered/approved and mark empPaid as paid while empUnpaid remains unpaid
+    await supabase
+      .from('hr_payrolls' as any)
+      .update({
+        status: 'approved',
+        accounting_status: 'registered',
+        accounting_expense_id: 'exp-test-9501',
+        accounting_total_paid: paidItemRaw.netSalary,
+      } as any)
+      .eq('id', payroll.id);
+    await supabase
+      .from('hr_payroll_items' as any)
+      .update({
+        payment_status: 'paid',
+        paid_amount: paidItemRaw.netSalary,
+      } as any)
+      .eq('id', paidItemRaw.id);
+
+    // 1. UI check in HrHub: delete button appears next to both paid and unpaid rows
+    render(
+      <HrHub
+        currentUser={ADMIN_USER}
+        currentUserUuid={ADMIN_ACTOR.userId}
+        locations={[]}
+        staffMembers={[]}
+        cardClass="card"
+        inputClass="input"
+        onPrintReport={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /كشف المرتبات/ }));
+    const deletePaidHrBtn = await screen.findByRole('button', { name: `حذف بند مرتب ${empPaid.fullName}` });
+    const deleteUnpaidHrBtn = await screen.findByRole('button', { name: `حذف بند مرتب ${empUnpaid.fullName}` });
+    expect(deletePaidHrBtn).toBeInTheDocument();
+    expect(deleteUnpaidHrBtn).toBeInTheDocument();
+
+    fireEvent.click(deletePaidHrBtn);
+    await waitFor(() => {
+      expect(screen.getByText('تأكيد حذف الموظف من كشف المرتبات')).toBeInTheDocument();
+      expect(screen.getAllByText(/تم الصرف/).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByText(/تنبيه: هذا البند سبق صرفه/)).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+
+    // 2. UI check in AccountingPayrollTab: delete button appears next to both paid and unpaid rows
+    render(
+      <AccountingHub
+        currentUser={ADMIN_USER}
+        currentUserUuid={ADMIN_ACTOR.userId}
+        rawBookings={[]}
+        doctors={[]}
+        services={[]}
+        contractingList={[]}
+        staffMembers={[]}
+        cardClass="card"
+        inputClass="input"
+        onPrint={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'مرتبات الموظفين' }));
+    const batchSelect = await screen.findByDisplayValue(/شهر 2026-/);
+    fireEvent.change(batchSelect, { target: { value: payroll.id } });
+
+    const deletePaidAccBtns = await screen.findAllByRole('button', { name: `حذف بند مرتب ${empPaid.fullName}` });
+    const deleteUnpaidAccBtns = await screen.findAllByRole('button', { name: `حذف بند مرتب ${empUnpaid.fullName}` });
+    expect(deletePaidAccBtns.length).toBeGreaterThanOrEqual(2);
+    expect(deleteUnpaidAccBtns.length).toBeGreaterThanOrEqual(2);
+
+    // 3. Backend check: deleteHrPayrollItem removes paid item, unlinks bonus/deduction, restores advance, recomputes totals, logs audit
+    const b2 = await loadHrBundle(ADMIN_USER);
+    const currentPayroll = b2.payrolls.find((p) => p.id === payroll.id)!;
+    const currentPaidItem = b2.payrollItems.find((it) => it.id === paidItemRaw.id)!;
+    const prevCount = b2.payrollItems.filter((it) => it.payrollId === payroll.id).length;
+
+    await deleteHrPayrollItem({
+      item: currentPaidItem,
+      payroll: currentPayroll,
+      actor: ADMIN_ACTOR,
+    });
+
+    const b3 = await loadHrBundle(ADMIN_USER);
+    expect(b3.payrollItems.some((it) => it.id === paidItemRaw.id)).toBe(false);
+    expect(b3.payrollItems.some((it) => it.id === unpaidItemRaw.id)).toBe(true);
+
+    const updatedPayroll = b3.payrolls.find((p) => p.id === payroll.id)!;
+    expect(updatedPayroll.employeesCount).toBe(prevCount - 1);
+    expect(updatedPayroll.accountingTotalPaid).toBe(0);
+    expect(updatedPayroll.totalNet).toBe(
+      b3.payrollItems
+        .filter((it) => it.payrollId === payroll.id)
+        .reduce((s, it) => s + Number(it.netSalary || 0), 0),
+    );
+
+    const updatedBonus = b3.bonuses.find((x) => x.id === bonus.id)!;
+    const updatedDed = b3.deductions.find((x) => x.id === ded.id)!;
+    expect(updatedBonus.payrollItemId).toBeFalsy();
+    expect(updatedDed.payrollItemId).toBeFalsy();
+
+    const restoredAdv = b3.advances.find((x) => x.id === adv.id)!;
+    expect(restoredAdv.remainingBalance).toBe(500);
+    expect(restoredAdv.advanceStatus).toBe('active');
+    expect(b3.advanceInstallments.some((x) => x.payrollItemId === paidItemRaw.id)).toBe(false);
+
+    const auditEntry = b3.auditLogs.find(
+      (log) => log.action === 'PAYROLL_ITEM_DELETED' && log.entityId === paidItemRaw.id,
+    );
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry?.summary).toContain('تم الصرف');
   });
 });
+

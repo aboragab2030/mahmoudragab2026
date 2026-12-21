@@ -1206,9 +1206,19 @@ export function computeAccountingDashboardMetrics(params: {
   const periodExpenseTotal = periodExpenses.reduce((s, e) => s + e.totalAmount, 0);
   const netOperatingProfit = periodRevenueTotal - periodExpenseTotal;
 
-  const cashboxBalance = bundle.accounts
-    .filter((a) => a.accountType === 'cashbox' && a.isActive)
-    .reduce((s, a) => s + computeAccountBalance(a, bundle.transactions), 0);
+  const activeCashboxes = bundle.accounts.filter((a) => a.accountType === 'cashbox' && a.isActive);
+  const cashboxBalance = activeCashboxes.reduce(
+    (s, a) => s + computeAccountBalance(a, bundle.transactions),
+    0,
+  );
+  const mainCashbox =
+    activeCashboxes.find((a) => /رئيس/i.test(a.name)) ||
+    activeCashboxes[0] ||
+    null;
+  const mainCashboxBalance = mainCashbox
+    ? computeAccountBalance(mainCashbox, bundle.transactions)
+    : 0;
+  const mainCashboxName = mainCashbox ? mainCashbox.name : '';
 
   const bankBalance = bundle.accounts
     .filter((a) => a.accountType === 'bank' && a.isActive)
@@ -1248,6 +1258,8 @@ export function computeAccountingDashboardMetrics(params: {
     periodExpenseTotal,
     netOperatingProfit,
     cashboxBalance,
+    mainCashboxBalance,
+    mainCashboxName,
     bankBalance,
     uncollectedBookingReceivables,
     unpaidExpensePayables,

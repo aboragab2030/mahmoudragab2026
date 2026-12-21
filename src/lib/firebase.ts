@@ -7,16 +7,34 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   query,
   serverTimestamp,
   setDoc,
   where,
+  type Firestore,
 } from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function initFirestoreDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initFirestoreDb();
 
 export enum OperationType {
   CREATE = "create",
@@ -75,12 +93,18 @@ let connectionTested = false;
 
 export async function testConnection(): Promise<void> {
   if (typeof window === "undefined" || connectionTested) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   connectionTested = true;
   try {
     await getDocFromServer(doc(db, "test", "connection"));
   } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { code?: unknown }).code || "")
+        : "";
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes("the client is offline") || code === "unavailable") {
+      console.warn("Firestore backend is temporarily unavailable; operating offline until reconnected.");
     }
   }
 }

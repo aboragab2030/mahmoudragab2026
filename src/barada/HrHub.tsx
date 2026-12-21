@@ -70,6 +70,7 @@ import {
   deleteHrBonus,
   deleteHrHoliday,
   deleteHrPayroll,
+  deleteHrPayrollItem,
   deleteHrSalaryStructure,
   exportRowsToCsv,
   exportRowsToExcel,
@@ -78,6 +79,8 @@ import {
   getHrDocumentSignedUrl,
   importBiometricCsvText,
   loadHrBundle,
+  recalculatePayrollDraftFromAttendance,
+  recalculatePayrollDraftsForEmployee,
   recordCheckIn,
   recordCheckOut,
   recordPayrollItemPayment,
@@ -96,7 +99,7 @@ import {
   syncBiometricTransactionsToAttendance,
   toggleHrEmployeeArchiveOrActive,
   transitionPayrollStatus,
-  updatePayrollItemDraftAdjustment,
+  updatePayrollItemDraft,
   uploadHrEmployeeDocument,
   type HrEmployeeInput,
 } from './hrService';
@@ -832,8 +835,20 @@ export const HrHub: React.FC<HrHubProps> = ({
         settings: bundle.settings,
         actor,
       });
+      const freshBundle = await loadHrBundle(currentUser);
+      const draftPayrollsToRefresh = freshBundle.payrolls.filter(
+        (p) =>
+          p.status === 'draft' &&
+          !p.accountingExpenseId &&
+          (!opts?.month || p.payrollMonth === opts.month),
+      );
+      let refreshedCount = 0;
+      for (const dp of draftPayrollsToRefresh) {
+        await recalculatePayrollDraftFromAttendance({ payroll: dp, bundle: freshBundle, actor });
+        refreshedCount++;
+      }
       toast.success(
-        `تمت مزامنة الحضور والبصمة: ${res.syncedAttendanceRecords} يوم بصمة، مطابقة ${res.matchedTransactions} حركة جديدة، إعادة احتساب ${res.recalculatedAttendanceRecords} سجل`,
+        `تمت مزامنة الحضور والبصمة: ${res.syncedAttendanceRecords} يوم بصمة، مطابقة ${res.matchedTransactions} حركة جديدة، إعادة احتساب ${res.recalculatedAttendanceRecords} سجل${refreshedCount > 0 ? ` • وتم تحديث ${refreshedCount} مسودة كشف مرتبات تلقائياً` : ''}`,
       );
       await loadAll();
     } catch (err) {
@@ -1211,6 +1226,24 @@ export const HrHub: React.FC<HrHubProps> = ({
     const monthPayrollItemsCount = monthPayroll
       ? bundle.payrollItems.filter((it) => it.payrollId === monthPayroll.id).length
       : 0;
+    const monthPayrollItem = monthPayroll
+      ? bundle.payrollItems.find((it) => it.payrollId === monthPayroll.id && it.employeeId === emp.id)
+      : undefined;
+    const formAllowancesTotal = round2(
+      Math.max(parseDecimalInput(salForm.fixedAllowances), 0) +
+        Math.max(parseDecimalInput(salForm.transportationAllowance), 0) +
+        Math.max(parseDecimalInput(salForm.housingAllowance), 0) +
+        Math.max(parseDecimalInput(salForm.incentiveAllowance), 0) +
+        Math.max(parseDecimalInput(salForm.variableAllowances), 0) +
+        salForm.otherAllowances.reduce((s, it) => s + Math.max(parseDecimalInput(it.amount), 0), 0),
+    );
+    const formFixedDeductionsTotal = round2(
+      Math.max(parseDecimalInput(salForm.fixedDeductions), 0) +
+        salForm.otherDeductions.reduce((s, it) => s + Math.max(parseDecimalInput(it.amount), 0), 0),
+    );
+    const estimatedEffectiveNet = round2(
+      basicSalary + formAllowancesTotal + overtimeAmount - formFixedDeductionsTotal - lateDeduction - absenceDeduction,
+    );
     return {
       summary,
       biometricDays,
@@ -1221,7 +1254,11 @@ export const HrHub: React.FC<HrHubProps> = ({
       overtimeAmount,
       lateDeduction,
       absenceDeduction,
+      formAllowancesTotal,
+      formFixedDeductionsTotal,
+      estimatedEffectiveNet,
       monthPayroll,
+      monthPayrollItem,
       monthPayrollItemsCount,
       isAutoLateRate: formLateRate <= 0,
       isAutoOvertimeRate: formOvRate <= 0,
@@ -1238,6 +1275,14 @@ export const HrHub: React.FC<HrHubProps> = ({
     bundle.payrolls,
     bundle.payrollItems,
     salForm.basicSalary,
+    salForm.fixedAllowances,
+    salForm.transportationAllowance,
+    salForm.housingAllowance,
+    salForm.incentiveAllowance,
+    salForm.variableAllowances,
+    salForm.otherAllowances,
+    salForm.fixedDeductions,
+    salForm.otherDeductions,
     salForm.overtimeHourRate,
     salForm.lateHourRate,
     salForm.absenceDayRate,
@@ -1276,7 +1321,22 @@ export const HrHub: React.FC<HrHubProps> = ({
         changeReason: salForm.changeReason,
         actor,
       });
-      toast.success(`تم حفظ مفردات المرتب للموظف ${emp.fullName}`);
+      const freshBundle = await loadHrBundle(currentUser);
+      const syncRes = await recalculatePayrollDraftsForEmployee({
+        employeeId: emp.id,
+        bundle: freshBundle,
+        effectiveDate: salForm.effectiveDate,
+        actor,
+      });
+      if (syncRes.updatedPayrolls.length > 0) {
+        const months = syncRes.updatedPayrolls.map((p) => p.payrollMonth).join('، ');
+        toast.success(`تم اعتماد هيكل الراتب الجديد لـ ${emp.fullName} وتحديث مسودة كشف المرتبات (${months})`);
+      } else {
+        toast.success(`تم حفظ مفردات المرتب للموظف ${emp.fullName}`);
+      }
+      if (syncRes.skippedLockedMonths.length > 0) {
+        toast.info(`لم يتم تعديل كشوف المرتبات المعتمدة/المرحلة للأشهر: ${syncRes.skippedLockedMonths.join('، ')}`);
+      }
       await loadAll();
       setSalRefreshNonce((n) => n + 1);
     } catch (err) {
@@ -1289,6 +1349,8 @@ export const HrHub: React.FC<HrHubProps> = ({
   const handleConfirmDeleteSalaryStructure = async () => {
     if (!deletingSalaryStructure) return;
     const emp = employeeById.get(deletingSalaryStructure.employeeId);
+    const affectedEmpId = deletingSalaryStructure.employeeId;
+    const affectedEffectiveDate = deletingSalaryStructure.effectiveDate;
     setBusy(true);
     try {
       await deleteHrSalaryStructure({
@@ -1297,7 +1359,19 @@ export const HrHub: React.FC<HrHubProps> = ({
         allStructures: bundle.salaryStructures,
         actor,
       });
-      toast.success('تم حذف سجل هيكل الراتب بنجاح');
+      const freshBundle = await loadHrBundle(currentUser);
+      const syncRes = await recalculatePayrollDraftsForEmployee({
+        employeeId: affectedEmpId,
+        bundle: freshBundle,
+        effectiveDate: affectedEffectiveDate,
+        actor,
+      });
+      if (syncRes.updatedPayrolls.length > 0) {
+        const months = syncRes.updatedPayrolls.map((p) => p.payrollMonth).join('، ');
+        toast.success(`تم حذف سجل هيكل الراتب وتحديث مسودة كشف المرتبات (${months})`);
+      } else {
+        toast.success('تم حذف سجل هيكل الراتب بنجاح');
+      }
       setDeletingSalaryStructure(null);
       await loadAll();
       setSalRefreshNonce((n) => n + 1);
@@ -1317,10 +1391,23 @@ export const HrHub: React.FC<HrHubProps> = ({
   const [reopenReasonInput, setReopenReasonInput] = useState('');
   const [showReopenBox, setShowReopenBox] = useState(false);
   const [adjustingItem, setAdjustingItem] = useState<HrPayrollItemRecord | null>(null);
+  const [deletingPayrollItem, setDeletingPayrollItem] = useState<HrPayrollItemRecord | null>(null);
   const [viewingPayrollItem, setViewingPayrollItem] = useState<HrPayrollItemRecord | null>(null);
   const [deletingPayroll, setDeletingPayroll] = useState<HrPayrollRecord | null>(null);
   const [adjValue, setAdjValue] = useState('0');
   const [adjNote, setAdjNote] = useState('');
+  const [editItemForm, setEditItemForm] = useState({
+    basicSalary: '0',
+    fixedAllowances: '0',
+    variableAllowances: '0',
+    overtimeAmount: '0',
+    bonusesAmount: '0',
+    absenceDeduction: '0',
+    lateDeduction: '0',
+    penaltiesAmount: '0',
+    advanceDeduction: '0',
+    otherDeductions: '0',
+  });
   const [payingItem, setPayingItem] = useState<HrPayrollItemRecord | null>(null);
   const [payDateInput, setPayDateInput] = useState(cairoTodayStr());
   const [payMethodInput, setPayMethodInput] = useState<HrPaymentMethod>('cash');
@@ -1354,6 +1441,9 @@ export const HrHub: React.FC<HrHubProps> = ({
       (selectedPayroll.status === 'draft'
         ? canManagePayroll || canApprovePayroll || currentUser?.role === 'admin'
         : canApprovePayroll || currentUser?.role === 'admin'),
+  );
+  const canDeleteAnyPayrollItem = Boolean(
+    canManagePayroll || canApprovePayroll || canPayPayroll || currentUser?.role === 'admin',
   );
   const selectedPayrollSyncEvents = useMemo(
     () =>
@@ -1397,6 +1487,25 @@ export const HrHub: React.FC<HrHubProps> = ({
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'تعذر إنشاء كشف المرتبات');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecalculatePayrollDraft = async () => {
+    if (!selectedPayroll || selectedPayroll.status !== 'draft') return;
+    setBusy(true);
+    try {
+      const freshBundle = await loadHrBundle(currentUser);
+      await recalculatePayrollDraftFromAttendance({
+        payroll: selectedPayroll,
+        bundle: freshBundle,
+        actor,
+      });
+      toast.success(`تمت إعادة احتساب مسودة كشف مرتبات ${selectedPayroll.payrollMonth} متضمنة الساعات الإضافية وخصم التأخيرات`);
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر إعادة احتساب مسودة كشف المرتبات');
     } finally {
       setBusy(false);
     }
@@ -1448,18 +1557,47 @@ export const HrHub: React.FC<HrHubProps> = ({
     if (!adjustingItem || !selectedPayroll) return;
     setBusy(true);
     try {
-      await updatePayrollItemDraftAdjustment({
+      await updatePayrollItemDraft({
         item: adjustingItem,
         payroll: selectedPayroll,
+        basicSalary: parseDecimalInput(editItemForm.basicSalary),
+        fixedAllowances: parseDecimalInput(editItemForm.fixedAllowances),
+        variableAllowances: parseDecimalInput(editItemForm.variableAllowances),
+        overtimeAmount: parseDecimalInput(editItemForm.overtimeAmount),
+        bonusesAmount: parseDecimalInput(editItemForm.bonusesAmount),
+        absenceDeduction: parseDecimalInput(editItemForm.absenceDeduction),
+        lateDeduction: parseDecimalInput(editItemForm.lateDeduction),
+        penaltiesAmount: parseDecimalInput(editItemForm.penaltiesAmount),
+        advanceDeduction: parseDecimalInput(editItemForm.advanceDeduction),
+        otherDeductions: parseDecimalInput(editItemForm.otherDeductions),
         manualAdjustment: Number(adjValue || 0),
         manualAdjustmentNote: adjNote,
         actor,
       });
-      toast.success('تم حفظ تسوية بند المرتب');
+      toast.success(`تم حفظ تعديل بند المرتب للموظف ${adjustingItem.employeeNameSnapshot}`);
       setAdjustingItem(null);
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'تعذر تعديل البند');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeletePayrollItem = async () => {
+    if (!deletingPayrollItem || !selectedPayroll) return;
+    setBusy(true);
+    try {
+      await deleteHrPayrollItem({
+        item: deletingPayrollItem,
+        payroll: selectedPayroll,
+        actor,
+      });
+      toast.success(`تم حذف بند ${deletingPayrollItem.employeeNameSnapshot} من كشف المرتبات`);
+      setDeletingPayrollItem(null);
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'تعذر حذف بند الموظف من الكشف');
     } finally {
       setBusy(false);
     }
@@ -3701,6 +3839,23 @@ export const HrHub: React.FC<HrHubProps> = ({
                       </div>
                     </div>
                   </div>
+                  <div className="p-2.5 rounded-lg bg-white border border-[#DFEAF0] flex flex-wrap items-center justify-between gap-2 text-[11px] fv-num">
+                    <span className="font-bold text-[#4A5F72]">
+                      الراتب الفعلي المتوقع ({salPreviewMonth}):{' '}
+                      <span className="text-[#172B3A]">{Math.max(parseDecimalInput(salForm.basicSalary), 0).toLocaleString('en-US')}</span> أساسي
+                      {' + '}<span className="text-emerald-700">{salAttendancePreview.formAllowancesTotal.toLocaleString('en-US')}</span> بدلات
+                      {' + '}<span className="text-emerald-700">{salAttendancePreview.overtimeAmount.toLocaleString('en-US')}</span> إضافي
+                      {' − '}<span className="text-red-600">{salAttendancePreview.formFixedDeductionsTotal.toLocaleString('en-US')}</span> استقطاعات
+                      {' − '}<span className="text-amber-700">{salAttendancePreview.lateDeduction.toLocaleString('en-US')}</span> تأخير
+                      {' − '}<span className="text-red-600">{salAttendancePreview.absenceDeduction.toLocaleString('en-US')}</span> غياب
+                      {' = '}<strong className="text-[#087F8C] text-xs">{salAttendancePreview.estimatedEffectiveNet.toLocaleString('en-US')} ج.م</strong>
+                    </span>
+                    {salAttendancePreview.monthPayrollItem && (
+                      <span className="text-[10px] font-bold text-[#087F8C]">
+                        المدرج بكشف المرتبات: صافي {salAttendancePreview.monthPayrollItem.netSalary.toLocaleString('en-US')} ج.م (إضافي {salAttendancePreview.monthPayrollItem.overtimeAmount.toLocaleString('en-US')} / تأخير {salAttendancePreview.monthPayrollItem.lateDeduction.toLocaleString('en-US')})
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -3716,7 +3871,100 @@ export const HrHub: React.FC<HrHubProps> = ({
           </div>
 
           <div className={cardClass}>
-            <h3 className="text-base font-black text-[#172B3A] mb-3">السجل التاريخي لهياكل المرتبات للموظف</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h3 className="text-base font-black text-[#172B3A]">السجل التاريخي لهياكل المرتبات للموظف</h3>
+                <span className="text-[11px] font-bold text-[#718394] fv-num">
+                  احتساب الإضافي والتأخير وفق حضور وبصمة شهر {salPreviewMonth}
+                </span>
+              </div>
+              {salEmpId && bundle.salaryStructures.some((s) => s.employeeId === salEmpId) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const emp = employeeById.get(salEmpId);
+                    const historyRows = bundle.salaryStructures.filter((s) => s.employeeId === salEmpId);
+                    const attSum = salAttendancePreview?.summary;
+                    const headers = [
+                      'تاريخ السريان',
+                      'الأساسي',
+                      'البدلات',
+                      'الساعات الإضافية',
+                      'خصم التأخير',
+                      'الاستقطاعات الثابتة',
+                      'خصم الغياب',
+                      'الصافي الفعلي',
+                      'سبب التعديل',
+                      'الحالة',
+                    ];
+                    const printableRows = historyRows.map((s) => {
+                      const customAllow = (s.otherAllowances || []).reduce((acc, it) => acc + Number(it.amount || 0), 0);
+                      const customDed = (s.otherDeductions || []).reduce((acc, it) => acc + Number(it.amount || 0), 0);
+                      const totalAllow = round2(
+                        s.fixedAllowances +
+                          s.transportationAllowance +
+                          s.housingAllowance +
+                          s.incentiveAllowance +
+                          s.variableAllowances +
+                          customAllow,
+                      );
+                      const totalDed = round2(s.fixedDeductions + customDed);
+                      const rowDaily = round2(s.basicSalary / 30);
+                      const rowHourly = round2(rowDaily / 8);
+                      const rowOvRate =
+                        Number(s.overtimeHourRate || 0) > 0
+                          ? round2(Number(s.overtimeHourRate))
+                          : round2(rowHourly * bundle.settings.overtimeMultiplier);
+                      const rowLateRate =
+                        Number(s.lateHourRate || 0) > 0 ? round2(Number(s.lateHourRate)) : rowHourly;
+                      const rowAbsRate =
+                        Number(s.absenceDayRate || 0) > 0 ? round2(Number(s.absenceDayRate)) : rowDaily;
+                      const rowOvAmt = attSum ? round2(attSum.overtimeHours * rowOvRate) : 0;
+                      const rowLateDed = attSum ? round2((attSum.totalLateMinutes / 60) * rowLateRate) : 0;
+                      const rowAbsDed = attSum
+                        ? round2(
+                            (attSum.excusedAbsenceDays * bundle.settings.absenceDeductionDays +
+                              attSum.unexcusedAbsenceDays * bundle.settings.unexcusedAbsenceMultiplier) *
+                              rowAbsRate,
+                          )
+                        : 0;
+                      const rowNet = round2(s.basicSalary + totalAllow + rowOvAmt - totalDed - rowLateDed - rowAbsDed);
+                      return [
+                        s.effectiveDate,
+                        `${s.basicSalary.toLocaleString('en-US')} ج.م`,
+                        `${totalAllow.toLocaleString('en-US')} ج.م`,
+                        `+${rowOvAmt.toLocaleString('en-US')} ج.م (${attSum?.overtimeHours ?? 0} س)`,
+                        `-${rowLateDed.toLocaleString('en-US')} ج.م (${attSum?.totalLateMinutes ?? 0} د)`,
+                        `${totalDed.toLocaleString('en-US')} ج.م`,
+                        `${rowAbsDed.toLocaleString('en-US')} ج.م`,
+                        `${rowNet.toLocaleString('en-US')} ج.م`,
+                        s.changeReason || '—',
+                        s.isCurrent ? 'حالي' : 'تاريخي',
+                      ];
+                    });
+                    const empName = emp?.fullName || 'الموظف';
+                    const empCode = emp?.employeeCode || '—';
+                    onPrintReport(
+                      `السجل التاريخي لهيكل المرتبات - ${empName}`,
+                      buildHrTablePrintHtml(
+                        `السجل التاريخي لهيكل المرتبات للموظف: ${empName}`,
+                        headers,
+                        printableRows,
+                        [
+                          { label: 'الموظف', value: empName },
+                          { label: 'الكود الوظيفي', value: empCode },
+                          { label: 'شهر الاحتساب', value: salPreviewMonth },
+                          { label: 'عدد السجلات', value: String(historyRows.length) },
+                        ],
+                      ),
+                    );
+                  }}
+                  className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] hover:bg-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer size={14} /> طباعة السجل التاريخي
+                </button>
+              )}
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
                 <thead className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
@@ -3724,7 +3972,10 @@ export const HrHub: React.FC<HrHubProps> = ({
                     <th className="p-2.5 font-bold">تاريخ السريان</th>
                     <th className="p-2.5 font-bold">الأساسي</th>
                     <th className="p-2.5 font-bold">البدلات</th>
+                    <th className="p-2.5 font-bold">الساعات الإضافية</th>
+                    <th className="p-2.5 font-bold">خصم التأخير</th>
                     <th className="p-2.5 font-bold">الاستقطاعات الثابتة</th>
+                    <th className="p-2.5 font-bold">الصافي الفعلي</th>
                     <th className="p-2.5 font-bold">سبب التعديل</th>
                     <th className="p-2.5 font-bold">الحالة</th>
                     {canManageSalaryComponents && <th className="p-2.5 font-bold text-center">إجراء</th>}
@@ -3743,12 +3994,58 @@ export const HrHub: React.FC<HrHubProps> = ({
                         customAllowancesTotal,
                     );
                     const totalStructureDed = round2(s.fixedDeductions + customDeductionsTotal);
+                    const rowDaily = round2(s.basicSalary / 30);
+                    const rowHourly = round2(rowDaily / 8);
+                    const rowOvRate =
+                      Number(s.overtimeHourRate || 0) > 0
+                        ? round2(Number(s.overtimeHourRate))
+                        : round2(rowHourly * bundle.settings.overtimeMultiplier);
+                    const rowLateRate =
+                      Number(s.lateHourRate || 0) > 0 ? round2(Number(s.lateHourRate)) : rowHourly;
+                    const rowAbsRate =
+                      Number(s.absenceDayRate || 0) > 0 ? round2(Number(s.absenceDayRate)) : rowDaily;
+                    const attSum = salAttendancePreview?.summary;
+                    const rowOvertimeAmount = attSum ? round2(attSum.overtimeHours * rowOvRate) : 0;
+                    const rowLateDeduction = attSum ? round2((attSum.totalLateMinutes / 60) * rowLateRate) : 0;
+                    const rowAbsenceDeduction = attSum
+                      ? round2(
+                          (attSum.excusedAbsenceDays * bundle.settings.absenceDeductionDays +
+                            attSum.unexcusedAbsenceDays * bundle.settings.unexcusedAbsenceMultiplier) *
+                            rowAbsRate,
+                        )
+                      : 0;
+                    const rowEffectiveNet = round2(
+                      s.basicSalary +
+                        totalAllowances +
+                        rowOvertimeAmount -
+                        totalStructureDed -
+                        rowLateDeduction -
+                        rowAbsenceDeduction,
+                    );
                     return (
                       <tr key={s.id}>
                         <td className="p-2.5 font-bold">{s.effectiveDate}</td>
                         <td className="p-2.5 font-black">{s.basicSalary.toLocaleString('en-US')} ج.م</td>
                         <td className="p-2.5 text-emerald-700">{totalAllowances.toLocaleString('en-US')} ج.م</td>
+                        <td className="p-2.5 text-emerald-700">
+                          <div>+{rowOvertimeAmount.toLocaleString('en-US')} ج.م</div>
+                          <div className="text-[10px] text-[#718394]">
+                            {attSum?.overtimeHours ?? 0} س × {rowOvRate.toLocaleString('en-US')}
+                          </div>
+                        </td>
+                        <td className="p-2.5 text-amber-700">
+                          <div>-{rowLateDeduction.toLocaleString('en-US')} ج.م</div>
+                          <div className="text-[10px] text-[#718394]">
+                            {attSum?.totalLateMinutes ?? 0} د ({rowLateRate.toLocaleString('en-US')}/س)
+                          </div>
+                        </td>
                         <td className="p-2.5 text-red-600">{totalStructureDed.toLocaleString('en-US')} ج.م</td>
+                        <td className="p-2.5 font-black text-[#087F8C]">
+                          <div>{rowEffectiveNet.toLocaleString('en-US')} ج.م</div>
+                          {rowAbsenceDeduction > 0 && (
+                            <div className="text-[10px] text-red-600">غياب -{rowAbsenceDeduction.toLocaleString('en-US')}</div>
+                          )}
+                        </td>
                         <td className="p-2.5">{s.changeReason || '—'}</td>
                         <td className="p-2.5">{s.isCurrent ? <span className="text-emerald-700 font-black">حالي</span> : 'تاريخي'}</td>
                         {canManageSalaryComponents && (
@@ -3817,6 +4114,17 @@ export const HrHub: React.FC<HrHubProps> = ({
               <button type="button" disabled={busy} onClick={() => void handleGeneratePayrollDraft()} className="fv-btn-primary px-5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2">
                 <Plus size={15} /> إنشاء مسودة كشف المرتبات
               </button>
+              {selectedPayroll && selectedPayroll.status === 'draft' && !selectedPayroll.accountingExpenseId && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRecalculatePayrollDraft()}
+                  className="bg-[#F5FAFC] text-[#087F8C] border border-[#DFEAF0] hover:bg-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw size={14} className={busy ? 'animate-spin' : ''} />
+                  إعادة احتساب المسودة من الحضور والبصمة
+                </button>
+              )}
             </div>
           )}
 
@@ -4184,7 +4492,10 @@ export const HrHub: React.FC<HrHubProps> = ({
                       <tr key={it.id} className="hover:bg-[#F5FAFC]">
                         <td className="p-2.5">
                           <div className="font-bold text-[#172B3A]">{it.employeeNameSnapshot}</div>
-                          <div className="text-[10px] text-[#718394]">{it.employeeCodeSnapshot} • حضور {it.attendanceDays} / غياب {it.absentDays}</div>
+                          <div className="text-[10px] text-[#718394]">
+                            {it.employeeCodeSnapshot} • حضور {it.attendanceDays} / غياب {it.absentDays}
+                            {it.lateMinutes > 0 ? ` • تأخير ${it.lateMinutes} د` : ''}
+                          </div>
                         </td>
                         <td className="p-2.5">{it.basicSalary.toLocaleString('en-US')}</td>
                         <td className="p-2.5">
@@ -4194,8 +4505,12 @@ export const HrHub: React.FC<HrHubProps> = ({
                           )}
                         </td>
                         <td className="p-2.5">
-                          <div>{it.overtimeAmount.toLocaleString('en-US')}</div>
-                          {it.overtimeHours > 0 && <div className="text-[10px] text-[#718394]">{it.overtimeHours} س</div>}
+                          <div className={it.overtimeAmount > 0 ? 'font-bold text-emerald-700' : ''}>{it.overtimeAmount.toLocaleString('en-US')}</div>
+                          {it.overtimeHours > 0 && (
+                            <div className="text-[10px] text-[#718394]">
+                              {it.overtimeHours} س{bd.overtimeHourRate ? ` × ${bd.overtimeHourRate}` : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="p-2.5 text-emerald-700">{it.bonusesAmount.toLocaleString('en-US')}</td>
                         <td className="p-2.5 font-bold">{it.grossSalary.toLocaleString('en-US')}</td>
@@ -4241,9 +4556,43 @@ export const HrHub: React.FC<HrHubProps> = ({
                                 <Printer size={14} />
                               </button>
                             )}
-                            {canManagePayroll && selectedPayroll?.status === 'draft' && (
-                              <button type="button" onClick={() => { setAdjustingItem(it); setAdjValue(String(it.manualAdjustment)); setAdjNote(it.manualAdjustmentNote || ''); }} className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700" title="تسوية المسودة">
+                            {canManagePayroll && selectedPayroll?.status === 'draft' && !selectedPayroll.accountingExpenseId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustingItem(it);
+                                  setEditItemForm({
+                                    basicSalary: String(it.basicSalary),
+                                    fixedAllowances: String(it.fixedAllowances),
+                                    variableAllowances: String(it.variableAllowances),
+                                    overtimeAmount: String(it.overtimeAmount),
+                                    bonusesAmount: String(it.bonusesAmount),
+                                    absenceDeduction: String(it.absenceDeduction),
+                                    lateDeduction: String(it.lateDeduction),
+                                    penaltiesAmount: String(it.penaltiesAmount),
+                                    advanceDeduction: String(it.advanceDeduction),
+                                    otherDeductions: String(it.otherDeductions),
+                                  });
+                                  setAdjValue(String(it.manualAdjustment));
+                                  setAdjNote(it.manualAdjustmentNote || '');
+                                }}
+                                className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                                title="تعديل بند المرتب"
+                                aria-label={`تعديل بند مرتب ${it.employeeNameSnapshot}`}
+                              >
                                 <Edit2 size={14} />
+                              </button>
+                            )}
+                            {canDeleteAnyPayrollItem && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setDeletingPayrollItem(it)}
+                                className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-50"
+                                title="حذف الموظف من كشف المرتبات"
+                                aria-label={`حذف بند مرتب ${it.employeeNameSnapshot}`}
+                              >
+                                <Trash2 size={14} />
                               </button>
                             )}
                             {canPayPayroll && it.paymentStatus === 'unpaid' && (selectedPayroll?.status === 'approved' || selectedPayroll?.status === 'locked') && (
@@ -4367,26 +4716,119 @@ export const HrHub: React.FC<HrHubProps> = ({
             );
           })()}
 
-          {adjustingItem && (
+          {adjustingItem && (() => {
+            const pGross = round2(
+              parseDecimalInput(editItemForm.basicSalary) +
+                parseDecimalInput(editItemForm.fixedAllowances) +
+                parseDecimalInput(editItemForm.variableAllowances) +
+                parseDecimalInput(editItemForm.overtimeAmount) +
+                parseDecimalInput(editItemForm.bonusesAmount),
+            );
+            const pDed = round2(
+              parseDecimalInput(editItemForm.absenceDeduction) +
+                parseDecimalInput(editItemForm.lateDeduction) +
+                parseDecimalInput(editItemForm.penaltiesAmount) +
+                parseDecimalInput(editItemForm.advanceDeduction) +
+                parseDecimalInput(editItemForm.otherDeductions),
+            );
+            const pAdj = round2(Number(adjValue || 0));
+            const pNet = round2(pGross - pDed + pAdj);
+            return (
+              <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+                <form onSubmit={handleSaveItemAdjustment} className="bg-white rounded-2xl border border-[#DFEAF0] max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+                  <div className="flex justify-between items-center border-b pb-3">
+                    <h3 className="font-black text-[#172B3A]">تعديل بند المرتب: {adjustingItem.employeeNameSnapshot}</h3>
+                    <button type="button" onClick={() => setAdjustingItem(null)}><X size={18} /></button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">الراتب الأساسي</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.basicSalary} onChange={(e) => setEditItemForm((f) => ({ ...f, basicSalary: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">البدلات الثابتة</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.fixedAllowances} onChange={(e) => setEditItemForm((f) => ({ ...f, fixedAllowances: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">البدلات المتغيرة</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.variableAllowances} onChange={(e) => setEditItemForm((f) => ({ ...f, variableAllowances: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">أجر الإضافي</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.overtimeAmount} onChange={(e) => setEditItemForm((f) => ({ ...f, overtimeAmount: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">المكافآت</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.bonusesAmount} onChange={(e) => setEditItemForm((f) => ({ ...f, bonusesAmount: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">خصم الغياب</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.absenceDeduction} onChange={(e) => setEditItemForm((f) => ({ ...f, absenceDeduction: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">خصم التأخير</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.lateDeduction} onChange={(e) => setEditItemForm((f) => ({ ...f, lateDeduction: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">الجزاءات</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.penaltiesAmount} onChange={(e) => setEditItemForm((f) => ({ ...f, penaltiesAmount: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">أقساط السلف</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.advanceDeduction} onChange={(e) => setEditItemForm((f) => ({ ...f, advanceDeduction: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">استقطاعات ثابتة/أخرى</label>
+                      <input type="number" min="0" step="0.01" value={editItemForm.otherDeductions} onChange={(e) => setEditItemForm((f) => ({ ...f, otherDeductions: e.target.value }))} className={`${inputClass} fv-num`} />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-[#718394] block mb-1">تسوية يدوية (+/- ج.م)</label>
+                      <input type="number" step="0.01" value={adjValue} onChange={(e) => setAdjValue(e.target.value)} className={`${inputClass} fv-num`} />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-[#718394] block mb-1">ملاحظة التعديل / التسوية</label>
+                    <input type="text" value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className={inputClass} placeholder="اختياري..." />
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#F5FAFC] border border-[#DFEAF0] flex flex-wrap items-center justify-between gap-2 text-xs fv-num">
+                    <span>المستحق: <strong className="text-[#087F8C]">{pGross.toLocaleString('en-US')} ج.م</strong></span>
+                    <span>الخصومات: <strong className="text-red-600">{pDed.toLocaleString('en-US')} ج.م</strong></span>
+                    <span>الصافي: <strong className="text-emerald-700 text-sm">{pNet.toLocaleString('en-US')} ج.م</strong></span>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setAdjustingItem(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">إلغاء</button>
+                    <button type="submit" disabled={busy} className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black">حفظ التعديل</button>
+                  </div>
+                </form>
+              </div>
+            );
+          })()}
+
+          {deletingPayrollItem && (
             <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-              <form onSubmit={handleSaveItemAdjustment} className="bg-white rounded-2xl border border-[#DFEAF0] max-w-md w-full p-6 space-y-4">
+              <div className="bg-white rounded-2xl border border-[#DFEAF0] max-w-md w-full p-6 space-y-4">
                 <div className="flex justify-between items-center border-b pb-3">
-                  <h3 className="font-black text-[#172B3A]">تسوية يدوية: {adjustingItem.employeeNameSnapshot}</h3>
-                  <button type="button" onClick={() => setAdjustingItem(null)}><X size={18} /></button>
+                  <h3 className="font-black text-[#172B3A]">تأكيد حذف الموظف من كشف المرتبات</h3>
+                  <button type="button" onClick={() => setDeletingPayrollItem(null)}><X size={18} /></button>
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-[#718394] block mb-1">قيمة التسوية (+/- ج.م)</label>
-                  <input type="number" step="0.01" value={adjValue} onChange={(e) => setAdjValue(e.target.value)} className={`${inputClass} fv-num`} />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-[#718394] block mb-1">ملاحظة التسوية</label>
-                  <input type="text" value={adjNote} onChange={(e) => setAdjNote(e.target.value)} className={inputClass} required />
-                </div>
+                <p className="text-xs text-[#42586B] leading-relaxed">
+                  هل أنت متأكد من حذف بند الموظف{' '}
+                  <strong className="text-[#172B3A]">{deletingPayrollItem.employeeNameSnapshot}</strong>{' '}
+                  (الصافي: <strong className="fv-num text-[#172B3A]">{deletingPayrollItem.netSalary.toLocaleString('en-US')} ج.م</strong>،
+                  الحالة: <strong className="text-[#172B3A]">{deletingPayrollItem.paymentStatus === 'paid' ? 'تم الصرف' : deletingPayrollItem.paymentStatus === 'partial' ? 'صرف جزئي' : 'غير مصروف'}</strong>)
+                  من كشف مرتبات شهر <strong className="fv-num text-[#172B3A]">{deletingPayrollItem.payrollMonth}</strong>؟
+                  سيتم فك ارتباط الجزاءات والمكافآت وإعادة أرصدة أقساط السلف وإعادة حساب إجماليات الكشف تلقائياً.
+                </p>
+                {(deletingPayrollItem.paymentStatus !== 'unpaid' || Boolean(selectedPayroll?.accountingExpenseId)) && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                    تنبيه: هذا البند سبق صرفه أو ترحيله للحسابات؛ يرجى مراجعة أي مصروف أو سند صرف مرتبط في قسم الحسابات إذا لزم الأمر.
+                  </div>
+                )}
                 <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setAdjustingItem(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">إلغاء</button>
-                  <button type="submit" disabled={busy} className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-black">حفظ التسوية</button>
+                  <button type="button" onClick={() => setDeletingPayrollItem(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">إلغاء</button>
+                  <button type="button" disabled={busy} onClick={() => void handleConfirmDeletePayrollItem()} className="bg-red-600 text-white px-5 py-2 rounded-xl text-xs font-black">تأكيد الحذف</button>
                 </div>
-              </form>
+              </div>
             </div>
           )}
 

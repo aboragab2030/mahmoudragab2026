@@ -13,13 +13,14 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { withMinSpin } from '@/lib/refreshSpin';
 import { cairoTodayStr } from './dateUtils';
-import { hasAccountingPermission, type PermissionUser } from './permissions';
+import { hasAccountingPermission, hasHrPermission, type PermissionUser } from './permissions';
 import {
   PAYMENT_METHOD_LABELS,
   type AccountingAccount,
@@ -40,12 +41,15 @@ import {
   accountingPayPayrollItem,
   accountingRegisterPayrollExpense,
   accountingReviewPayroll,
+  deleteHrPayroll,
+  deleteHrPayrollItem,
   round2,
   type AccountingPayrollBundle,
 } from './hrService';
 
 interface AccountingPayrollTabProps {
   currentUser: PermissionUser & { name: string };
+  currentUserUuid?: string;
   payrollBundle: AccountingPayrollBundle;
   accounts: AccountingAccount[];
   accountBalances: Record<string, number>;
@@ -92,6 +96,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
 
 export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
   currentUser,
+  currentUserUuid,
   payrollBundle,
   accounts,
   accountBalances,
@@ -105,6 +110,8 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
   const canApprove = hasAccountingPermission(currentUser, 'accounting_payroll_approve');
   const canRegister = hasAccountingPermission(currentUser, 'accounting_payroll_register');
   const canPay = hasAccountingPermission(currentUser, 'accounting_payroll_pay');
+  const canManageHrPayroll = hasHrPermission(currentUser, 'hr_manage_payroll');
+  const canApproveHrPayroll = hasHrPermission(currentUser, 'hr_approve_payroll');
 
   const activeAccounts = useMemo(() => accounts.filter((a) => a.isActive), [accounts]);
 
@@ -127,6 +134,30 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
         ? payrollBundle.payrollItems.filter((it) => it.payrollId === selectedPayroll.id)
         : [],
     [payrollBundle.payrollItems, selectedPayroll],
+  );
+
+  const hasPaidItems = useMemo(
+    () => selectedItems.some((it) => it.paymentStatus === 'paid' || it.paymentStatus === 'partial'),
+    [selectedItems],
+  );
+
+  const canDeleteSelectedPayroll = Boolean(
+    selectedPayroll &&
+      selectedPayroll.status !== 'paid' &&
+      !selectedPayroll.accountingExpenseId &&
+      !hasPaidItems &&
+      (selectedPayroll.status === 'draft'
+        ? canManageHrPayroll || canApproveHrPayroll || currentUser.role === 'admin'
+        : canApproveHrPayroll || currentUser.role === 'admin'),
+  );
+
+  const canDeleteAnyPayrollItem = Boolean(
+    canManageHrPayroll ||
+      canApproveHrPayroll ||
+      hasHrPermission(currentUser, 'hr_pay_payroll') ||
+      canApprove ||
+      canPay ||
+      currentUser.role === 'admin',
   );
 
   const selectedSyncEvents = useMemo(
@@ -227,6 +258,48 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
   const [advMethod, setAdvMethod] = useState<PayMethodParam>('cash');
   const [advDate, setAdvDate] = useState(cairoTodayStr());
   const [advNotes, setAdvNotes] = useState('');
+
+  // Delete modals (batch & single draft item)
+  const [deletingPayroll, setDeletingPayroll] = useState<HrPayrollRecord | null>(null);
+  const [deletingItem, setDeletingItem] = useState<HrPayrollItemRecord | null>(null);
+
+  const handleConfirmDeletePayroll = async () => {
+    if (!deletingPayroll) return;
+    setBusy(true);
+    try {
+      await deleteHrPayroll(deletingPayroll.id);
+      toast.success(`تم حذف كشف مرتبات شهر ${deletingPayroll.payrollMonth} بنجاح`);
+      onNotify?.('مرتبات الموظفين', `تم حذف كشف مرتبات ${deletingPayroll.payrollMonth}`, 'info');
+      if (selectedPayrollId === deletingPayroll.id) {
+        setSelectedPayrollId('');
+      }
+      setDeletingPayroll(null);
+      await onReloadAll();
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر حذف كشف المرتبات');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!deletingItem || !selectedPayroll) return;
+    setBusy(true);
+    try {
+      await deleteHrPayrollItem({
+        item: deletingItem,
+        payroll: selectedPayroll,
+        actor: { userId: currentUserUuid || '', name: currentUser.name },
+      });
+      toast.success(`تم حذف بند ${deletingItem.employeeNameSnapshot} من كشف المرتبات`);
+      setDeletingItem(null);
+      await onReloadAll();
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر حذف بند الموظف من كشف المرتبات');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleReviewAction = async (
     action: 'start_review' | 'complete_calculation' | 'approve' | 'return_to_hr' | 'reject',
@@ -561,6 +634,18 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
                     <Printer size={14} />
                     طباعة
                   </button>
+                  {canDeleteSelectedPayroll && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setDeletingPayroll(selectedPayroll)}
+                      aria-label={`حذف كشف مرتبات ${selectedPayroll.payrollMonth}`}
+                      className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center gap-1.5 hover:bg-red-100 disabled:opacity-60 cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                      حذف الكشف
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -851,20 +936,34 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
                         )}
                       </td>
                       <td className="p-2.5">
-                        {canPayThis ? (
-                          <button
-                            type="button"
-                            disabled={busy || activeAccounts.length === 0}
-                            onClick={() => openPayModal(it)}
-                            className="px-3 py-1.5 rounded-lg bg-[#087F8C] text-white text-[11px] font-black hover:bg-[#066873] disabled:opacity-50"
-                          >
-                            صرف راتب
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-[#718394] font-semibold">
-                            {it.paymentStatus === 'paid' ? 'مسدد' : '—'}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {canPayThis ? (
+                            <button
+                              type="button"
+                              disabled={busy || activeAccounts.length === 0}
+                              onClick={() => openPayModal(it)}
+                              className="px-3 py-1.5 rounded-lg bg-[#087F8C] text-white text-[11px] font-black hover:bg-[#066873] disabled:opacity-50"
+                            >
+                              صرف راتب
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-[#718394] font-semibold">
+                              {it.paymentStatus === 'paid' ? 'مسدد' : '—'}
+                            </span>
+                          )}
+                          {canDeleteAnyPayrollItem && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setDeletingItem(it)}
+                              title="حذف الموظف من كشف المرتبات"
+                              aria-label={`حذف بند مرتب ${it.employeeNameSnapshot}`}
+                              className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1263,6 +1362,88 @@ export const AccountingPayrollTab: React.FC<AccountingPayrollTabProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal: Confirm Delete Payroll Batch */}
+      {deletingPayroll && (
+        <div className="fixed inset-0 z-[106] flex items-center justify-center p-4 bg-[#0B1F35]/65 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl border border-[#DFEAF0] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#DFEAF0] pb-3">
+              <h4 className="font-black text-base text-[#172B3A]">تأكيد حذف كشف المرتبات</h4>
+              <button type="button" onClick={() => setDeletingPayroll(null)} className="text-[#718394]">
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs text-[#42586B] leading-relaxed">
+              هل أنت متأكد من حذف كشف مرتبات شهر{' '}
+              <strong className="fv-num text-[#172B3A]">{deletingPayroll.payrollMonth}</strong>{' '}
+              {deletingPayroll.branchName ? `(${deletingPayroll.branchName}) ` : ''}
+              (الصافي: <strong className="fv-num text-[#172B3A]">{fmtMoney(deletingPayroll.totalNet)}</strong>)؟
+              سيتم فك ارتباط الجزاءات والمكافآت وإعادة أرصدة أقساط السلف تلقائياً إن وجدت مع الاحتفاظ بسجل التدقيق.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingPayroll(null)}
+                className="px-4 py-2 rounded-xl border border-[#DFEAF0] text-xs font-bold text-[#718394]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmDeletePayroll()}
+                className="bg-red-600 text-white px-5 py-2 rounded-xl text-xs font-black hover:bg-red-700 disabled:opacity-60"
+              >
+                تأكيد الحذف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirm Delete Single Payroll Item */}
+      {deletingItem && (
+        <div className="fixed inset-0 z-[106] flex items-center justify-center p-4 bg-[#0B1F35]/65 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl border border-[#DFEAF0] max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-[#DFEAF0] pb-3">
+              <h4 className="font-black text-base text-[#172B3A]">تأكيد حذف الموظف من كشف المرتبات</h4>
+              <button type="button" onClick={() => setDeletingItem(null)} className="text-[#718394]">
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs text-[#42586B] leading-relaxed">
+              هل أنت متأكد من حذف بند الموظف{' '}
+              <strong className="text-[#172B3A]">{deletingItem.employeeNameSnapshot}</strong>{' '}
+              (الصافي: <strong className="fv-num text-[#172B3A]">{fmtMoney(deletingItem.netSalary)}</strong>،
+              الحالة: <strong className="text-[#172B3A]">{deletingItem.paymentStatus === 'paid' ? 'تم الصرف' : deletingItem.paymentStatus === 'partial' ? 'صرف جزئي' : 'غير مصروف'}</strong>)
+              من كشف مرتبات شهر <strong className="fv-num text-[#172B3A]">{deletingItem.payrollMonth}</strong>؟
+              سيتم فك ارتباط الجزاءات والمكافآت وإعادة أرصدة أقساط السلف وإعادة حساب إجماليات الكشف تلقائياً.
+            </p>
+            {(deletingItem.paymentStatus !== 'unpaid' || Boolean(selectedPayroll?.accountingExpenseId)) && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                تنبيه: هذا البند سبق صرفه أو ترحيله للحسابات؛ يرجى مراجعة أي مصروف أو سند صرف مرتبط في قسم الحسابات إذا لزم الأمر.
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingItem(null)}
+                className="px-4 py-2 rounded-xl border border-[#DFEAF0] text-xs font-bold text-[#718394]"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmDeleteItem()}
+                className="bg-red-600 text-white px-5 py-2 rounded-xl text-xs font-black hover:bg-red-700 disabled:opacity-60"
+              >
+                تأكيد الحذف
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

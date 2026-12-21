@@ -412,6 +412,37 @@ describe('4. Independent Accounting Engine, Ledger Math, Anti-Duplication & 14 R
     expect(metrics.periodExpenseTotal).toBe(600);
     expect(metrics.netOperatingProfit).toBe(-200);
     expect(metrics.uncollectedBookingReceivables).toBe(400);
+    expect(metrics.cashboxBalance).toBe(1200);
+    expect(metrics.mainCashboxBalance).toBe(1200);
+    expect(metrics.mainCashboxName).toBe(cashAcc.name);
+
+    // Secondary cashbox adds to total cashboxBalance without altering mainCashboxBalance
+    const metricsWithSubCashbox = computeAccountingDashboardMetrics({
+      bundle: {
+        ...afterBundle,
+        accounts: [
+          ...afterBundle.accounts,
+          {
+            id: 'sub-cashbox-1',
+            accountType: 'cashbox',
+            name: 'خزينة فرعية',
+            openingBalance: 500,
+            openingBalanceDate: '2030-05-01',
+            isActive: true,
+            currency: 'EGP',
+            createdAt: '2030-05-01T00:00:00Z',
+            updatedAt: '2030-05-01T00:00:00Z',
+          },
+        ],
+      },
+      bookingFinancials,
+      startDate: '2030-05-01',
+      endDate: '2030-05-31',
+      todayStr: '2030-05-02',
+    });
+    expect(metricsWithSubCashbox.cashboxBalance).toBe(1700);
+    expect(metricsWithSubCashbox.mainCashboxBalance).toBe(1200);
+    expect(metricsWithSubCashbox.mainCashboxName).toBe(cashAcc.name);
 
     // Every single one of the 14 reports builds cleanly
     for (const def of ACCOUNTING_REPORT_DEFS) {
