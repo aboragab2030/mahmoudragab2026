@@ -211,6 +211,7 @@ export function mapMarketingLeadRow(r: Record<string, unknown>): MarketingLeadRe
     inquiryDate: String(r.inquiry_date || cairoTodayStr()),
     marketingSource: String(r.marketing_source || 'Website'),
     campaignId: r.campaign_id ? String(r.campaign_id) : null,
+    branchId: r.branch_id ? String(r.branch_id) : null,
     interestedService: r.interested_service ? String(r.interested_service) : null,
     responsibleStaffId: r.responsible_staff_id ? String(r.responsible_staff_id) : null,
     responsibleStaffName: r.responsible_staff_name ? String(r.responsible_staff_name) : null,
@@ -1119,6 +1120,7 @@ export async function createOrUpdateMarketingLead(
     inquiryDate: string;
     marketingSource: string;
     campaignId?: string | null;
+    branchId?: string | null;
     interestedService?: string | null;
     responsibleStaffId?: string | null;
     responsibleStaffName?: string | null;
@@ -1164,6 +1166,7 @@ export async function createOrUpdateMarketingLead(
     inquiry_date: input.inquiryDate || cairoTodayStr(),
     marketing_source: input.marketingSource.trim() || 'Website',
     campaign_id: campaignId,
+    branch_id: isUuidLike(input.branchId) ? input.branchId : null,
     interested_service: input.interestedService?.trim() || null,
     responsible_staff_id: isUuidLike(input.responsibleStaffId) ? input.responsibleStaffId : null,
     responsible_staff_name: input.responsibleStaffName?.trim() || null,

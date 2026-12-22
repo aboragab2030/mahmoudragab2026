@@ -74,6 +74,7 @@ export interface EmrEncounter {
   patientId: string;
   bookingId?: string;
   operationId?: string;
+  branchId?: string;
   doctorId?: string;
   doctorName?: string;
   encounterType: EncounterType;

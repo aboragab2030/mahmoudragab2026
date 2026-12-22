@@ -99,6 +99,7 @@ interface GeneralEvaluationHubProps {
   doctors: Array<{ id: number; name: string; specialty?: string }>;
   services: Array<{ id: number; title: string }>;
   staffMembers: Array<{ user_id: string; name: string; role: 'admin' | 'staff'; is_active?: boolean }>;
+  selectedBranchId?: string;
   cardClass: string;
   inputClass: string;
   onComplaintsSynced?: () => Promise<void> | void;
@@ -121,6 +122,7 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
   doctors,
   services,
   staffMembers,
+  selectedBranchId = 'all',
   cardClass,
   inputClass,
   onComplaintsSynced,
@@ -189,11 +191,53 @@ export const GeneralEvaluationHub: React.FC<GeneralEvaluationHubProps> = ({
   // Core state
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [evaluations, setEvaluations] = useState<EvaluationRecord[]>([]);
-  const [complaints, setComplaints] = useState<EvaluationComplaintRecord[]>([]);
-  const [followups, setFollowups] = useState<EvaluationFollowupRecord[]>([]);
-  const [nonReturnReasons, setNonReturnReasons] = useState<NonReturnReasonRecord[]>([]);
+  const [rawEvaluations, setEvaluations] = useState<EvaluationRecord[]>([]);
+  const [rawComplaints, setComplaints] = useState<EvaluationComplaintRecord[]>([]);
+  const [rawFollowups, setFollowups] = useState<EvaluationFollowupRecord[]>([]);
+  const [rawNonReturnReasons, setNonReturnReasons] = useState<NonReturnReasonRecord[]>([]);
   const [settings, setSettings] = useState<EvaluationSettingsRecord | null>(null);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const evaluations = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawEvaluations.filter((e) => e.branchId === selectedBranchId)
+        : rawEvaluations,
+    [isSpecificBranch, rawEvaluations, selectedBranchId],
+  );
+  const complaints = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawComplaints.filter((c) => c.branchId === selectedBranchId)
+        : rawComplaints,
+    [isSpecificBranch, rawComplaints, selectedBranchId],
+  );
+  const branchEvaluationIdSet = useMemo(
+    () => new Set(evaluations.map((e) => e.id)),
+    [evaluations],
+  );
+  const branchComplaintIdSet = useMemo(
+    () => new Set(complaints.map((c) => c.dbId)),
+    [complaints],
+  );
+  const followups = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawFollowups.filter(
+            (f) =>
+              (f.complaintId && branchComplaintIdSet.has(f.complaintId)) ||
+              (f.evaluationId && branchEvaluationIdSet.has(f.evaluationId)),
+          )
+        : rawFollowups,
+    [isSpecificBranch, rawFollowups, branchComplaintIdSet, branchEvaluationIdSet],
+  );
+  const nonReturnReasons = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawNonReturnReasons.filter((r) => Boolean(r.evaluationId && branchEvaluationIdSet.has(r.evaluationId)))
+        : rawNonReturnReasons,
+    [isSpecificBranch, rawNonReturnReasons, branchEvaluationIdSet],
+  );
 
   // Filters
   const [filters, setFilters] = useState<EvaluationFilters>({

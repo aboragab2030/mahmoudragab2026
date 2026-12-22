@@ -262,6 +262,9 @@ const createInitialTables = (): Record<string, Row[]> => ({
   partner_audit_logs: [],
   patients: [],
   clinic_locations: [],
+  staff_branch_assignments: [],
+  doctor_branch_assignments: [],
+  service_branch_assignments: [],
   clinic_audit_logs: [],
   accounting_categories: [
     { id: "acct-cat-rev-1", kind: "revenue", code: "rev_consultations", name_ar: "الكشوفات", description: null, is_system: true, is_active: true, display_order: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
@@ -656,6 +659,8 @@ function populateAndValidateMockBookingSchedule(
   item: Row,
   excludeBookingId?: unknown,
 ): { code: string; message: string } | null {
+  if (!item.branch_id && item.location_id) item.branch_id = item.location_id;
+  if (!item.location_id && item.branch_id) item.location_id = item.branch_id;
   if (item.location_id) {
     const loc = tables.clinic_locations.find((l) => l.id === item.location_id);
     if (loc) {
@@ -667,6 +672,65 @@ function populateAndValidateMockBookingSchedule(
   }
 
   if (item.status !== "confirmed") return null;
+
+  // Enforce doctor-branch assignment strictly (cannot be bypassed) whenever assignments exist
+  const branchIdCheck = item.branch_id || item.location_id;
+  const resolvedDocForBranch = tables.doctors.find(
+    (d) => d.id === item.doctor_id || d.name === item.doctor_name,
+  );
+  if (branchIdCheck && resolvedDocForBranch) {
+    const hasAnyAssignments = tables.doctor_branch_assignments.some(
+      (a) => a.branch_id === branchIdCheck || a.doctor_id === resolvedDocForBranch.id,
+    );
+    if (hasAnyAssignments) {
+      const assign = tables.doctor_branch_assignments.find(
+        (a) => a.branch_id === branchIdCheck && a.doctor_id === resolvedDocForBranch.id,
+      );
+      if (!assign) {
+        return { code: "P0001", message: "DOCTOR_NOT_ASSIGNED_TO_BRANCH" };
+      }
+      if (assign.is_active === false) {
+        return { code: "P0001", message: "DOCTOR_INACTIVE_AT_BRANCH" };
+      }
+      const overrideForSchedule = String(item.override_reason || "").trim();
+      if (!overrideForSchedule) {
+        if (
+          Array.isArray(assign.available_dates) &&
+          assign.available_dates.length > 0 &&
+          item.date &&
+          !assign.available_dates.includes(String(item.date))
+        ) {
+          return { code: "P0001", message: "DOCTOR_UNAVAILABLE_AT_BRANCH_DATE" };
+        }
+        const docSched = assign.weekly_schedule as
+          | Record<string, { enabled?: boolean; shifts?: Array<{ start?: string; end?: string }> }>
+          | null
+          | undefined;
+        if (docSched && typeof docSched === "object" && Object.keys(docSched).length > 0 && item.date) {
+          const dowDoc = String(new Date(`${String(item.date)}T12:00:00Z`).getUTCDay());
+          const dayDocCfg = docSched[dowDoc];
+          if (!dayDocCfg || dayDocCfg.enabled !== true) {
+            return { code: "P0001", message: "DOCTOR_UNAVAILABLE_AT_BRANCH_DATE" };
+          }
+          const docShifts = Array.isArray(dayDocCfg.shifts) ? dayDocCfg.shifts : [];
+          if (docShifts.length > 0 && item.time) {
+            const slotDocMin = parseMockSlotMinutes(String(item.time));
+            const inDocShift =
+              slotDocMin >= 0 &&
+              docShifts.some((s) => {
+                const start = parseMockHhmmMinutes(String(s?.start || ""));
+                const end = parseMockHhmmMinutes(String(s?.end || ""));
+                return start >= 0 && end > start && slotDocMin >= start && slotDocMin < end;
+              });
+            if (!inDocShift) {
+              return { code: "P0001", message: "DOCTOR_OUTSIDE_BRANCH_HOURS" };
+            }
+          }
+        }
+      }
+    }
+  }
+
   const overrideReason = String(item.override_reason || "").trim();
   if (overrideReason) return null;
 

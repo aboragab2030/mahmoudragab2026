@@ -46,7 +46,18 @@ export const addStaffUser = createServerFn({ method: "POST" })
         return reply({ error: "Only admins can add users" }, 403);
       }
 
-      const { email, password, name, loginUsername, role, permissions } = data;
+      const {
+        email,
+        password,
+        name,
+        loginUsername,
+        role,
+        permissions,
+        branchScope,
+        assignedBranchIds,
+        primaryBranchId,
+        managerBranchIds,
+      } = data;
       const cleanName = typeof name === "string" ? name.trim() : "";
       const cleanLoginUsername = typeof loginUsername === "string" ? loginUsername.trim() : "";
       const cleanEmail = typeof email === "string" ? email.trim() : "";
@@ -64,7 +75,57 @@ export const addStaffUser = createServerFn({ method: "POST" })
       const validRole = role === "admin" ? "admin" : "staff";
       const validPermissions = Array.isArray(permissions) ? permissions.filter((p: unknown) => typeof p === "string") : [];
 
+      const validBranchScope: "all" | "assigned" =
+        validRole === "staff" && branchScope === "assigned" ? "assigned" : "all";
+      const uniqueBranchIds: string[] =
+        validBranchScope === "assigned" && Array.isArray(assignedBranchIds)
+          ? Array.from(
+              new Set(
+                assignedBranchIds
+                  .filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
+                  .map((id: string) => id.trim()),
+              ),
+            )
+          : [];
+      if (validBranchScope === "assigned" && uniqueBranchIds.length === 0) {
+        return reply({ error: "يرجى تحديد فرع واحد على الأقل للموظف" }, 400);
+      }
+      const uniqueBranchSet = new Set(uniqueBranchIds);
+      const cleanManagerBranchIds: string[] =
+        validBranchScope === "assigned" && Array.isArray(managerBranchIds)
+          ? Array.from(
+              new Set(
+                managerBranchIds
+                  .filter((id: unknown): id is string => typeof id === "string" && uniqueBranchSet.has(id.trim()))
+                  .map((id: string) => id.trim()),
+              ),
+            )
+          : [];
+      const cleanPrimaryBranchId =
+        validBranchScope === "assigned"
+          ? typeof primaryBranchId === "string" && uniqueBranchSet.has(primaryBranchId.trim())
+            ? primaryBranchId.trim()
+            : uniqueBranchIds[0]
+          : null;
+
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const hasRealSupabase = Boolean(
+        process.env["SUPABASE_URL"] && process.env["SUPABASE_SERVICE_ROLE_KEY"],
+      );
+
+      if (hasRealSupabase && validBranchScope === "assigned") {
+        const { data: foundBranches, error: branchLookupError } = await supabaseAdmin
+          .from("clinic_locations")
+          .select("id")
+          .in("id", uniqueBranchIds);
+        if (branchLookupError) {
+          return reply({ error: "تعذر التحقق من الفروع المحددة" }, 500);
+        }
+        const foundSet = new Set((foundBranches || []).map((b: any) => String(b.id)));
+        if (uniqueBranchIds.some((id) => !foundSet.has(id))) {
+          return reply({ error: "أحد الفروع المحددة غير موجود" }, 400);
+        }
+      }
 
       if (cleanLoginUsername) {
         const { data: existingProfile } = await supabaseAdmin
@@ -130,6 +191,42 @@ export const addStaffUser = createServerFn({ method: "POST" })
       if (roleInsertError) {
         await supabaseAdmin.from("user_roles").delete().eq("user_id", newUserId);
         await supabaseAdmin.from("user_roles").insert({ user_id: newUserId, role: validRole });
+      }
+
+      if (hasRealSupabase && validBranchScope === "assigned") {
+        const { error: branchProfError } = await supabaseAdmin
+          .from("profiles")
+          .update({
+            branch_scope: "assigned",
+            default_branch_id: cleanPrimaryBranchId,
+          } as any)
+          .eq("user_id", newUserId);
+        if (branchProfError) {
+          console.error("Error saving staff branch scope:", branchProfError);
+          return reply({ error: "تعذر حفظ نطاق الفروع للموظف الجديد" }, 500);
+        }
+
+        await supabaseAdmin
+          .from("staff_branch_assignments" as any)
+          .delete()
+          .eq("user_id", newUserId);
+
+        const managerSet = new Set(cleanManagerBranchIds);
+        const assignmentRows = uniqueBranchIds.map((branchId) => ({
+          id: crypto.randomUUID(),
+          user_id: newUserId,
+          branch_id: branchId,
+          is_primary: branchId === cleanPrimaryBranchId,
+          is_branch_manager: managerSet.has(branchId),
+          created_by: context.userId,
+        }));
+        const { error: assignErr } = await supabaseAdmin
+          .from("staff_branch_assignments" as any)
+          .insert(assignmentRows as any);
+        if (assignErr) {
+          console.error("Error saving staff branch assignments:", assignErr);
+          return reply({ error: "تعذر حفظ تعيين الفرع للموظف الجديد" }, 500);
+        }
       }
 
       return reply({ success: true, userId: newUserId, email: resolvedEmail });

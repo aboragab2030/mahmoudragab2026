@@ -9,6 +9,7 @@ import {
   Plus,
   Power,
   Save,
+  Stethoscope,
   Trash2,
   X,
 } from "lucide-react";
@@ -33,6 +34,23 @@ import {
   type WeekdayKey,
   type WeeklySchedule,
 } from "./clinicLocations";
+import {
+  setBranchDoctors,
+  setBranchServices,
+  type DoctorBranchAssignment,
+  type ServiceBranchAssignment,
+} from "./branchService";
+
+interface BranchDoctorOption {
+  id: string;
+  name: string;
+  specialty?: string;
+}
+
+interface BranchServiceOption {
+  id: string;
+  title: string;
+}
 
 interface LocationsSettingsPanelProps {
   locations: ClinicLocation[];
@@ -41,6 +59,11 @@ interface LocationsSettingsPanelProps {
   inputClass: string;
   cardClass: string;
   onLocationsChanged: () => Promise<void> | void;
+  doctors?: BranchDoctorOption[];
+  services?: BranchServiceOption[];
+  doctorAssignments?: DoctorBranchAssignment[];
+  serviceAssignments?: ServiceBranchAssignment[];
+  onAssignmentsChanged?: () => Promise<void> | void;
 }
 
 const emptyLocationForm = (displayOrder = 100): ClinicLocationInput => ({
@@ -53,6 +76,12 @@ const emptyLocationForm = (displayOrder = 100): ClinicLocationInput => ({
   isActive: true,
   weeklySchedule: createDefaultWeeklySchedule(),
   displayOrder,
+  branchCode: "",
+  isMain: false,
+  whatsappNumber: "",
+  email: "",
+  mapLocationUrl: "",
+  branchSettings: {},
 });
 
 export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
@@ -62,6 +91,11 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
   inputClass,
   cardClass,
   onLocationsChanged,
+  doctors = [],
+  services = [],
+  doctorAssignments = [],
+  serviceAssignments = [],
+  onAssignmentsChanged,
 }) => {
   const canManage = canManageClinicLocations(currentUser);
 
@@ -72,6 +106,10 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [assigningBranchId, setAssigningBranchId] = useState<string | null>(null);
+  const [selectedDoctorIds, setSelectedDoctorIds] = useState<string[]>([]);
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const [savingAssignments, setSavingAssignments] = useState(false);
 
   const sortedLocations = useMemo(
     () =>
@@ -102,6 +140,12 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
       isActive: loc.isActive,
       weeklySchedule: JSON.parse(JSON.stringify(loc.weeklySchedule)) as WeeklySchedule,
       displayOrder: loc.displayOrder,
+      branchCode: loc.branchCode || "",
+      isMain: Boolean(loc.isMain),
+      whatsappNumber: loc.whatsappNumber || "",
+      email: loc.email || "",
+      mapLocationUrl: loc.mapLocationUrl || "",
+      branchSettings: loc.branchSettings ? { ...loc.branchSettings } : {},
     });
     setIsFormOpen(true);
   };
@@ -109,6 +153,40 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
   const closeForm = () => {
     setIsFormOpen(false);
     setEditingLocation(null);
+  };
+
+  const openAssignmentsPanel = (loc: ClinicLocation) => {
+    if (assigningBranchId === loc.id) {
+      setAssigningBranchId(null);
+      return;
+    }
+    setAssigningBranchId(loc.id);
+    setSelectedDoctorIds(
+      doctorAssignments.filter((a) => a.branchId === loc.id).map((a) => a.doctorId),
+    );
+    setSelectedServiceIds(
+      serviceAssignments
+        .filter((a) => a.branchId === loc.id && a.isAvailable)
+        .map((a) => a.serviceId),
+    );
+  };
+
+  const handleSaveAssignments = async (loc: ClinicLocation) => {
+    setSavingAssignments(true);
+    try {
+      await Promise.all([
+        setBranchDoctors({ branchId: loc.id, doctorIds: selectedDoctorIds, actor }),
+        setBranchServices({ branchId: loc.id, serviceIds: selectedServiceIds, actor }),
+      ]);
+      toast.success(`تم حفظ تعيينات الأطباء والخدمات لفرع "${loc.name}"`);
+      setAssigningBranchId(null);
+      await onAssignmentsChanged?.();
+      await onLocationsChanged();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "تعذر حفظ تعيينات الفرع");
+    } finally {
+      setSavingAssignments(false);
+    }
   };
 
   const toggleDayEnabled = (key: WeekdayKey) => {
@@ -408,16 +486,123 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
               />
             </div>
 
-            <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-4 bg-white p-3.5 rounded-xl border border-[#DFEAF0]">
-              <label className="flex items-center gap-2.5 cursor-pointer font-bold text-sm text-[#172B3A]">
-                <input
-                  type="checkbox"
-                  checked={form.isActive}
-                  onChange={(e) => setForm((p) => ({ ...p, isActive: e.target.checked }))}
-                  className="w-4 h-4 accent-[#087F8C] rounded"
-                />
-                تفعيل هذا المكان لاستقبال الحجوزات
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                رمز الفرع (اختياري)
               </label>
+              <input
+                type="text"
+                value={form.branchCode || ""}
+                onChange={(e) => setForm((p) => ({ ...p, branchCode: e.target.value.toUpperCase() }))}
+                className={`${inputClass} fv-mono text-left`}
+                dir="ltr"
+                placeholder="MAIN / BR-02"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                واتساب الفرع (اختياري)
+              </label>
+              <input
+                type="tel"
+                value={form.whatsappNumber || ""}
+                onChange={(e) => setForm((p) => ({ ...p, whatsappNumber: e.target.value }))}
+                className={`${inputClass} fv-num text-left`}
+                dir="ltr"
+                placeholder="01xxxxxxxxx"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                البريد الإلكتروني للفرع (اختياري)
+              </label>
+              <input
+                type="email"
+                value={form.email || ""}
+                onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
+                className={`${inputClass} fv-mono text-left`}
+                dir="ltr"
+                placeholder="branch@clinic.com"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                رابط الموقع على الخريطة (اختياري)
+              </label>
+              <input
+                type="url"
+                value={form.mapLocationUrl || ""}
+                onChange={(e) => setForm((p) => ({ ...p, mapLocationUrl: e.target.value }))}
+                className={`${inputClass} text-left`}
+                dir="ltr"
+                placeholder="https://maps.google.com/..."
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                ترويسة إيصال الفرع (إعداد مستقل)
+              </label>
+              <input
+                type="text"
+                value={form.branchSettings?.receiptHeader || ""}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    branchSettings: { ...(p.branchSettings || {}), receiptHeader: e.target.value },
+                  }))
+                }
+                className={inputClass}
+                placeholder="مثال: فرع الأقصر - خدمة العملاء"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">
+                الحد الأقصى اليومي للحجوزات (اختياري)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={form.branchSettings?.maxDailyBookingsOverride ?? ""}
+                onChange={(e) =>
+                  setForm((p) => ({
+                    ...p,
+                    branchSettings: {
+                      ...(p.branchSettings || {}),
+                      maxDailyBookingsOverride: e.target.value ? Number(e.target.value) : null,
+                    },
+                  }))
+                }
+                className={`${inputClass} fv-num`}
+                placeholder="تركه فارغاً لاستخدام الإعداد العام"
+              />
+            </div>
+
+            <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-4 bg-white p-3.5 rounded-xl border border-[#DFEAF0]">
+              <div className="flex flex-wrap items-center gap-5">
+                <label className="flex items-center gap-2.5 cursor-pointer font-bold text-sm text-[#172B3A]">
+                  <input
+                    type="checkbox"
+                    checked={form.isActive}
+                    onChange={(e) => setForm((p) => ({ ...p, isActive: e.target.checked }))}
+                    className="w-4 h-4 accent-[#087F8C] rounded"
+                  />
+                  تفعيل هذا المكان لاستقبال الحجوزات
+                </label>
+                <label className="flex items-center gap-2.5 cursor-pointer font-bold text-sm text-[#1769AA]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.isMain)}
+                    onChange={(e) => setForm((p) => ({ ...p, isMain: e.target.checked }))}
+                    className="w-4 h-4 accent-[#1769AA] rounded"
+                  />
+                  تحديد كفرع رئيسي
+                </label>
+              </div>
               <div className="flex items-center gap-2">
                 <label className="text-xs font-bold text-[#718394]">ترتيب العرض:</label>
                 <input
@@ -596,6 +781,16 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="font-black text-base text-[#172B3A]">{loc.name}</h4>
+                      {loc.isMain && (
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-[#1769AA]/10 text-[#1769AA] border-[#1769AA]/20">
+                          الفرع الرئيسي
+                        </span>
+                      )}
+                      {loc.branchCode && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md border bg-white text-[#087F8C] border-[#B8E6EC] fv-mono">
+                          {loc.branchCode}
+                        </span>
+                      )}
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
                           loc.isActive
@@ -616,9 +811,33 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
                         <span dir="ltr">{loc.phone}</span>
                       </p>
                     )}
+                    <p className="text-[11px] font-bold text-[#718394]">
+                      الأطباء المعيّنون:{" "}
+                      <span className="text-[#172B3A] fv-num">
+                        {doctorAssignments.filter((a) => a.branchId === loc.id).length || "الكل"}
+                      </span>
+                      {" • "}
+                      الخدمات المتاحة:{" "}
+                      <span className="text-[#172B3A] fv-num">
+                        {serviceAssignments.filter((a) => a.branchId === loc.id && a.isAvailable).length || "الكل"}
+                      </span>
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {(doctors.length > 0 || services.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => openAssignmentsPanel(loc)}
+                        className={`px-3 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-1.5 ${
+                          assigningBranchId === loc.id
+                            ? "bg-[#087F8C] border-[#087F8C] text-white"
+                            : "bg-white border-[#DFEAF0] text-[#1769AA] hover:border-[#1769AA]"
+                        }`}
+                      >
+                        <Stethoscope size={14} /> الأطباء والخدمات
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openEditForm(loc)}
@@ -693,6 +912,96 @@ export const LocationsSettingsPanel: React.FC<LocationsSettingsPanelProps> = ({
                     </div>
                   )}
                 </div>
+
+                {assigningBranchId === loc.id && (
+                  <div className="mt-4 p-4 rounded-xl bg-white border border-[#1769AA]/30 space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#DFEAF0] pb-2">
+                      <h5 className="font-black text-sm text-[#172B3A]">
+                        تعيين الأطباء والخدمات — {loc.name}
+                      </h5>
+                      <span className="text-[11px] font-medium text-[#718394]">
+                        عدم تحديد أي عنصر يُبقي جميع العناصر متاحة في الفرع
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-xs font-black text-[#087F8C] mb-2">
+                          الأطباء المعيّنون ({selectedDoctorIds.length})
+                        </p>
+                        <div className="max-h-44 overflow-y-auto border border-[#DFEAF0] rounded-xl p-2 space-y-1">
+                          {doctors.map((doc) => (
+                            <label
+                              key={doc.id}
+                              className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#F5FAFC] cursor-pointer text-xs font-bold text-[#172B3A]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedDoctorIds.includes(doc.id)}
+                                onChange={() =>
+                                  setSelectedDoctorIds((prev) =>
+                                    prev.includes(doc.id)
+                                      ? prev.filter((id) => id !== doc.id)
+                                      : [...prev, doc.id],
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#087F8C]"
+                              />
+                              <span>{doc.name}</span>
+                              {doc.specialty && (
+                                <span className="text-[10px] text-[#718394]">({doc.specialty})</span>
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-xs font-black text-[#087F8C] mb-2">
+                          الخدمات المتاحة ({selectedServiceIds.length})
+                        </p>
+                        <div className="max-h-44 overflow-y-auto border border-[#DFEAF0] rounded-xl p-2 space-y-1">
+                          {services.map((srv) => (
+                            <label
+                              key={srv.id}
+                              className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#F5FAFC] cursor-pointer text-xs font-bold text-[#172B3A]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedServiceIds.includes(srv.id)}
+                                onChange={() =>
+                                  setSelectedServiceIds((prev) =>
+                                    prev.includes(srv.id)
+                                      ? prev.filter((id) => id !== srv.id)
+                                      : [...prev, srv.id],
+                                  )
+                                }
+                                className="w-4 h-4 accent-[#087F8C]"
+                              />
+                              <span>{srv.title}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAssigningBranchId(null)}
+                        className="px-4 py-2 rounded-xl border border-[#DFEAF0] bg-white text-[#718394] text-xs font-bold"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAssignments}
+                        onClick={() => void handleSaveAssignments(loc)}
+                        className="fv-btn-primary px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        <Save size={14} />
+                        {savingAssignments ? "جاري الحفظ..." : "حفظ التعيينات"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

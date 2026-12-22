@@ -142,6 +142,7 @@ export interface HrHubProps {
   currentUser: PermissionUser & { name: string };
   currentUserUuid?: string;
   locations: ClinicLocation[];
+  selectedBranchId?: string;
   staffMembers: { user_id: string; name: string; role?: string }[];
   cardClass: string;
   inputClass: string;
@@ -254,6 +255,7 @@ export const HrHub: React.FC<HrHubProps> = ({
   currentUser,
   currentUserUuid,
   locations,
+  selectedBranchId = 'all',
   staffMembers,
   cardClass,
   inputClass,
@@ -370,9 +372,45 @@ export const HrHub: React.FC<HrHubProps> = ({
     }
   }, [visibleTabs, activeSubTab]);
 
-  const [bundle, setBundle] = useState<HrBundle>(EMPTY_BUNDLE);
+  const [rawBundle, setBundle] = useState<HrBundle>(EMPTY_BUNDLE);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  const bundle = useMemo<HrBundle>(() => {
+    const isSpecific = Boolean(selectedBranchId && selectedBranchId !== 'all');
+    if (!isSpecific) return rawBundle;
+    const employees = rawBundle.employees.filter((e) => e.branchId === selectedBranchId);
+    const empIds = new Set(employees.map((e) => e.id));
+    const biometricDevices = rawBundle.biometricDevices.filter((d) => d.branchId === selectedBranchId);
+    const deviceIds = new Set(biometricDevices.map((d) => d.id));
+    const payrolls = rawBundle.payrolls.filter((p) => p.branchId === selectedBranchId);
+    const payrollIds = new Set(payrolls.map((p) => p.id));
+    return {
+      ...rawBundle,
+      holidays: rawBundle.holidays.filter((h) => h.branchId === selectedBranchId),
+      employees,
+      salaryStructures: rawBundle.salaryStructures.filter((s) => empIds.has(s.employeeId)),
+      attendance: rawBundle.attendance.filter(
+        (a) => a.branchId === selectedBranchId || (!a.branchId && empIds.has(a.employeeId)),
+      ),
+      biometricDevices,
+      biometricTransactions: rawBundle.biometricTransactions.filter(
+        (t) =>
+          (t.deviceId && deviceIds.has(t.deviceId)) ||
+          (t.employeeId && empIds.has(t.employeeId)),
+      ),
+      advances: rawBundle.advances.filter((a) => empIds.has(a.employeeId)),
+      advanceInstallments: rawBundle.advanceInstallments.filter((i) =>
+        rawBundle.advances.some((a) => a.id === i.advanceId && empIds.has(a.employeeId)),
+      ),
+      deductions: rawBundle.deductions.filter((d) => empIds.has(d.employeeId)),
+      bonuses: rawBundle.bonuses.filter((b) => empIds.has(b.employeeId)),
+      payrolls,
+      payrollItems: rawBundle.payrollItems.filter(
+        (i) => empIds.has(i.employeeId) || payrollIds.has(i.payrollId),
+      ),
+    };
+  }, [rawBundle, selectedBranchId]);
 
   const loadAll = useCallback(
     async (withSpin = false) => {
@@ -545,6 +583,10 @@ export const HrHub: React.FC<HrHubProps> = ({
 
   const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locations.length > 0 && !empForm.branchId) {
+      toast.error('يرجى تحديد الفرع / مقر العمل للموظف');
+      return;
+    }
     setBusy(true);
     try {
       const saved = await saveHrEmployee(empForm, bundle.employees, actor, canFinancials);
@@ -758,6 +800,9 @@ export const HrHub: React.FC<HrHubProps> = ({
     e.preventDefault();
     if (!deviceForm.deviceCode.trim() || !deviceForm.deviceName.trim()) {
       return toast.error('كود الجهاز واسم الجهاز مطلوبان');
+    }
+    if (locations.length > 0 && !deviceForm.branchId) {
+      return toast.error('يرجى تحديد الفرع لجهاز البصمة');
     }
     const loc = locations.find((l) => l.id === deviceForm.branchId);
     setBusy(true);
@@ -2250,7 +2295,9 @@ export const HrHub: React.FC<HrHubProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="text-xs font-bold text-[#718394] block mb-1">الفرع / مقر العمل</label>
+                        <label className="text-xs font-bold text-[#718394] block mb-1">
+                          {locations.length > 0 ? 'الفرع / مقر العمل *' : 'الفرع / مقر العمل'}
+                        </label>
                         <select
                           value={empForm.branchId || ''}
                           onChange={(e) => {
@@ -2258,8 +2305,9 @@ export const HrHub: React.FC<HrHubProps> = ({
                             setEmpForm({ ...empForm, branchId: loc?.id || '', branchName: loc?.name || '' });
                           }}
                           className={inputClass}
+                          required={locations.length > 0}
                         >
-                          <option value="">غير محدد</option>
+                          <option value="">-- اختر الفرع --</option>
                           {locations.map((loc) => (
                             <option key={loc.id} value={loc.id}>
                               {loc.name}
@@ -3170,8 +3218,9 @@ export const HrHub: React.FC<HrHubProps> = ({
                   value={deviceForm.branchId}
                   onChange={(e) => setDeviceForm({ ...deviceForm, branchId: e.target.value })}
                   className={inputClass}
+                  required={locations.length > 0}
                 >
-                  <option value="">الفرع المرتبط...</option>
+                  <option value="">{locations.length > 0 ? 'الفرع المرتبط *...' : 'الفرع المرتبط...'}</option>
                   {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                 </select>
                 <select
@@ -5264,8 +5313,13 @@ export const HrHub: React.FC<HrHubProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
               <input type="text" placeholder="مناسبة العطلة..." value={holidayTitle} onChange={(e) => setHolidayTitle(e.target.value)} className={inputClass} />
               <input type="date" value={holidayDate} onChange={(e) => setHolidayDate(e.target.value)} className={inputClass} />
-              <select value={holidayBranchId} onChange={(e) => setHolidayBranchId(e.target.value)} className={inputClass}>
-                <option value="">جميع الفروع</option>
+              <select
+                value={holidayBranchId}
+                onChange={(e) => setHolidayBranchId(e.target.value)}
+                className={inputClass}
+                required={locations.length > 0}
+              >
+                <option value="">{locations.length > 0 ? '-- اختر الفرع * --' : 'جميع الفروع'}</option>
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
               <button
@@ -5273,6 +5327,7 @@ export const HrHub: React.FC<HrHubProps> = ({
                 disabled={busy}
                 onClick={() => {
                   if (!holidayTitle.trim() || !holidayDate) return toast.error('الاسم والتاريخ مطلوبان');
+                  if (locations.length > 0 && !holidayBranchId) return toast.error('يرجى تحديد الفرع للعطلة الرسمية');
                   const loc = locations.find((l) => l.id === holidayBranchId);
                   void addHrHoliday({
                     title: holidayTitle,

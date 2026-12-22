@@ -20,11 +20,17 @@ import {
   filterSameDaySlotsFromCurrentHour,
   formatLocationFullAddress,
   formatShiftsArabic,
-  generateSlotsForShifts,
   getLocationShiftsForDate,
-  isLocationOpenOnDate,
   type ClinicLocation,
 } from './clinicLocations';
+import {
+  filterDoctorsByBranch,
+  getDoctorBranchSlotsForDate,
+  isDoctorAssignedToBranch,
+  resolveDoctorBranchShiftsForDate,
+  resolveDoctorDatesForBranch,
+  type DoctorBranchAssignment,
+} from './branchService';
 import {
   computeBookingExpectedFee,
   generateClinicTimeSlots,
@@ -96,6 +102,8 @@ interface StaffBookingModalProps {
   contractingList: { id: number; name: string }[];
   staffMembers: StaffAssigneeOption[];
   locations?: ClinicLocation[];
+  doctorBranchAssignments?: DoctorBranchAssignment[];
+  doctorUuidById?: (doc: ValidationDoctor) => string | undefined;
   workingHours: { weekdays: string; friday: string };
   currentUser: PermissionUser;
   actor: StaffActor;
@@ -117,6 +125,8 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   contractingList,
   staffMembers,
   locations = [],
+  doctorBranchAssignments = [],
+  doctorUuidById,
   workingHours,
   currentUser,
   actor,
@@ -175,6 +185,24 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     [activeLocations, locationId],
   );
 
+  const branchDoctors = useMemo(
+    () =>
+      filterDoctorsByBranch(
+        doctors,
+        selectedLocation?.id || null,
+        doctorBranchAssignments,
+        doctorUuidById,
+      ),
+    [doctors, selectedLocation?.id, doctorBranchAssignments, doctorUuidById],
+  );
+
+  const getDoctorAssignment = (doc: ValidationDoctor | null | undefined, loc: ClinicLocation | null) => {
+    if (!doc || !loc) return null;
+    const uuid = doctorUuidById ? doctorUuidById(doc) : String(doc.id);
+    if (!uuid) return null;
+    return isDoctorAssignedToBranch(uuid, loc.id, doctorBranchAssignments);
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     void listPatients()
@@ -213,14 +241,28 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     setNotes(prefilledLead?.notes || '');
     const initialLoc = activeLocations.length === 1 ? activeLocations[0] : (activeLocations[0] || null);
     setLocationId(initialLoc?.id || '');
-    setDoctorId(doctors[0]?.id || 0);
+    const initialDocs = filterDoctorsByBranch(
+      doctors,
+      initialLoc?.id || null,
+      doctorBranchAssignments,
+      doctorUuidById,
+    );
+    const initialDoc = initialDocs[0] || null;
+    setDoctorId(initialDoc?.id || 0);
     const matchedSvc = prefilledLead?.interestedService
       ? services.find((s) => s.title === prefilledLead.interestedService)
       : undefined;
     setService(matchedSvc?.title || services[0]?.title || '');
-    const firstDates = upcomingDates(doctors[0]?.availableDates || [], todayStr, true).filter(
-      (d) => !initialLoc || isLocationOpenOnDate(initialLoc, d),
-    );
+    const initialAssign = initialDoc && initialLoc ? getDoctorAssignment(initialDoc, initialLoc)?.assignment : null;
+    const firstDates = initialDoc
+      ? resolveDoctorDatesForBranch({
+          doctorAvailableDates: initialDoc.availableDates || [],
+          branch: initialLoc,
+          assignment: initialAssign,
+          todayStr,
+          allowSameDay: true,
+        })
+      : [];
     setDate(firstDates[0] || '');
     setTime('');
     setBookingType('cash');
@@ -235,24 +277,50 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   }, [isOpen, prefilledPatient, prefilledLead, actor.userId, canCreatePatient, isAdmin, todayStr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedDoctor = useMemo(
-    () => doctors.find((d) => d.id === doctorId) || null,
-    [doctors, doctorId],
+    () => branchDoctors.find((d) => d.id === doctorId) || doctors.find((d) => d.id === doctorId) || null,
+    [branchDoctors, doctors, doctorId],
   );
+
+  const selectedDoctorBranchCheck = useMemo(
+    () => getDoctorAssignment(selectedDoctor, selectedLocation),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedDoctor, selectedLocation, doctorBranchAssignments],
+  );
+
+  const selectedDoctorForFee = useMemo(() => {
+    if (!selectedDoctor) return null;
+    const customFee = selectedDoctorBranchCheck?.assignment?.customFee;
+    if (customFee !== undefined && customFee !== null && !Number.isNaN(Number(customFee))) {
+      return { ...selectedDoctor, fee: Number(customFee) };
+    }
+    return selectedDoctor;
+  }, [selectedDoctor, selectedDoctorBranchCheck]);
 
   useEffect(() => {
     if (!isOpen || allowOverride) return;
-    if (!doctorId && doctors.length > 0) {
-      setDoctorId(doctors[0].id);
+    if (selectedLocation && doctorId && !branchDoctors.some((d) => d.id === doctorId)) {
+      setDoctorId(0);
+      setDate('');
+      setTime('');
       return;
     }
-    const validDates = upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(
-      (d) => !selectedLocation || isLocationOpenOnDate(selectedLocation, d),
-    );
+    if (!doctorId && branchDoctors.length > 0 && !selectedLocation) {
+      setDoctorId(branchDoctors[0].id);
+      return;
+    }
+    if (!selectedDoctor) return;
+    const validDates = resolveDoctorDatesForBranch({
+      doctorAvailableDates: selectedDoctor.availableDates || [],
+      branch: selectedLocation,
+      assignment: selectedDoctorBranchCheck?.assignment,
+      todayStr,
+      allowSameDay: true,
+    });
     if (validDates.length > 0 && (!date || !validDates.includes(date))) {
       setDate(validDates[0]);
       setTime('');
     }
-  }, [isOpen, allowOverride, doctorId, doctors, selectedDoctor, selectedLocation, date, todayStr]);
+  }, [isOpen, allowOverride, doctorId, branchDoctors, selectedDoctor, selectedLocation, selectedDoctorBranchCheck, date, todayStr]);
 
   useEffect(() => {
     setServerTakenSlots([]);
@@ -280,10 +348,16 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   // Staff can book same-day appointments; the public site cannot.
   const doctorDates = useMemo(
     () =>
-      upcomingDates(selectedDoctor?.availableDates || [], todayStr, true)
-        .filter((d) => d >= todayStr)
-        .filter((d) => !selectedLocation || allowOverride || isLocationOpenOnDate(selectedLocation, d)),
-    [selectedDoctor, todayStr, selectedLocation, allowOverride],
+      selectedDoctor
+        ? resolveDoctorDatesForBranch({
+            doctorAvailableDates: selectedDoctor.availableDates || [],
+            branch: selectedLocation,
+            assignment: selectedDoctorBranchCheck?.assignment,
+            todayStr,
+            allowSameDay: true,
+          }).filter((d) => d >= todayStr)
+        : [],
+    [selectedDoctor, todayStr, selectedLocation, selectedDoctorBranchCheck],
   );
 
   const locationTimeSlots = useMemo(() => {
@@ -292,8 +366,11 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
 
     let baseSlots: string[] = TIME_SLOTS;
     if (selectedLocation) {
-      const shifts = getLocationShiftsForDate(selectedLocation, date);
-      baseSlots = generateSlotsForShifts(shifts);
+      baseSlots = getDoctorBranchSlotsForDate(
+        selectedLocation,
+        selectedDoctorBranchCheck?.assignment,
+        date,
+      );
     } else {
       const friday = weekdayOf(date) === 5;
       const hoursText = friday ? workingHours.friday : workingHours.weekdays;
@@ -307,7 +384,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
     }
 
     return filterSameDaySlotsFromCurrentHour(baseSlots, date, { todayStr });
-  }, [selectedLocation, date, allowOverride, workingHours, todayStr]);
+  }, [selectedLocation, selectedDoctorBranchCheck, date, allowOverride, workingHours, todayStr]);
 
   const availableTimeSlots = useMemo(() => {
     if (allowOverride) return locationTimeSlots;
@@ -331,8 +408,8 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   }, [patients, patientSearch]);
 
   const expectedFee = useMemo(
-    () => computeBookingExpectedFee(service, selectedDoctor, services),
-    [service, selectedDoctor, services],
+    () => computeBookingExpectedFee(service, selectedDoctorForFee, services),
+    [service, selectedDoctorForFee, services],
   );
 
   const liveValidation = useMemo(
@@ -344,7 +421,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         age,
         governorate,
         center,
-        doctor: selectedDoctor,
+        doctor: selectedDoctorForFee,
         service,
         date,
         time,
@@ -358,6 +435,8 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
         totalLocationsCount: (locations || []).length,
         activeLocationsCount: activeLocations.length,
         serverTakenSlots,
+        doctorBranchAssignment: selectedDoctorBranchCheck?.assignment || null,
+        doctorBranchEnforced: Boolean(selectedLocation && selectedDoctorBranchCheck?.enforced),
       }),
     [
       patientName,
@@ -366,7 +445,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
       age,
       governorate,
       center,
-      selectedDoctor,
+      selectedDoctorForFee,
       service,
       date,
       time,
@@ -379,6 +458,7 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
       locations,
       activeLocations.length,
       serverTakenSlots,
+      selectedDoctorBranchCheck,
     ],
   );
 
@@ -399,9 +479,27 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
   const handleLocationChange = (nextLocId: string) => {
     setLocationId(nextLocId);
     const nextLoc = activeLocations.find((l) => l.id === nextLocId) || null;
-    const valid = upcomingDates(selectedDoctor?.availableDates || [], todayStr, true).filter(
-      (d) => !nextLoc || allowOverride || isLocationOpenOnDate(nextLoc, d),
+    const allowedDocs = filterDoctorsByBranch(
+      doctors,
+      nextLoc?.id || null,
+      doctorBranchAssignments,
+      doctorUuidById,
     );
+    const keepDoc = allowedDocs.find((d) => d.id === doctorId) || null;
+    if (!keepDoc) {
+      setDoctorId(0);
+      setDate('');
+      setTime('');
+      return;
+    }
+    const nextAssign = nextLoc ? getDoctorAssignment(keepDoc, nextLoc)?.assignment : null;
+    const valid = resolveDoctorDatesForBranch({
+      doctorAvailableDates: keepDoc.availableDates || [],
+      branch: nextLoc,
+      assignment: nextAssign,
+      todayStr,
+      allowSameDay: true,
+    });
     if (!valid.includes(date)) {
       setDate(valid[0] || '');
     }
@@ -410,10 +508,17 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
 
   const handleDoctorChange = (nextId: number) => {
     setDoctorId(nextId);
-    const nextDoc = doctors.find((d) => d.id === nextId);
-    const valid = upcomingDates(nextDoc?.availableDates || [], todayStr, true).filter(
-      (d) => !selectedLocation || allowOverride || isLocationOpenOnDate(selectedLocation, d),
-    );
+    const nextDoc = branchDoctors.find((d) => d.id === nextId) || doctors.find((d) => d.id === nextId);
+    const nextAssign = nextDoc && selectedLocation ? getDoctorAssignment(nextDoc, selectedLocation)?.assignment : null;
+    const valid = nextDoc
+      ? resolveDoctorDatesForBranch({
+          doctorAvailableDates: nextDoc.availableDates || [],
+          branch: selectedLocation,
+          assignment: nextAssign,
+          todayStr,
+          allowSameDay: true,
+        })
+      : [];
     if (!valid.includes(date)) {
       setDate(valid[0] || '');
     }
@@ -714,9 +819,23 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
                     {date && (
                       <div className="text-[11px] font-bold text-[#087F8C] fv-num">
                         ساعات العمل يوم {arabicWeekday(date)}:{' '}
-                        {getLocationShiftsForDate(selectedLocation, date).length > 0
-                          ? formatShiftsArabic(getLocationShiftsForDate(selectedLocation, date))
-                          : 'مغلق في هذا اليوم'}
+                        {selectedDoctor
+                          ? resolveDoctorBranchShiftsForDate(
+                              selectedLocation,
+                              selectedDoctorBranchCheck?.assignment,
+                              date,
+                            ).length > 0
+                            ? formatShiftsArabic(
+                                resolveDoctorBranchShiftsForDate(
+                                  selectedLocation,
+                                  selectedDoctorBranchCheck?.assignment,
+                                  date,
+                                ),
+                              )
+                            : 'الطبيب غير متاح في هذا اليوم'
+                          : getLocationShiftsForDate(selectedLocation, date).length > 0
+                            ? formatShiftsArabic(getLocationShiftsForDate(selectedLocation, date))
+                            : 'مغلق في هذا اليوم'}
                       </div>
                     )}
                   </div>
@@ -732,14 +851,27 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
                 required
                 value={doctorId}
                 onChange={(e) => handleDoctorChange(Number(e.target.value))}
+                disabled={activeLocations.length > 0 && !selectedLocation}
                 className={inputClass}
               >
-                <option value={0}>اختر الطبيب</option>
-                {doctors.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.fee} ج.م)
-                  </option>
-                ))}
+                <option value={0}>
+                  {activeLocations.length > 0 && !selectedLocation
+                    ? 'اختر الفرع أولاً'
+                    : branchDoctors.length === 0
+                      ? 'لا يوجد أطباء متاحون بهذا الفرع'
+                      : 'اختر الطبيب'}
+                </option>
+                {branchDoctors.map((d) => {
+                  const customFee = selectedLocation
+                    ? getDoctorAssignment(d, selectedLocation)?.assignment?.customFee
+                    : null;
+                  const displayFee = customFee !== undefined && customFee !== null ? Number(customFee) : d.fee;
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({displayFee} ج.م)
+                    </option>
+                  );
+                })}
               </select>
             </div>
             <div>

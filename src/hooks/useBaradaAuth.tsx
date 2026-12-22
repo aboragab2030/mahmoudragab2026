@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { User as SupabaseUser, Session } from '@supabase/supabase-js';
 
+import { DASHBOARD_PERMISSIONS } from '@/barada/permissions';
+import { loadUserBranchScope } from '@/barada/branchService';
+
 export interface BaradaUser {
   id: string;
   name: string;
@@ -11,6 +14,9 @@ export interface BaradaUser {
   role: 'admin' | 'staff';
   permissions: string[];
   isActive: boolean;
+  branchScope?: 'all' | 'assigned';
+  assignedBranchIds?: string[];
+  defaultBranchId?: string | null;
 }
 
 interface AuthState {
@@ -32,8 +38,6 @@ export const MODULE_PERMISSIONS = {
   payments: 'manage_payments',
   audit: 'view_audit_log',
 };
-
-import { DASHBOARD_PERMISSIONS } from '@/barada/permissions';
 
 const ALL_PERMISSIONS = [
   ...DASHBOARD_PERMISSIONS.map((p) => p.id),
@@ -113,6 +117,12 @@ export function useBaradaAuth() {
       const displayName = profileData?.name || userName || userEmail?.split('@')[0] || 'User';
       const loginUsername = profileData?.login_username || userEmail?.split('@')[0] || '';
 
+      // Fetch multi-branch scope safely (defaults to 'all' if DB migration hasn't run yet)
+      const branchScopeInfo =
+        role === 'admin'
+          ? { branchScope: 'all' as const, defaultBranchId: null, assignedBranchIds: [] as string[] }
+          : await loadUserBranchScope(userId);
+
       const baradaUser: BaradaUser = {
         id: userId,
         name: displayName,
@@ -122,6 +132,9 @@ export function useBaradaAuth() {
         role: role as 'admin' | 'staff',
         permissions,
         isActive: profileData?.is_active !== false,
+        branchScope: branchScopeInfo.branchScope,
+        assignedBranchIds: branchScopeInfo.assignedBranchIds,
+        defaultBranchId: branchScopeInfo.defaultBranchId,
       };
 
       return baradaUser;

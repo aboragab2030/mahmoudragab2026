@@ -57,6 +57,7 @@ export interface PatientBillingRecord {
   assignedStaffName?: string;
   lastPaymentAt?: string;
   lastPaymentMethod?: string;
+  branchId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -68,6 +69,7 @@ export interface PatientBillingTransaction {
   patientId?: string;
   paymentId?: string;
   revenueId?: string;
+  branchId?: string;
   transactionKind: 'payment' | 'refund' | 'reversal';
   amount: number;
   paymentMethod: AccountingPaymentMethod;
@@ -187,6 +189,7 @@ export const mapBillingRecord = (r: Row): PatientBillingRecord => ({
   assignedStaffName: r.assigned_staff_name ? String(r.assigned_staff_name) : undefined,
   lastPaymentAt: r.last_payment_at ? String(r.last_payment_at) : undefined,
   lastPaymentMethod: r.last_payment_method ? String(r.last_payment_method) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: String(r.created_at || ''),
   updatedAt: String(r.updated_at || ''),
 });
@@ -198,6 +201,7 @@ export const mapBillingTransaction = (r: Row): PatientBillingTransaction => ({
   patientId: r.patient_id ? String(r.patient_id) : undefined,
   paymentId: r.payment_id ? String(r.payment_id) : undefined,
   revenueId: r.revenue_id ? String(r.revenue_id) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   transactionKind:
     r.transaction_kind === 'refund'
       ? 'refund'

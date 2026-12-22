@@ -86,6 +86,7 @@ interface PatientQueueHubProps {
   currentUserName: string;
   doctors: Array<{ id: number; name: string }>;
   allBookings: QueueBookingInput[];
+  selectedBranchId?: string;
   cardClass: string;
   inputClass: string;
   onPrintReport: (title: string, html: string) => void;
@@ -109,6 +110,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   currentUserName,
   doctors,
   allBookings,
+  selectedBranchId = 'all',
   cardClass,
   inputClass,
   onPrintReport,
@@ -142,8 +144,29 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     defaultQueueSort: 'arrival_then_appointment',
     requireCancelReason: false,
   });
-  const [entries, setEntries] = useState<QueueEntryRecord[]>([]);
+  const [rawEntries, setEntries] = useState<QueueEntryRecord[]>([]);
   const [journeyEvents, setJourneyEvents] = useState<QueueJourneyEventRecord[]>([]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const scopedBookingIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of allBookings || []) {
+      const dbId = (b as any).databaseId || (b as any).dbId || b.id;
+      if (dbId) set.add(String(dbId));
+    }
+    return set;
+  }, [allBookings]);
+  const entries = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawEntries.filter(
+            (e) =>
+              e.branchId === selectedBranchId ||
+              (!e.branchId && Boolean(e.bookingId && scopedBookingIdSet.has(String(e.bookingId)))),
+          )
+        : rawEntries,
+    [isSpecificBranch, rawEntries, selectedBranchId, scopedBookingIdSet],
+  );
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -192,8 +215,19 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   // Reports Date Range
   const [reportFromDate, setReportFromDate] = useState<string>(todayStr);
   const [reportToDate, setReportToDate] = useState<string>(todayStr);
-  const [reportEntries, setReportEntries] = useState<QueueEntryRecord[]>([]);
+  const [rawReportEntries, setReportEntries] = useState<QueueEntryRecord[]>([]);
   const [reportEvents, setReportEvents] = useState<QueueJourneyEventRecord[]>([]);
+  const reportEntries = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawReportEntries.filter(
+            (e) =>
+              e.branchId === selectedBranchId ||
+              (!e.branchId && Boolean(e.bookingId && scopedBookingIdSet.has(String(e.bookingId)))),
+          )
+        : rawReportEntries,
+    [isSpecificBranch, rawReportEntries, selectedBranchId, scopedBookingIdSet],
+  );
   const [reportLoading, setReportLoading] = useState(false);
 
   // Settings Form Draft

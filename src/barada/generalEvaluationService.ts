@@ -131,6 +131,7 @@ export interface EvaluationRecord {
   feedbackType: EvaluationFeedbackType;
   patientId?: string;
   bookingId?: string;
+  branchId?: string;
   patientName: string;
   patientPhone: string;
   patientFileNumber?: string;
@@ -192,6 +193,7 @@ export interface EvaluationComplaintRecord {
   status: ComplaintLifecycleStatus | string;
   patientId?: string;
   bookingId?: string;
+  branchId?: string;
   evaluationId?: string;
   assignedStaffId?: string;
   assignedStaffName?: string;
@@ -312,6 +314,7 @@ export const mapEvaluationRow = (r: Record<string, unknown>): EvaluationRecord =
   feedbackType: (String(r.feedback_type || 'evaluation') as EvaluationFeedbackType),
   patientId: r.patient_id ? String(r.patient_id) : undefined,
   bookingId: r.booking_id ? String(r.booking_id) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   patientName: String(r.patient_name || 'مريض زائر'),
   patientPhone: String(r.patient_phone || ''),
   patientFileNumber: r.patient_file_number ? String(r.patient_file_number) : undefined,

@@ -5,6 +5,10 @@ import {
   parseFlexibleTimeToMinutes,
   type ClinicLocation,
 } from './clinicLocations';
+import {
+  resolveDoctorBranchShiftsForDate,
+  type DoctorBranchAssignment,
+} from './branchService';
 
 export type BookingSourceType = 'website' | 'staff' | 'admin';
 
@@ -59,6 +63,8 @@ export interface BookingRuleValidationInput {
   totalLocationsCount?: number;
   activeLocationsCount?: number;
   serverTakenSlots?: string[];
+  doctorBranchAssignment?: DoctorBranchAssignment | null;
+  doctorBranchEnforced?: boolean;
 }
 
 export interface BookingRuleValidationResult {
@@ -291,13 +297,67 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
     }
   }
 
-  if (!input.doctor.availableDates || !input.doctor.availableDates.includes(input.date)) {
+  if (input.location && input.doctorBranchEnforced) {
+    if (!input.doctorBranchAssignment) {
+      return {
+        ok: false,
+        code: 'DOCTOR_NOT_ASSIGNED_TO_BRANCH',
+        message: `عذراً، الطبيب المختار غير معيّن للعمل في فرع (${input.location.name}).`,
+        overridable: false,
+      };
+    }
+    if (input.doctorBranchAssignment.isActive === false) {
+      return {
+        ok: false,
+        code: 'DOCTOR_INACTIVE_AT_BRANCH',
+        message: `عذراً، الطبيب المختار غير متاح حالياً للحجز في فرع (${input.location.name}).`,
+        overridable: false,
+      };
+    }
+  }
+
+  const effectiveDoctorDates =
+    input.doctorBranchAssignment?.availableDates && input.doctorBranchAssignment.availableDates.length > 0
+      ? input.doctorBranchAssignment.availableDates
+      : input.doctor.availableDates || [];
+
+  if (!effectiveDoctorDates.includes(input.date)) {
     return {
       ok: false,
       code: 'DOCTOR_UNAVAILABLE_DATE',
-      message: 'التاريخ المختار ليس ضمن أيام عمل الطبيب المحددة في النظام.',
+      message: input.location
+        ? `الطبيب المختار لا يعمل في فرع (${input.location.name}) في هذا التاريخ.`
+        : 'التاريخ المختار ليس ضمن أيام عمل الطبيب المحددة في النظام.',
       overridable: true,
     };
+  }
+
+  if (
+    input.location &&
+    input.doctorBranchAssignment?.weeklySchedule &&
+    Object.keys(input.doctorBranchAssignment.weeklySchedule).length > 0
+  ) {
+    const docBranchShifts = resolveDoctorBranchShiftsForDate(
+      input.location,
+      input.doctorBranchAssignment,
+      input.date,
+    );
+    if (docBranchShifts.length === 0) {
+      return {
+        ok: false,
+        code: 'DOCTOR_UNAVAILABLE_AT_BRANCH_DATE',
+        message: `عذراً، الطبيب المختار لا يعمل في فرع (${input.location.name}) في هذا اليوم.`,
+        overridable: true,
+      };
+    }
+    if (!isSlotInLocationShifts(input.time, docBranchShifts)) {
+      return {
+        ok: false,
+        code: 'DOCTOR_OUTSIDE_BRANCH_HOURS',
+        message: `الوقت المختار خارج ساعات عمل الطبيب في فرع (${input.location.name}).`,
+        overridable: true,
+      };
+    }
   }
   if (
     input.serverDayFull ||

@@ -18,6 +18,14 @@ export interface DaySchedule {
 export type WeekdayKey = "0" | "1" | "2" | "3" | "4" | "5" | "6";
 export type WeeklySchedule = Record<WeekdayKey, DaySchedule>;
 
+export interface BranchSettings {
+  receiptHeader?: string;
+  receiptFooter?: string;
+  maxDailyBookingsOverride?: number | null;
+  defaultCurrency?: string;
+  [key: string]: unknown;
+}
+
 export interface ClinicLocation {
   id: string;
   name: string;
@@ -29,6 +37,12 @@ export interface ClinicLocation {
   isActive: boolean;
   weeklySchedule: WeeklySchedule;
   displayOrder: number;
+  branchCode?: string;
+  isMain?: boolean;
+  whatsappNumber?: string;
+  email?: string;
+  mapLocationUrl?: string;
+  branchSettings?: BranchSettings;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -43,6 +57,12 @@ export interface ClinicLocationInput {
   isActive: boolean;
   weeklySchedule: WeeklySchedule;
   displayOrder?: number;
+  branchCode?: string;
+  isMain?: boolean;
+  whatsappNumber?: string;
+  email?: string;
+  mapLocationUrl?: string;
+  branchSettings?: BranchSettings;
 }
 
 export const WEEKDAY_KEYS: WeekdayKey[] = ["6", "0", "1", "2", "3", "4", "5"];
@@ -416,6 +436,15 @@ export const rowToClinicLocation = (row: Record<string, unknown>): ClinicLocatio
   isActive: row.is_active !== false,
   weeklySchedule: normalizeWeeklySchedule(row.weekly_schedule),
   displayOrder: typeof row.display_order === "number" ? row.display_order : 100,
+  branchCode: row.branch_code ? String(row.branch_code) : undefined,
+  isMain: row.is_main === true,
+  whatsappNumber: row.whatsapp_number ? String(row.whatsapp_number) : undefined,
+  email: row.email ? String(row.email) : undefined,
+  mapLocationUrl: row.map_location_url ? String(row.map_location_url) : undefined,
+  branchSettings:
+    row.branch_settings && typeof row.branch_settings === "object" && !Array.isArray(row.branch_settings)
+      ? (row.branch_settings as BranchSettings)
+      : undefined,
   createdAt: row.created_at ? String(row.created_at) : undefined,
   updatedAt: row.updated_at ? String(row.updated_at) : undefined,
 });
@@ -430,6 +459,12 @@ export const clinicLocationToRow = (input: ClinicLocationInput) => ({
   is_active: input.isActive !== false,
   weekly_schedule: input.weeklySchedule as unknown as Json,
   display_order: typeof input.displayOrder === "number" ? input.displayOrder : 100,
+  ...(input.branchCode !== undefined ? { branch_code: input.branchCode.trim().toUpperCase() || null } : {}),
+  ...(input.isMain !== undefined ? { is_main: Boolean(input.isMain) } : {}),
+  ...(input.whatsappNumber !== undefined ? { whatsapp_number: input.whatsappNumber.trim() || null } : {}),
+  ...(input.email !== undefined ? { email: input.email.trim() || null } : {}),
+  ...(input.mapLocationUrl !== undefined ? { map_location_url: input.mapLocationUrl.trim() || null } : {}),
+  ...(input.branchSettings !== undefined ? { branch_settings: input.branchSettings as unknown as Json } : {}),
 });
 
 export function translateLocationBookingError(errorMessage: string): string | null {
@@ -457,6 +492,18 @@ export function translateLocationBookingError(errorMessage: string): string | nu
   }
   if (msg.includes("DOCTOR_HOUR_FULL")) {
     return "عذراً، اكتمل عدد المرضى المسموح به لهذا الطبيب في هذه الساعة.";
+  }
+  if (msg.includes("DOCTOR_NOT_ASSIGNED_TO_BRANCH")) {
+    return "عذراً، هذا الطبيب غير معيّن للعمل في الفرع المختار.";
+  }
+  if (msg.includes("DOCTOR_INACTIVE_AT_BRANCH")) {
+    return "عذراً، هذا الطبيب غير متاح حالياً للحجز في الفرع المختار.";
+  }
+  if (msg.includes("DOCTOR_UNAVAILABLE_AT_BRANCH_DATE")) {
+    return "عذراً، هذا الطبيب لا يعمل في الفرع المختار في هذا التاريخ. يرجى اختيار تاريخ آخر.";
+  }
+  if (msg.includes("DOCTOR_OUTSIDE_BRANCH_HOURS")) {
+    return "عذراً، الوقت المختار خارج ساعات عمل الطبيب في هذا الفرع.";
   }
   if (msg.includes("LOCATION_HAS_BOOKINGS")) {
     return "لا يمكن حذف هذا المكان لارتباطه بمواعيد أو حجوزات سابقة. يمكنك تعطيله بدلاً من الحذف للحفاظ على السجلات.";
@@ -505,7 +552,7 @@ export async function createClinicLocation(
 
   const { data, error } = await supabase
     .from("clinic_locations")
-    .insert([rowPayload])
+    .insert([rowPayload as any])
     .select("*")
     .single();
 
@@ -553,7 +600,7 @@ export async function updateClinicLocation(
 
   const { data, error } = await supabase
     .from("clinic_locations")
-    .update(updatePayload)
+    .update(updatePayload as any)
     .eq("id", id)
     .select("*")
     .single();

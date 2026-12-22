@@ -69,6 +69,13 @@ import {
 } from './generalEvaluationService';
 import { loadQueueEntries } from './patientQueueService';
 import type { QueueEntryRecord } from './patientQueueTypes';
+import type { ClinicLocation } from './clinicLocations';
+import {
+  computeBranchComparisonMetrics,
+  type BranchFilterValue,
+  type DoctorBranchAssignment,
+} from './branchService';
+import { canViewAllBranches } from './permissions';
 
 // Types matching parent component
 interface Booking {
@@ -142,6 +149,12 @@ interface OverviewDashboardProps {
   staffCount?: number;
   contractingCompaniesCount?: number;
   complaintsFallback?: any[];
+  branches?: ClinicLocation[];
+  selectedBranchId?: BranchFilterValue;
+  onSelectBranch?: (branchId: BranchFilterValue) => void;
+  doctorAssignments?: DoctorBranchAssignment[];
+  allBranchesBookings?: Booking[];
+  allBranchesOperations?: Operation[];
 }
 
 type DatePreset =
@@ -161,6 +174,7 @@ interface EmrSummaryState {
   upcomingFollowups: number;
   recentFollowups: EmrFollowup[];
   recentInvestigations: EmrInvestigation[];
+  recentEncounters?: Array<{ branchId?: string; bookingId?: string; operationId?: string; patientId?: string }>;
 }
 
 interface MarketingSummaryState {
@@ -185,12 +199,15 @@ interface ConnectedModuleData {
   partners: PartnersBundle | null;
   marketing: MarketingSummaryState | null;
   hr: HrBundle | null;
-  emr: EmrSummaryState | null;
+  emr: (EmrSummaryState & { recentEncounters?: Array<{ branchId?: string; bookingId?: string; operationId?: string; patientId?: string }> }) | null;
   evaluation: EvaluationSummaryState | null;
   queueToday: QueueEntryRecord[];
   offersCount: number | null;
+  offersRows?: Array<{ id: any; branch_id?: string | null }>;
   videosCount: number | null;
   paymentsSummary: PaymentsSummaryState | null;
+  instapayRows?: Array<{ id: any; status?: string | null; booking_id?: string | null }>;
+  paymentRows?: Array<{ id: any; status?: string | null; branch_id?: string | null; booking_id?: string | null }>;
   errors: string[];
 }
 
@@ -429,8 +446,14 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   staffCount,
   contractingCompaniesCount,
   complaintsFallback = [],
+  branches = [],
+  selectedBranchId = 'all',
+  onSelectBranch,
+  doctorAssignments = [],
+  allBranchesBookings,
+  allBranchesOperations,
 }) => {
-  const [contactLogs, setContactLogs] = useState<any[]>([]);
+  const [rawContactLogs, setContactLogs] = useState<any[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [modulesLoading, setModulesLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -441,7 +464,7 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [customStart, setCustomStart] = useState(() => addDays(todayStr(), -29));
   const [customEnd, setCustomEnd] = useState(() => todayStr());
 
-  const [modules, setModules] = useState<ConnectedModuleData>({
+  const [rawModules, setModules] = useState<ConnectedModuleData>({
     accounting: null,
     partners: null,
     marketing: null,
@@ -450,8 +473,11 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     evaluation: null,
     queueToday: [],
     offersCount: null,
+    offersRows: [],
     videosCount: null,
     paymentsSummary: null,
+    instapayRows: [],
+    paymentRows: [],
     errors: [],
   });
 
@@ -519,8 +545,11 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     let nextEvaluation: EvaluationSummaryState | null = null;
     let nextQueue: QueueEntryRecord[] = [];
     let nextOffersCount: number | null = null;
+    let nextOffersRows: Array<{ id: any; branch_id?: string | null }> = [];
     let nextVideosCount: number | null = null;
     let nextPayments: PaymentsSummaryState | null = null;
+    let nextInstapayRows: Array<{ id: any; status?: string | null; booking_id?: string | null }> = [];
+    let nextPaymentRows: Array<{ id: any; status?: string | null; branch_id?: string | null; booking_id?: string | null }> = [];
 
     if (canSee('accounting')) {
       tasks.push(
@@ -581,6 +610,7 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               upcomingFollowups: res.upcomingFollowups,
               recentFollowups: res.recentFollowups,
               recentInvestigations: res.recentInvestigations,
+              recentEncounters: res.recentEncounters,
             };
           })
           .catch(() => {
@@ -617,8 +647,9 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       tasks.push(
         (async () => {
           try {
-            const { data } = await supabase.from('offers').select('id');
-            nextOffersCount = Array.isArray(data) ? data.length : 0;
+            const { data } = await supabase.from('offers').select('id,branch_id');
+            nextOffersRows = Array.isArray(data) ? (data as any[]) : [];
+            nextOffersCount = nextOffersRows.length;
           } catch {
             errors.push('العروض');
           }
@@ -642,17 +673,17 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
         (async () => {
           try {
             const [instRes, payRes] = await Promise.all([
-              supabase.from('instapay_submissions' as any).select('id,status'),
-              supabase.from('payments').select('id,status'),
+              supabase.from('instapay_submissions' as any).select('id,status,booking_id'),
+              supabase.from('payments').select('id,status,branch_id,booking_id'),
             ]);
-            const instRows = Array.isArray(instRes.data) ? (instRes.data as any[]) : [];
-            const payRows = Array.isArray(payRes.data) ? (payRes.data as any[]) : [];
+            nextInstapayRows = Array.isArray(instRes.data) ? (instRes.data as any[]) : [];
+            nextPaymentRows = Array.isArray(payRes.data) ? (payRes.data as any[]) : [];
             nextPayments = {
-              pendingInstapay: instRows.filter(
+              pendingInstapay: nextInstapayRows.filter(
                 (r) => String(r.status || '').toUpperCase() === 'PENDING' || String(r.status || '').toUpperCase() === 'SUBMITTED',
               ).length,
-              paidPaymentsCount: payRows.filter((r) => r.status === 'paid').length,
-              pendingPaymentsCount: payRows.filter((r) => r.status === 'pending').length,
+              paidPaymentsCount: nextPaymentRows.filter((r) => r.status === 'paid').length,
+              pendingPaymentsCount: nextPaymentRows.filter((r) => r.status === 'pending').length,
             };
           } catch {
             errors.push('المدفوعات');
@@ -671,8 +702,11 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       evaluation: nextEvaluation,
       queueToday: nextQueue,
       offersCount: nextOffersCount,
+      offersRows: nextOffersRows,
       videosCount: nextVideosCount,
       paymentsSummary: nextPayments,
+      instapayRows: nextInstapayRows,
+      paymentRows: nextPaymentRows,
       errors,
     });
     setModulesLoading(false);
@@ -688,6 +722,203 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
     }, 60000);
     return () => clearInterval(interval);
   }, [fetchLogs, fetchConnectedModules]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+
+  const branchBookingUuidSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of bookings as any[]) {
+      if (b?.databaseId) set.add(String(b.databaseId));
+      if (b?.id !== undefined && b?.id !== null) set.add(String(b.id));
+    }
+    return set;
+  }, [bookings]);
+
+  const branchOperationIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of operations as any[]) {
+      if (o?.dbId) set.add(String(o.dbId));
+      if (o?.id !== undefined && o?.id !== null) set.add(String(o.id));
+    }
+    return set;
+  }, [operations]);
+
+  const branchPatientIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of bookings as any[]) if (b?.patientId) set.add(String(b.patientId));
+    for (const o of operations as any[]) if (o?.patientId) set.add(String(o.patientId));
+    for (const e of rawModules.emr?.recentEncounters || []) {
+      if (e.branchId === selectedBranchId && e.patientId) set.add(String(e.patientId));
+    }
+    return set;
+  }, [bookings, operations, rawModules.emr, selectedBranchId]);
+
+  const contactLogs = useMemo(() => {
+    if (!isSpecificBranch) return rawContactLogs;
+    return rawContactLogs.filter((log) => {
+      if (log.branch_id) return String(log.branch_id) === selectedBranchId;
+      if (log.item_type === 'booking') return branchBookingUuidSet.has(String(log.item_id ?? ''));
+      if (log.item_type === 'operation') return branchOperationIdSet.has(String(log.item_id ?? ''));
+      return false;
+    });
+  }, [isSpecificBranch, rawContactLogs, selectedBranchId, branchBookingUuidSet, branchOperationIdSet]);
+
+  const modules = useMemo<ConnectedModuleData>(() => {
+    if (!isSpecificBranch) return rawModules;
+
+    const accounting = rawModules.accounting
+      ? {
+          ...rawModules.accounting,
+          accounts: rawModules.accounting.accounts.filter((a) => a.branchId === selectedBranchId),
+          revenues: rawModules.accounting.revenues.filter((r) => r.branchId === selectedBranchId),
+          expenses: rawModules.accounting.expenses.filter((e) => e.branchId === selectedBranchId),
+          transfers: rawModules.accounting.transfers.filter(
+            (t) =>
+              t.branchId === selectedBranchId ||
+              t.fromBranchId === selectedBranchId ||
+              t.toBranchId === selectedBranchId,
+          ),
+          vouchers: rawModules.accounting.vouchers.filter((v) => v.branchId === selectedBranchId),
+          billingRecords: rawModules.accounting.billingRecords.filter((b) => b.branchId === selectedBranchId),
+          billingTransactions: rawModules.accounting.billingTransactions.filter(
+            (tx) => tx.branchId === selectedBranchId,
+          ),
+        }
+      : null;
+
+    const partners = rawModules.partners
+      ? (() => {
+          const orgs = rawModules.partners.organizations.filter((o) => o.branchId === selectedBranchId);
+          const orgIds = new Set(orgs.map((o) => o.id));
+          return {
+            ...rawModules.partners,
+            organizations: orgs,
+            contracts: rawModules.partners.contracts.filter((c) => orgIds.has(c.companyId)),
+            followups: rawModules.partners.followups.filter((f) => orgIds.has(f.companyId)),
+            activities: rawModules.partners.activities.filter(
+              (a) => a.branchId === selectedBranchId || (!a.branchId && orgIds.has(a.companyId)),
+            ),
+          };
+        })()
+      : null;
+
+    const marketing = rawModules.marketing
+      ? (() => {
+          const campaigns = rawModules.marketing.campaigns.filter((c) => c.branchId === selectedBranchId);
+          const campIds = new Set(campaigns.map((c) => c.id));
+          const leads = rawModules.marketing.leads.filter(
+            (l) => l.branchId === selectedBranchId || (!l.branchId && l.campaignId && campIds.has(l.campaignId)),
+          );
+          return { ...rawModules.marketing, campaigns, leads };
+        })()
+      : null;
+
+    const hr = rawModules.hr
+      ? (() => {
+          const employees = rawModules.hr.employees.filter((e) => e.branchId === selectedBranchId);
+          const empIds = new Set(employees.map((e) => e.id));
+          return {
+            ...rawModules.hr,
+            employees,
+            attendance: rawModules.hr.attendance.filter(
+              (a) => a.branchId === selectedBranchId || (!a.branchId && empIds.has(a.employeeId)),
+            ),
+            advances: rawModules.hr.advances.filter((a) => empIds.has(a.employeeId)),
+            payrolls: rawModules.hr.payrolls.filter((p) => p.branchId === selectedBranchId),
+          };
+        })()
+      : null;
+
+    const evaluation = rawModules.evaluation
+      ? {
+          evaluations: rawModules.evaluation.evaluations.filter((e) => e.branchId === selectedBranchId),
+          complaints: rawModules.evaluation.complaints.filter((c) => c.branchId === selectedBranchId),
+        }
+      : null;
+
+    const emr = rawModules.emr
+      ? (() => {
+          const encs = (rawModules.emr.recentEncounters || []).filter(
+            (e) =>
+              e.branchId === selectedBranchId ||
+              (!e.branchId &&
+                ((e.bookingId && branchBookingUuidSet.has(String(e.bookingId))) ||
+                  (e.operationId && branchOperationIdSet.has(String(e.operationId))) ||
+                  (e.patientId && branchPatientIdSet.has(String(e.patientId))))),
+          );
+          const fups = rawModules.emr.recentFollowups.filter((f) =>
+            branchPatientIdSet.has(String(f.patientId)),
+          );
+          const invs = rawModules.emr.recentInvestigations.filter((i) =>
+            branchPatientIdSet.has(String(i.patientId)),
+          );
+          return {
+            totalRecords: branchPatientIdSet.size,
+            totalEncounters: encs.length,
+            pendingInvestigations: invs.filter(
+              (i) => i.status === 'requested' || i.status === 'scheduled',
+            ).length,
+            upcomingFollowups: fups.filter((f) => f.status === 'scheduled').length,
+            recentFollowups: fups,
+            recentInvestigations: invs,
+            recentEncounters: encs,
+          };
+        })()
+      : null;
+
+    const queueToday = rawModules.queueToday.filter(
+      (q) =>
+        q.branchId === selectedBranchId ||
+        (!q.branchId && Boolean(q.bookingId && branchBookingUuidSet.has(String(q.bookingId)))),
+    );
+
+    const offersCount =
+      rawModules.offersCount !== null
+        ? (rawModules.offersRows || []).filter((o) => String(o.branch_id || '') === selectedBranchId).length
+        : null;
+
+    const paymentsSummary = rawModules.paymentsSummary
+      ? (() => {
+          const payRows = (rawModules.paymentRows || []).filter(
+            (p) =>
+              String(p.branch_id || '') === selectedBranchId ||
+              (!p.branch_id && Boolean(p.booking_id && branchBookingUuidSet.has(String(p.booking_id)))),
+          );
+          const instRows = (rawModules.instapayRows || []).filter((r) =>
+            Boolean(r.booking_id && branchBookingUuidSet.has(String(r.booking_id))),
+          );
+          return {
+            pendingInstapay: instRows.filter(
+              (r) =>
+                String(r.status || '').toUpperCase() === 'PENDING' ||
+                String(r.status || '').toUpperCase() === 'SUBMITTED',
+            ).length,
+            paidPaymentsCount: payRows.filter((r) => r.status === 'paid').length,
+            pendingPaymentsCount: payRows.filter((r) => r.status === 'pending').length,
+          };
+        })()
+      : null;
+
+    return {
+      ...rawModules,
+      accounting,
+      partners,
+      marketing,
+      hr,
+      emr,
+      evaluation,
+      queueToday,
+      offersCount,
+      paymentsSummary,
+    };
+  }, [
+    isSpecificBranch,
+    rawModules,
+    selectedBranchId,
+    branchBookingUuidSet,
+    branchOperationIdSet,
+    branchPatientIdSet,
+  ]);
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
@@ -1003,6 +1234,35 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
       },
     };
   }, [modules, canViewAccountingAmounts, period, today, bookings, contractingCompaniesCount, complaintsFallback]);
+
+  const showBranchComparison =
+    branches.length > 1 && (!currentUser || canViewAllBranches(currentUser));
+
+  const branchComparisonRows = useMemo(() => {
+    if (!showBranchComparison) return [];
+    return computeBranchComparisonMetrics({
+      branches,
+      bookings: allBranchesBookings || bookings,
+      operations: allBranchesOperations || operations,
+      revenues: canViewAccountingAmounts ? rawModules.accounting?.revenues || [] : [],
+      expenses: canViewAccountingAmounts ? rawModules.accounting?.expenses || [] : [],
+      employees: rawModules.hr?.employees || [],
+      doctorAssignments,
+      evaluations: rawModules.evaluation?.evaluations || [],
+    });
+  }, [
+    showBranchComparison,
+    branches,
+    allBranchesBookings,
+    bookings,
+    allBranchesOperations,
+    operations,
+    canViewAccountingAmounts,
+    rawModules.accounting,
+    rawModules.hr,
+    rawModules.evaluation,
+    doctorAssignments,
+  ]);
 
   // =========== Alerts ===========
   const alerts = useMemo(() => {
@@ -1899,6 +2159,108 @@ const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   onClick={onNavigate ? () => navTo('general-evaluation') : undefined}
                 />
               )}
+            </div>
+          )}
+
+          {/* Multi-Branch Comparison Panel (central admins when multiple branches exist) */}
+          {showBranchComparison && branchComparisonRows.length > 1 && (
+            <div className={cardClass} data-testid="branch-comparison-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-[#DFEAF0]">
+                <div className="flex items-center gap-2">
+                  <Building2 size={18} className="text-[#087F8C]" />
+                  <h3 className="text-base font-black text-[#172B3A]">مقارنة أداء الفروع</h3>
+                </div>
+                {selectedBranchId !== 'all' && onSelectBranch && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectBranch('all')}
+                    className="text-xs font-bold text-[#087F8C] hover:underline cursor-pointer"
+                  >
+                    عرض كافة الفروع
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-right border-collapse">
+                  <thead>
+                    <tr className="bg-[#F5FAFC] text-[#718394] border-b border-[#DFEAF0]">
+                      <th className="py-2.5 px-3 font-black">الفرع</th>
+                      <th className="py-2.5 px-3 font-black text-center">الحجوزات</th>
+                      <th className="py-2.5 px-3 font-black text-center">مؤكد / ملغي</th>
+                      <th className="py-2.5 px-3 font-black text-center">المرضى</th>
+                      <th className="py-2.5 px-3 font-black text-center">العمليات</th>
+                      {canViewAccountingAmounts && (
+                        <>
+                          <th className="py-2.5 px-3 font-black text-center">الإيرادات</th>
+                          <th className="py-2.5 px-3 font-black text-center">المصروفات</th>
+                          <th className="py-2.5 px-3 font-black text-center">الصافي</th>
+                        </>
+                      )}
+                      <th className="py-2.5 px-3 font-black text-center">الموظفين</th>
+                      <th className="py-2.5 px-3 font-black text-center">التقييم</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {branchComparisonRows.map((row) => {
+                      const isActiveSelection = selectedBranchId === row.branchId;
+                      return (
+                        <tr
+                          key={row.branchId}
+                          onClick={onSelectBranch ? () => onSelectBranch(row.branchId) : undefined}
+                          className={`border-b border-[#DFEAF0]/70 transition-colors ${
+                            onSelectBranch ? 'cursor-pointer hover:bg-[#F5FAFC]' : ''
+                          } ${isActiveSelection ? 'bg-[#EBF8FA]' : ''}`}
+                        >
+                          <td className="py-2.5 px-3 font-black text-[#172B3A]">
+                            <div className="flex items-center gap-1.5">
+                              <span>{row.branchName}</span>
+                              {row.isMain && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#1769AA]/10 text-[#1769AA]">
+                                  رئيسي
+                                </span>
+                              )}
+                              {!row.isActive && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+                                  معطل
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold fv-num">{row.totalBookings}</td>
+                          <td className="py-2.5 px-3 text-center fv-num">
+                            <span className="text-emerald-700 font-bold">{row.confirmedBookings}</span>
+                            {' / '}
+                            <span className="text-red-600 font-bold">{row.cancelledBookings}</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold fv-num">{row.uniquePatients}</td>
+                          <td className="py-2.5 px-3 text-center font-bold fv-num">{row.totalOperations}</td>
+                          {canViewAccountingAmounts && (
+                            <>
+                              <td className="py-2.5 px-3 text-center font-bold text-emerald-700 fv-num">
+                                {fmtMoney(row.revenue)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold text-red-600 fv-num">
+                                {fmtMoney(row.expenses)}
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-center font-black fv-num ${
+                                  row.netProfit >= 0 ? 'text-[#087F8C]' : 'text-red-700'
+                                }`}
+                              >
+                                {fmtMoney(row.netProfit)}
+                              </td>
+                            </>
+                          )}
+                          <td className="py-2.5 px-3 text-center font-bold fv-num">{row.employeesCount}</td>
+                          <td className="py-2.5 px-3 text-center font-bold fv-num">
+                            {row.avgRating !== null ? `${row.avgRating}/5` : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

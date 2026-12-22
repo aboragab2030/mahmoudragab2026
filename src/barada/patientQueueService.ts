@@ -165,6 +165,7 @@ export const mapQueueEntryRow = (r: Record<string, unknown>): QueueEntryRecord =
   queueNumber: Number(r.queue_number || 1),
   callOrder: Number(r.call_order || r.queue_number || 1),
   bookingId: r.booking_id ? String(r.booking_id) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   bookingRef: r.booking_ref ? String(r.booking_ref) : undefined,
   patientId: r.patient_id ? String(r.patient_id) : undefined,
   patientCode: r.patient_code ? String(r.patient_code) : undefined,

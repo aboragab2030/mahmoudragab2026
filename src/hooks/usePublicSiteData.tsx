@@ -20,6 +20,7 @@ export interface PublicSiteData {
   heroImages: any[] | null;
   partners: any[] | null;
   locations: any[] | null;
+  doctorBranchAssignments: any[] | null;
   settings: any | null;
 }
 
@@ -32,6 +33,7 @@ type PublicTable =
   | 'heroImages'
   | 'partners'
   | 'locations'
+  | 'doctorBranchAssignments'
   | 'settings';
 
 const fetchers: Record<PublicTable, () => Promise<any>> = {
@@ -84,6 +86,13 @@ const fetchers: Record<PublicTable, () => Promise<any>> = {
     if (error) return [];
     return data ?? [];
   },
+  doctorBranchAssignments: async () => {
+    const { data, error } = await supabase
+      .from('doctor_branch_assignments' as any)
+      .select('*');
+    if (error) return [];
+    return Array.isArray(data) ? data : [];
+  },
   settings: async () =>
     (await supabase.from('app_settings_public').select('*').order('updated_at', { ascending: false }).limit(1).maybeSingle()).data ?? {},
 };
@@ -98,6 +107,7 @@ export function usePublicSiteData() {
     heroImages: null,
     partners: null,
     locations: null,
+    doctorBranchAssignments: null,
     settings: null,
   });
 
@@ -123,6 +133,7 @@ export function usePublicSiteData() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'medical_videos' }, () => refresh('medicalVideos'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'medical_video_categories' }, () => refresh('medicalVideoCategories'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clinic_locations' }, () => refresh('locations'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'doctor_branch_assignments' }, () => refresh('doctorBranchAssignments'))
       .subscribe();
 
     const onFallbackChanged = () => {
@@ -134,6 +145,10 @@ export function usePublicSiteData() {
     };
     const onDoctorsChanged = () => {
       void refresh('doctors');
+      void refresh('doctorBranchAssignments');
+    };
+    const onDoctorBranchesChanged = () => {
+      void refresh('doctorBranchAssignments');
     };
     const onDataRestored = () => {
       (Object.keys(fetchers) as PublicTable[]).forEach((tbl) => {
@@ -143,11 +158,13 @@ export function usePublicSiteData() {
     const onStorageSync = (e: StorageEvent) => {
       if (e.key === 'barada_mock_db_v1') {
         void refresh('doctors');
+        void refresh('doctorBranchAssignments');
       }
     };
     window.addEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
     window.addEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
     window.addEventListener('barada-doctors-changed', onDoctorsChanged);
+    window.addEventListener('barada-doctor-branches-changed', onDoctorBranchesChanged);
     window.addEventListener('barada-realtime-refresh', onDataRestored);
     window.addEventListener(DATA_RESTORED_EVENT, onDataRestored);
     window.addEventListener('storage', onStorageSync);
@@ -156,6 +173,7 @@ export function usePublicSiteData() {
       window.removeEventListener(OFFERS_CHANGED_EVENT, onFallbackChanged);
       window.removeEventListener(MEDICAL_VIDEOS_CHANGED_EVENT, onVideosFallbackChanged);
       window.removeEventListener('barada-doctors-changed', onDoctorsChanged);
+      window.removeEventListener('barada-doctor-branches-changed', onDoctorBranchesChanged);
       window.removeEventListener('barada-realtime-refresh', onDataRestored);
       window.removeEventListener(DATA_RESTORED_EVENT, onDataRestored);
       window.removeEventListener('storage', onStorageSync);

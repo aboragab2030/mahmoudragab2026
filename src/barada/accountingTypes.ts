@@ -36,6 +36,7 @@ export interface AccountingAccount {
   notes?: string;
   isActive: boolean;
   createdByName?: string;
+  branchId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -70,6 +71,7 @@ export interface AccountingRevenue {
   sourceTable?: string;
   sourceId?: string;
   createdByName?: string;
+  branchId?: string;
   createdAt: string;
 }
 
@@ -100,6 +102,7 @@ export interface AccountingExpense {
   reversedByName?: string;
   reversedAt?: string;
   createdByName?: string;
+  branchId?: string;
   createdAt: string;
 }
 
@@ -127,6 +130,9 @@ export interface AccountingTransfer {
   status: PostingStatus;
   reversalReason?: string;
   createdByName?: string;
+  branchId?: string;
+  fromBranchId?: string;
+  toBranchId?: string;
   createdAt: string;
 }
 
@@ -151,6 +157,7 @@ export interface AccountingVoucher {
   status: PostingStatus;
   reversalReason?: string;
   createdByName?: string;
+  branchId?: string;
   createdAt: string;
 }
 

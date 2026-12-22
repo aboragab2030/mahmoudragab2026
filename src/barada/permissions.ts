@@ -254,11 +254,22 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   ...GENERAL_EVALUATION_PERMISSIONS,
   { id: 'manage_settings', label: 'الإعدادات العامة' },
   { id: 'manage_backup', label: 'النسخ الاحتياطي' },
+  { id: 'branches_manage', label: 'إدارة الفروع وإعداداتها', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_view_all', label: 'عرض كافة الفروع (إدارة مركزية)', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_compare_reports', label: 'مقارنة تقارير وأداء الفروع', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_manage_assignments', label: 'تعيين الموظفين والأطباء والخدمات للفروع', group: 'إدارة الفروع المتعددة' },
+];
+
+export const BRANCH_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'branches_manage', label: 'إدارة الفروع وإعداداتها', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_view_all', label: 'عرض كافة الفروع (إدارة مركزية)', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_compare_reports', label: 'مقارنة تقارير وأداء الفروع', group: 'إدارة الفروع المتعددة' },
+  { id: 'branches_manage_assignments', label: 'تعيين الموظفين والأطباء والخدمات للفروع', group: 'إدارة الفروع المتعددة' },
 ];
 
 // A section opens when the user has any one of its permissions; an empty list means manager only.
 export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
-  overview: ['view_overview'],
+  overview: ['view_overview', 'branches_view_all', 'branches_compare_reports'],
   doctors: ['manage_doctors'],
   bookings: [
     'manage_bookings',
@@ -295,7 +306,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
   'hero-images': ['manage_hero_images'],
   complaints: ['manage_complaints'],
   'general-evaluation': GENERAL_EVALUATION_PERMISSIONS.map(p => p.id),
-  settings: ['manage_settings'],
+  settings: ['manage_settings', 'branches_manage', 'branches_manage_assignments'],
   backup: ['manage_backup'],
   users: [],
   'paymob-settings': [],
@@ -308,7 +319,13 @@ export const SECTION_ORDER: DashboardSection[] = [
   'settings', 'backup', 'paymob-settings',
 ];
 
-export type PermissionUser = { role: 'admin' | 'staff'; permissions: string[] } | null | undefined;
+export type PermissionUser = {
+  role: 'admin' | 'staff';
+  permissions: string[];
+  branchScope?: 'all' | 'assigned';
+  assignedBranchIds?: string[];
+  defaultBranchId?: string | null;
+} | null | undefined;
 
 export function canAccessSection(user: PermissionUser, section: DashboardSection): boolean {
   if (!user) return false;
@@ -495,6 +512,49 @@ export function canViewHrFinancials(user: PermissionUser): boolean {
     hasHrPermission(user, 'hr_pay_payroll') ||
     hasHrPermission(user, 'hr_export_payroll')
   );
+}
+
+/**
+ * Multi-branch permission and isolation helpers.
+ * Existing staff default to 'all' unless explicitly restricted to assigned branches.
+ */
+export function hasBranchPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.permissions || []).includes(perm);
+}
+
+export function isBranchRestrictedUser(user: PermissionUser): boolean {
+  if (!user) return true;
+  if (user.role === 'admin') return false;
+  if ((user.permissions || []).includes('branches_view_all')) return false;
+  return user.branchScope === 'assigned';
+}
+
+export function canViewAllBranches(user: PermissionUser): boolean {
+  if (!user) return false;
+  return !isBranchRestrictedUser(user);
+}
+
+export function canAccessBranch(user: PermissionUser, branchId: string | null | undefined): boolean {
+  if (!user) return false;
+  if (canViewAllBranches(user)) return true;
+  if (!branchId) return false;
+  return (user.assignedBranchIds || []).includes(branchId);
+}
+
+export function filterRowsByBranchScope<T>(
+  rows: T[],
+  user: PermissionUser,
+  getBranchId: (row: T) => string | null | undefined,
+): T[] {
+  if (!user) return [];
+  if (canViewAllBranches(user)) return rows;
+  const allowed = new Set(user.assignedBranchIds || []);
+  return rows.filter((row) => {
+    const bid = getBranchId(row);
+    return Boolean(bid && allowed.has(bid));
+  });
 }
 
 

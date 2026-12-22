@@ -9,6 +9,7 @@ import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/
 
 import {
   ACCOUNTING_PERMISSIONS,
+  BRANCH_PERMISSIONS,
   DASHBOARD_PERMISSIONS,
   EMR_PERMISSIONS,
   GENERAL_EVALUATION_PERMISSIONS,
@@ -22,6 +23,12 @@ import {
   QUEUE_PERMISSIONS,
   STAFF_BOOKING_PERMISSIONS,
 } from './permissions';
+import { rowToClinicLocation, type ClinicLocation } from './clinicLocations';
+import {
+  loadBranchAssignments,
+  setStaffBranchAssignments,
+  type StaffBranchAssignment,
+} from './branchService';
 
 // Available permissions for staff members: one per dashboard section
 const AVAILABLE_PERMISSIONS = DASHBOARD_PERMISSIONS;
@@ -31,9 +38,10 @@ interface StaffManagementProps {
   inputClass: string;
   cardClass: string;
   currentUserId?: string;
+  selectedBranchId?: string;
 }
 
-export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffManagementProps) {
+export function StaffManagement({ inputClass, cardClass, currentUserId, selectedBranchId = 'all' }: StaffManagementProps) {
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -44,8 +52,14 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
     loginUsername: '',
     role: 'staff' as 'admin' | 'staff',
     permissions: [] as string[],
-    isActive: true
+    isActive: true,
+    branchScope: 'all' as 'all' | 'assigned',
+    assignedBranchIds: [] as string[],
+    primaryBranchId: '' as string,
+    managerBranchIds: [] as string[],
   });
+  const [branches, setBranches] = useState<ClinicLocation[]>([]);
+  const [branchAssignments, setBranchAssignments] = useState<StaffBranchAssignment[]>([]);
   const [saving, setSaving] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -87,9 +101,11 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
   const fetchStaffMembers = useCallback(async () => {
     setLoading(true);
     try {
-      const [profilesRes, rolesRes] = await Promise.all([
+      const [profilesRes, rolesRes, locationsRes, assignmentsBundle] = await Promise.all([
         supabase.from('profiles').select('user_id, name, username, login_username, permissions, is_active'),
         supabase.from('user_roles').select('user_id, role'),
+        supabase.from('clinic_locations').select('*').order('display_order', { ascending: true }),
+        loadBranchAssignments().catch(() => ({ staffAssignments: [], doctorAssignments: [], serviceAssignments: [] })),
       ]);
 
       if (profilesRes.error) throw profilesRes.error;
@@ -97,6 +113,8 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
 
       setProfiles(profilesRes.data || []);
       setRoles(rolesRes.data || []);
+      setBranches(locationsRes.error ? [] : (locationsRes.data || []).map(rowToClinicLocation));
+      setBranchAssignments(assignmentsBundle.staffAssignments || []);
     } catch (error) {
       console.error('Error fetching staff:', error);
       toast.error('حدث خطأ أثناء جلب بيانات الموظفين');
@@ -183,6 +201,15 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
   }, [fetchStaffMembers]);
 
   const handleEdit = (member: StaffMember) => {
+    const userAssigns = branchAssignments.filter(a => a.userId === member.user_id);
+    const assignedIds = userAssigns.map(a => a.branchId);
+    const primaryId = userAssigns.find(a => a.isPrimary)?.branchId || member.default_branch_id || assignedIds[0] || '';
+    const managerIds = userAssigns.filter(a => a.isBranchManager).map(a => a.branchId);
+    const scope: 'all' | 'assigned' =
+      member.branch_scope === 'assigned' || (member.role === 'staff' && assignedIds.length > 0 && member.branch_scope !== 'all')
+        ? 'assigned'
+        : 'all';
+
     setEditingId(member.user_id);
     setEditForm({
       name: member.name,
@@ -191,12 +218,27 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
       role: member.role,
       permissions: member.permissions || [],
       isActive: member.is_active !== false,
+      branchScope: member.role === 'admin' ? 'all' : scope,
+      assignedBranchIds: assignedIds,
+      primaryBranchId: primaryId,
+      managerBranchIds: managerIds,
     });
   };
 
   const handleCancel = () => {
     setEditingId(null);
-    setEditForm({ name: '', username: '', loginUsername: '', role: 'staff', permissions: [], isActive: true });
+    setEditForm({
+      name: '',
+      username: '',
+      loginUsername: '',
+      role: 'staff',
+      permissions: [],
+      isActive: true,
+      branchScope: 'all',
+      assignedBranchIds: [],
+      primaryBranchId: '',
+      managerBranchIds: [],
+    });
   };
 
   const handleSave = async (userId: string) => {
@@ -253,9 +295,35 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
         if (roleError) throw roleError;
       }
 
+      if (editForm.role === 'staff' && branches.length > 0) {
+        try {
+          await setStaffBranchAssignments({
+            userId,
+            branchScope: editForm.branchScope,
+            branchIds: editForm.branchScope === 'assigned' ? editForm.assignedBranchIds : [],
+            primaryBranchId: editForm.primaryBranchId || null,
+            managerBranchIds: editForm.managerBranchIds,
+            actor: currentUserId ? { userId: currentUserId, name: 'مدير النظام' } : undefined,
+          });
+        } catch (branchErr) {
+          console.error('Branch scope save skipped:', branchErr);
+        }
+      }
+
       toast.success('تم تحديث بيانات الموظف بنجاح');
       setEditingId(null);
-      setEditForm({ name: '', username: '', loginUsername: '', role: 'staff', permissions: [], isActive: true });
+      setEditForm({
+        name: '',
+        username: '',
+        loginUsername: '',
+        role: 'staff',
+        permissions: [],
+        isActive: true,
+        branchScope: 'all',
+        assignedBranchIds: [],
+        primaryBranchId: '',
+        managerBranchIds: [],
+      });
       await fetchStaffMembers();
     } catch (error) {
       console.error('Error updating staff:', error);
@@ -423,6 +491,10 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
     loginUsername: '',
     role: 'staff' as 'admin' | 'staff',
     permissions: [] as string[],
+    branchScope: 'all' as 'all' | 'assigned',
+    assignedBranchIds: [] as string[],
+    primaryBranchId: '' as string,
+    managerBranchIds: [] as string[],
   });
   const [showAddPassword, setShowAddPassword] = useState(false);
   const [addingUser, setAddingUser] = useState(false);
@@ -436,12 +508,35 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
       toast.error('كلمة المرور يجب أن تكون 6 أحرف على الأقل');
       return;
     }
+    if (
+      addUserForm.role === 'staff' &&
+      branches.length > 0 &&
+      addUserForm.branchScope === 'assigned' &&
+      addUserForm.assignedBranchIds.length === 0
+    ) {
+      toast.error('يرجى تحديد فرع واحد على الأقل للموظف');
+      return;
+    }
     
     setAddingUser(true);
     try {
       const cleanName = addUserForm.name.trim();
       const cleanLoginUsername = addUserForm.loginUsername.trim();
       const assignedPermissions = addUserForm.role === 'admin' ? AVAILABLE_PERMISSIONS.map(p => p.id) : addUserForm.permissions;
+      const effectiveBranchScope: 'all' | 'assigned' =
+        addUserForm.role === 'staff' && branches.length > 0 ? addUserForm.branchScope : 'all';
+      const effectiveBranchIds =
+        effectiveBranchScope === 'assigned' ? addUserForm.assignedBranchIds : [];
+      const effectivePrimaryBranchId =
+        effectiveBranchScope === 'assigned'
+          ? effectiveBranchIds.includes(addUserForm.primaryBranchId)
+            ? addUserForm.primaryBranchId
+            : effectiveBranchIds[0] || ''
+          : '';
+      const effectiveManagerBranchIds =
+        effectiveBranchScope === 'assigned'
+          ? addUserForm.managerBranchIds.filter(id => effectiveBranchIds.includes(id))
+          : [];
 
       const { data, error } = await invokeBackend('add-staff-user', {
         body: {
@@ -450,6 +545,10 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
           loginUsername: cleanLoginUsername,
           role: addUserForm.role,
           permissions: assignedPermissions,
+          branchScope: effectiveBranchScope,
+          assignedBranchIds: effectiveBranchIds,
+          primaryBranchId: effectivePrimaryBranchId || null,
+          managerBranchIds: effectiveManagerBranchIds,
         }
       });
 
@@ -482,12 +581,32 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
           { user_id: data.userId, role: addUserForm.role },
           { onConflict: 'user_id,role' },
         );
+        if (addUserForm.role === 'staff' && branches.length > 0) {
+          await setStaffBranchAssignments({
+            userId: data.userId,
+            branchScope: effectiveBranchScope,
+            branchIds: effectiveBranchIds,
+            primaryBranchId: effectivePrimaryBranchId || null,
+            managerBranchIds: effectiveManagerBranchIds,
+            actor: currentUserId ? { userId: currentUserId, name: 'مدير النظام' } : undefined,
+          });
+        }
       }
       
       toast.success('تم إضافة المستخدم بنجاح');
       setShowAddUser(false);
       setShowAddPassword(false);
-      setAddUserForm({ password: '', name: '', loginUsername: '', role: 'staff', permissions: [] });
+      setAddUserForm({
+        password: '',
+        name: '',
+        loginUsername: '',
+        role: 'staff',
+        permissions: [],
+        branchScope: 'all',
+        assignedBranchIds: [],
+        primaryBranchId: '',
+        managerBranchIds: [],
+      });
       // Refresh the list
       await fetchStaffMembers();
     } catch (error: any) {
@@ -634,6 +753,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                     { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                     { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
                     { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
+                    { title: 'إدارة الفروع المتعددة', list: BRANCH_PERMISSIONS },
                   ].map(group => (
                     <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">
                       <div className="flex items-center justify-between px-2 py-1">
@@ -711,6 +831,103 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                     ))}
                   </div>
                 </div>
+                {branches.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-[#DFEAF0] space-y-2.5">
+                    <label className="text-xs font-black text-[#087F8C] block">
+                      نطاق الفروع المسموح للموظف
+                    </label>
+                    <select
+                      value={addUserForm.branchScope}
+                      onChange={e =>
+                        setAddUserForm(prev => ({
+                          ...prev,
+                          branchScope: e.target.value as 'all' | 'assigned',
+                        }))
+                      }
+                      className={inputClass}
+                    >
+                      <option value="all">كافة الفروع (إدارة مركزية)</option>
+                      <option value="assigned">فروع محددة فقط</option>
+                    </select>
+                    {addUserForm.branchScope === 'assigned' && (
+                      <div className="bg-white rounded-xl border border-[#DFEAF0] p-2.5 space-y-1.5">
+                        {branches.map(br => {
+                          const checked = addUserForm.assignedBranchIds.includes(br.id);
+                          const isMgr = addUserForm.managerBranchIds.includes(br.id);
+                          return (
+                            <div key={br.id} className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg hover:bg-[#F5FAFC]">
+                              <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-[#172B3A]">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setAddUserForm(prev => {
+                                      const nextIds = checked
+                                        ? prev.assignedBranchIds.filter(id => id !== br.id)
+                                        : [...prev.assignedBranchIds, br.id];
+                                      return {
+                                        ...prev,
+                                        assignedBranchIds: nextIds,
+                                        primaryBranchId: nextIds.includes(prev.primaryBranchId)
+                                          ? prev.primaryBranchId
+                                          : nextIds[0] || '',
+                                        managerBranchIds: checked
+                                          ? prev.managerBranchIds.filter(id => id !== br.id)
+                                          : prev.managerBranchIds,
+                                      };
+                                    })
+                                  }
+                                  className="w-4 h-4 accent-[#087F8C]"
+                                />
+                                <span>{br.name}</span>
+                              </label>
+                              {checked && (
+                                <label className="flex items-center gap-1 cursor-pointer text-[11px] font-bold text-[#1769AA]">
+                                  <input
+                                    type="checkbox"
+                                    checked={isMgr}
+                                    onChange={() =>
+                                      setAddUserForm(prev => ({
+                                        ...prev,
+                                        managerBranchIds: isMgr
+                                          ? prev.managerBranchIds.filter(id => id !== br.id)
+                                          : [...prev.managerBranchIds, br.id],
+                                      }))
+                                    }
+                                    className="w-3.5 h-3.5 accent-[#1769AA]"
+                                  />
+                                  <span>مدير فرع</span>
+                                </label>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {addUserForm.assignedBranchIds.length > 0 && (
+                          <div className="pt-1.5 border-t border-[#DFEAF0]">
+                            <label className="text-[11px] font-bold text-[#718394] block mb-1">
+                              الفرع الافتراضي للموظف
+                            </label>
+                            <select
+                              value={addUserForm.primaryBranchId}
+                              onChange={e =>
+                                setAddUserForm(prev => ({ ...prev, primaryBranchId: e.target.value }))
+                              }
+                              className="w-full bg-[#F5FAFC] border border-[#DFEAF0] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#172B3A]"
+                            >
+                              {branches
+                                .filter(b => addUserForm.assignedBranchIds.includes(b.id))
+                                .map(b => (
+                                  <option key={b.id} value={b.id}>
+                                    {b.name}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <div className="flex gap-2 pt-2">
@@ -732,19 +949,34 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
           </div>
         )}
 
-        {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <RefreshCw className="w-8 h-8 animate-spin text-[#087F8C]" />
-          </div>
-        ) : staffMembers.length === 0 ? (
-          <div className="text-center py-12 text-[#718394]">
-            <User className="w-16 h-16 mx-auto mb-4 opacity-40 text-[#087F8C]" />
-            <p className="font-bold text-[#172B3A]">لا يوجد موظفين مسجلين</p>
-            <p className="text-sm mt-1">سيظهر الموظفون هنا بعد تسجيل حساباتهم</p>
-          </div>
-        ) : (
+        {(() => {
+          const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+          const visibleStaffMembers = isSpecificBranch
+            ? staffMembers.filter((m) =>
+                branchAssignments.some((a) => a.userId === m.user_id && a.branchId === selectedBranchId),
+              )
+            : staffMembers;
+          if (loading) {
+            return (
+              <div className="flex items-center justify-center py-12">
+                <RefreshCw className="w-8 h-8 animate-spin text-[#087F8C]" />
+              </div>
+            );
+          }
+          if (visibleStaffMembers.length === 0) {
+            return (
+              <div className="text-center py-12 text-[#718394]">
+                <User className="w-16 h-16 mx-auto mb-4 opacity-40 text-[#087F8C]" />
+                <p className="font-bold text-[#172B3A]">
+                  {isSpecificBranch ? 'لا يوجد موظفون معيّنون لهذا الفرع' : 'لا يوجد موظفين مسجلين'}
+                </p>
+                <p className="text-sm mt-1">سيظهر الموظفون هنا بعد تسجيل حساباتهم</p>
+              </div>
+            );
+          }
+          return (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {staffMembers.map(member => {
+            {visibleStaffMembers.map(member => {
               const RoleIcon = getRoleIcon(member.role);
               const isCurrentUser = member.user_id === currentUserId;
               const isDeleting = deleteConfirmId === member.user_id;
@@ -896,6 +1128,7 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                               { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                               { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
                               { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
+                              { title: 'إدارة الفروع المتعددة', list: BRANCH_PERMISSIONS },
                             ].map(group => (
                               <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">
                                 <div className="flex items-center justify-between px-2 py-1">
@@ -974,6 +1207,104 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
                             </div>
                           </div>
                           <p className="text-xs text-[#718394] mt-2">المدير يملك كل الصلاحيات تلقائياً</p>
+
+                          {branches.length > 0 && (
+                            <div className="mt-4 pt-3 border-t border-[#DFEAF0] space-y-2.5">
+                              <label className="text-xs font-black text-[#087F8C] block">
+                                نطاق الفروع المسموح للموظف
+                              </label>
+                              <select
+                                value={editForm.branchScope}
+                                onChange={e =>
+                                  setEditForm(prev => ({
+                                    ...prev,
+                                    branchScope: e.target.value as 'all' | 'assigned',
+                                  }))
+                                }
+                                className={inputClass}
+                              >
+                                <option value="all">كافة الفروع (إدارة مركزية)</option>
+                                <option value="assigned">فروع محددة فقط</option>
+                              </select>
+                              {editForm.branchScope === 'assigned' && (
+                                <div className="bg-white rounded-xl border border-[#DFEAF0] p-2.5 space-y-1.5">
+                                  {branches.map(br => {
+                                    const checked = editForm.assignedBranchIds.includes(br.id);
+                                    const isMgr = editForm.managerBranchIds.includes(br.id);
+                                    return (
+                                      <div key={br.id} className="flex flex-wrap items-center justify-between gap-2 p-1.5 rounded-lg hover:bg-[#F5FAFC]">
+                                        <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-[#172B3A]">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setEditForm(prev => {
+                                                const nextIds = checked
+                                                  ? prev.assignedBranchIds.filter(id => id !== br.id)
+                                                  : [...prev.assignedBranchIds, br.id];
+                                                return {
+                                                  ...prev,
+                                                  assignedBranchIds: nextIds,
+                                                  primaryBranchId: nextIds.includes(prev.primaryBranchId)
+                                                    ? prev.primaryBranchId
+                                                    : nextIds[0] || '',
+                                                  managerBranchIds: checked
+                                                    ? prev.managerBranchIds.filter(id => id !== br.id)
+                                                    : prev.managerBranchIds,
+                                                };
+                                              })
+                                            }
+                                            className="w-4 h-4 accent-[#087F8C]"
+                                          />
+                                          <span>{br.name}</span>
+                                        </label>
+                                        {checked && (
+                                          <label className="flex items-center gap-1 cursor-pointer text-[11px] font-bold text-[#1769AA]">
+                                            <input
+                                              type="checkbox"
+                                              checked={isMgr}
+                                              onChange={() =>
+                                                setEditForm(prev => ({
+                                                  ...prev,
+                                                  managerBranchIds: isMgr
+                                                    ? prev.managerBranchIds.filter(id => id !== br.id)
+                                                    : [...prev.managerBranchIds, br.id],
+                                                }))
+                                              }
+                                              className="w-3.5 h-3.5 accent-[#1769AA]"
+                                            />
+                                            <span>مدير فرع</span>
+                                          </label>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                  {editForm.assignedBranchIds.length > 0 && (
+                                    <div className="pt-1.5 border-t border-[#DFEAF0]">
+                                      <label className="text-[11px] font-bold text-[#718394] block mb-1">
+                                        الفرع الافتراضي للموظف
+                                      </label>
+                                      <select
+                                        value={editForm.primaryBranchId}
+                                        onChange={e =>
+                                          setEditForm(prev => ({ ...prev, primaryBranchId: e.target.value }))
+                                        }
+                                        className="w-full bg-[#F5FAFC] border border-[#DFEAF0] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#172B3A]"
+                                      >
+                                        {branches
+                                          .filter(b => editForm.assignedBranchIds.includes(b.id))
+                                          .map(b => (
+                                            <option key={b.id} value={b.id}>
+                                              {b.name}
+                                            </option>
+                                          ))}
+                                      </select>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                       
@@ -1193,7 +1524,8 @@ export function StaffManagement({ inputClass, cardClass, currentUserId }: StaffM
               );
             })}
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

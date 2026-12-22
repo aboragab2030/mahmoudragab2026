@@ -259,6 +259,7 @@ const mapEncounterRow = (r: Record<string, unknown>): EmrEncounter => ({
   patientId: String(r.patient_id || ''),
   bookingId: r.booking_id ? String(r.booking_id) : undefined,
   operationId: r.operation_id ? String(r.operation_id) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   doctorId: r.doctor_id ? String(r.doctor_id) : undefined,
   doctorName: r.doctor_name ? String(r.doctor_name) : undefined,
   encounterType: (r.encounter_type as EncounterType) || 'consultation',

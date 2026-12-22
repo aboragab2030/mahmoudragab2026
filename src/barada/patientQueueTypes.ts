@@ -128,6 +128,7 @@ export interface QueueEntryRecord {
   queueNumber: number;
   callOrder: number;
   bookingId?: string;
+  branchId?: string;
   bookingRef?: string;
   patientId?: string;
   patientCode?: string;

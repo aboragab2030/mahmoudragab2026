@@ -36,6 +36,7 @@ export const mapServiceRow = (s: any) => ({
   iconName: s.icon_name || 'Eye',
   color: s.color || 'text-blue-600',
   price: Number(s.price),
+  dbId: s.id as string,
 });
 
 export const mapHeroRow = (h: any) => ({ id: localIdFromUuid(h.id), url: h.url, dbId: h.id as string });
@@ -46,6 +47,7 @@ export const mapPartnerRow = (p: any) => ({
   logo: p.logo || '',
   description: p.description || '',
   dbId: p.id as string,
+  branchId: p.branch_id ? String(p.branch_id) : undefined,
 });
 
 /** Contracting company row (full table or the public view without manager details). */
@@ -55,6 +57,7 @@ export const mapContractingRow = (c: any) => ({
   documents: c.documents || [],
   managerName: c.manager_name || undefined,
   managerPhone: c.manager_phone || undefined,
+  branchId: c.branch_id ? String(c.branch_id) : undefined,
 });
 
 export const contractingToRow = (c: {
@@ -78,6 +81,7 @@ export const contractingToRow = (c: {
   assignedStaffName?: string;
   adminNotes?: string;
   isActive?: boolean;
+  branchId?: string;
 }) => {
   const row: Database['public']['Tables']['contracting_companies']['Insert'] = {
     name: c.name,
@@ -101,6 +105,7 @@ export const contractingToRow = (c: {
   if (c.assignedStaffName !== undefined) row.assigned_staff_name = c.assignedStaffName || null;
   if (c.adminNotes !== undefined) row.admin_notes = c.adminNotes || null;
   if (c.isActive !== undefined) row.is_active = c.isActive !== false;
+  if (c.branchId !== undefined) (row as any).branch_id = c.branchId || null;
   return row;
 };
 

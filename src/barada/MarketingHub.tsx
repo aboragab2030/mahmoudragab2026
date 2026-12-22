@@ -141,6 +141,7 @@ interface MarketingHubProps {
   doctors: Array<{ id: number; name: string }>;
   services: Array<{ id: number; title: string }>;
   locations: ClinicLocation[];
+  selectedBranchId?: string;
   staffMembers: Array<{ user_id: string; name: string; role: 'admin' | 'staff'; is_active?: boolean }>;
   allBookings: MarketingBookingLike[];
   payments: MarketingPaymentLike[];
@@ -196,6 +197,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
   doctors,
   services,
   locations,
+  selectedBranchId = 'all',
   staffMembers,
   allBookings,
   payments,
@@ -272,17 +274,101 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
     updatedAt: new Date().toISOString(),
   });
   const [effectiveCurrency, setEffectiveCurrency] = useState('EGP');
-  const [campaigns, setCampaigns] = useState<MarketingCampaignRecord[]>([]);
-  const [channels, setChannels] = useState<MarketingCampaignChannelRecord[]>([]);
-  const [creatives, setCreatives] = useState<MarketingCreativeRecord[]>([]);
-  const [leads, setLeads] = useState<MarketingLeadRecord[]>([]);
-  const [followups, setFollowups] = useState<MarketingLeadFollowupRecord[]>([]);
-  const [performanceLogs, setPerformanceLogs] = useState<MarketingPerformanceLogRecord[]>([]);
-  const [attributions, setAttributions] = useState<MarketingBookingAttributionRecord[]>([]);
+  const [rawCampaigns, setCampaigns] = useState<MarketingCampaignRecord[]>([]);
+  const [rawChannels, setChannels] = useState<MarketingCampaignChannelRecord[]>([]);
+  const [rawCreatives, setCreatives] = useState<MarketingCreativeRecord[]>([]);
+  const [rawLeads, setLeads] = useState<MarketingLeadRecord[]>([]);
+  const [rawFollowups, setFollowups] = useState<MarketingLeadFollowupRecord[]>([]);
+  const [rawPerformanceLogs, setPerformanceLogs] = useState<MarketingPerformanceLogRecord[]>([]);
+  const [rawAttributions, setAttributions] = useState<MarketingBookingAttributionRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<MarketingAuditLogRecord[]>([]);
-  const [messageDrafts, setMessageDrafts] = useState<MarketingMessageDraftRecord[]>([]);
-  const [queueEntries, setQueueEntries] = useState<MarketingQueueEntryLike[]>([]);
-  const [billingRecords, setBillingRecords] = useState<MarketingBillingLike[]>([]);
+  const [rawMessageDrafts, setMessageDrafts] = useState<MarketingMessageDraftRecord[]>([]);
+  const [rawQueueEntries, setQueueEntries] = useState<MarketingQueueEntryLike[]>([]);
+  const [rawBillingRecords, setBillingRecords] = useState<MarketingBillingLike[]>([]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const campaigns = useMemo(
+    () => (isSpecificBranch ? rawCampaigns.filter((c) => c.branchId === selectedBranchId) : rawCampaigns),
+    [isSpecificBranch, rawCampaigns, selectedBranchId],
+  );
+  const campaignIdSet = useMemo(() => new Set(campaigns.map((c) => c.id)), [campaigns]);
+  const channels = useMemo(
+    () => (isSpecificBranch ? rawChannels.filter((c) => campaignIdSet.has(c.campaignId)) : rawChannels),
+    [isSpecificBranch, rawChannels, campaignIdSet],
+  );
+  const creatives = useMemo(
+    () => (isSpecificBranch ? rawCreatives.filter((c) => campaignIdSet.has(c.campaignId)) : rawCreatives),
+    [isSpecificBranch, rawCreatives, campaignIdSet],
+  );
+  const leads = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawLeads.filter(
+            (l) => l.branchId === selectedBranchId || (!l.branchId && Boolean(l.campaignId && campaignIdSet.has(l.campaignId))),
+          )
+        : rawLeads,
+    [isSpecificBranch, rawLeads, selectedBranchId, campaignIdSet],
+  );
+  const leadIdSet = useMemo(() => new Set(leads.map((l) => l.id)), [leads]);
+  const followups = useMemo(
+    () => (isSpecificBranch ? rawFollowups.filter((f) => leadIdSet.has(f.leadId)) : rawFollowups),
+    [isSpecificBranch, rawFollowups, leadIdSet],
+  );
+  const performanceLogs = useMemo(
+    () => (isSpecificBranch ? rawPerformanceLogs.filter((p) => campaignIdSet.has(p.campaignId)) : rawPerformanceLogs),
+    [isSpecificBranch, rawPerformanceLogs, campaignIdSet],
+  );
+  const scopedBookingIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of allBookings) {
+      if (b.id) set.add(String(b.id));
+    }
+    return set;
+  }, [allBookings]);
+  const attributions = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawAttributions.filter(
+            (a) =>
+              Boolean(a.campaignId && campaignIdSet.has(a.campaignId)) ||
+              Boolean(a.bookingId && scopedBookingIdSet.has(String(a.bookingId))),
+          )
+        : rawAttributions,
+    [isSpecificBranch, rawAttributions, campaignIdSet, scopedBookingIdSet],
+  );
+  const messageDrafts = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawMessageDrafts.filter((d) => Boolean(d.campaignId && campaignIdSet.has(d.campaignId)))
+        : rawMessageDrafts,
+    [isSpecificBranch, rawMessageDrafts, campaignIdSet],
+  );
+  const queueEntries = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawQueueEntries.filter((q: any) =>
+            q.branch_id
+              ? q.branch_id === selectedBranchId
+              : q.branchId
+                ? q.branchId === selectedBranchId
+                : Boolean(q.bookingId && scopedBookingIdSet.has(String(q.bookingId))),
+          )
+        : rawQueueEntries,
+    [isSpecificBranch, rawQueueEntries, selectedBranchId, scopedBookingIdSet],
+  );
+  const billingRecords = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawBillingRecords.filter((b: any) =>
+            b.branch_id
+              ? b.branch_id === selectedBranchId
+              : b.branchId
+                ? b.branchId === selectedBranchId
+                : Boolean(b.bookingId && scopedBookingIdSet.has(String(b.bookingId))),
+          )
+        : rawBillingRecords,
+    [isSpecificBranch, rawBillingRecords, selectedBranchId, scopedBookingIdSet],
+  );
 
   const currencyLabel = useMemo(
     () => getCurrencyDisplayLabel(effectiveCurrency || settings.defaultCurrency),
@@ -386,6 +472,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
     inquiryDate: cairoTodayStr(),
     marketingSource: 'Facebook',
     campaignId: '',
+    branchId: '',
     interestedService: '',
     responsibleStaffId: '',
     followupDate: cairoTodayStr(),
@@ -779,6 +866,10 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
 
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locations.length > 0 && !campForm.branchId) {
+      toast.error('يرجى تحديد الفرع للحملة التسويقية');
+      return;
+    }
     setSavingCampaign(true);
     try {
       const selectedLoc = locations.find((l) => l.id === campForm.branchId);
@@ -1031,6 +1122,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
       inquiryDate: cairoTodayStr(),
       marketingSource: 'Facebook',
       campaignId: campaigns.find((c) => !c.isArchived)?.id || '',
+      branchId: '',
       interestedService: services[0]?.title || '',
       responsibleStaffId: currentUserUuid || '',
       followupDate: cairoTodayStr(),
@@ -1049,6 +1141,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
       inquiryDate: l.inquiryDate,
       marketingSource: l.marketingSource,
       campaignId: l.campaignId || '',
+      branchId: l.branchId || '',
       interestedService: l.interestedService || '',
       responsibleStaffId: l.responsibleStaffId || '',
       followupDate: l.followupDate || '',
@@ -1071,6 +1164,10 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
 
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (locations.length > 0 && !leadForm.branchId) {
+      toast.error('يرجى تحديد الفرع للعميل المحتمل');
+      return;
+    }
     setSavingLead(true);
     try {
       const assignedStaff = staffMembers.find((s) => s.user_id === leadForm.responsibleStaffId);
@@ -1082,6 +1179,7 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
           inquiryDate: leadForm.inquiryDate,
           marketingSource: leadForm.marketingSource,
           campaignId: leadForm.campaignId || null,
+          branchId: leadForm.branchId || null,
           interestedService: leadForm.interestedService || null,
           responsibleStaffId: leadForm.responsibleStaffId || null,
           responsibleStaffName: assignedStaff?.name || null,
@@ -2935,9 +3033,16 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#718394] mb-1">الفرع</label>
-                <select value={campForm.branchId} onChange={(e) => setCampForm((p) => ({ ...p, branchId: e.target.value }))} className={inputClass}>
-                  <option value="">جميع الفروع</option>
+                <label className="block text-xs font-bold text-[#718394] mb-1">
+                  {locations.length > 0 ? 'الفرع *' : 'الفرع'}
+                </label>
+                <select
+                  value={campForm.branchId}
+                  onChange={(e) => setCampForm((p) => ({ ...p, branchId: e.target.value }))}
+                  className={inputClass}
+                  required={locations.length > 0}
+                >
+                  <option value="">-- اختر الفرع --</option>
                   {locations.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
                 </select>
               </div>
@@ -3246,6 +3351,24 @@ export const MarketingHub: React.FC<MarketingHubProps> = ({
                   {allSelectableChannelOptions.map((ch) => <option key={ch.key} value={ch.key}>{ch.label}</option>)}
                 </select>
               </div>
+              {locations.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-[#718394] mb-1">الفرع *</label>
+                  <select
+                    value={leadForm.branchId}
+                    onChange={(e) => setLeadForm((p) => ({ ...p, branchId: e.target.value }))}
+                    className={inputClass}
+                    required
+                  >
+                    <option value="">-- اختر الفرع --</option>
+                    {locations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-[#718394] mb-1">الحملة التسويقية</label>
                 <select value={leadForm.campaignId} onChange={(e) => setLeadForm((p) => ({ ...p, campaignId: e.target.value }))} className={inputClass}>

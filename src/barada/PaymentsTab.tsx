@@ -40,6 +40,7 @@ interface Payment {
   is_partial?: boolean | null;
   refunded_amount?: number | null;
   account_id?: string | null;
+  branch_id?: string | null;
 }
 
 interface PaymentNotification {
@@ -79,6 +80,7 @@ interface PaymentsTabProps {
   showInstapayReview?: boolean;
   currentUser?: PermissionUser & { name?: string };
   currentUserUuid?: string;
+  selectedBranchId?: string;
   onSyncedPayment?: () => Promise<void> | void;
 }
 
@@ -89,6 +91,7 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
   isAdmin = false,
   showInstapayReview = true,
   currentUser,
+  selectedBranchId = 'all',
   onSyncedPayment,
 }) => {
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -97,6 +100,7 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelledBookingIds, setCancelledBookingIds] = useState<Set<string>>(new Set());
+  const [bookingBranchMap, setBookingBranchMap] = useState<Map<string, string>>(new Map());
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeletePayment, setConfirmDeletePayment] = useState<Payment | null>(null);
 
@@ -153,13 +157,21 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
       const list = (data as unknown as Payment[]) || [];
       setPayments(list);
 
-      // Mark payments whose booking was cancelled after being paid
+      // Mark payments whose booking was cancelled after being paid & track booking branch_id
       const bookingIds: string[] = [...new Set(list.map(p => p.booking_id).filter(isBookingUuid))] as string[];
       if (bookingIds.length) {
-        const { data: bk } = await supabase.from('bookings').select('id').in('id', bookingIds).eq('status', 'cancelled');
-        setCancelledBookingIds(new Set((bk || []).map((b: any) => b.id)));
+        const { data: bk } = await supabase.from('bookings').select('id, status, branch_id, location_id').in('id', bookingIds);
+        const rows = (bk || []) as any[];
+        setCancelledBookingIds(new Set(rows.filter((b) => b.status === 'cancelled').map((b) => b.id)));
+        const bMap = new Map<string, string>();
+        for (const b of rows) {
+          const bid = b.branch_id || b.location_id;
+          if (b.id && bid) bMap.set(String(b.id), String(bid));
+        }
+        setBookingBranchMap(bMap);
       } else {
         setCancelledBookingIds(new Set());
+        setBookingBranchMap(new Map());
       }
     } catch (err) {
       console.error('Failed to fetch payments:', err);
@@ -262,17 +274,21 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
         r =>
           r.bookingStatus !== 'cancelled' &&
           r.remainingBalance > 0 &&
-          (r.financialStatus === 'غير مدفوع' || r.financialStatus === 'مدفوع جزئيًا'),
+          (r.financialStatus === 'غير مدفوع' || r.financialStatus === 'مدفوع جزئيًا') &&
+          (!isSpecificBranch || r.branchId === selectedBranchId),
       );
       setPendingRecords(unpaidOrPartial);
       const mappedAccs: AccountingAccount[] = Array.isArray(accRes.data)
-        ? accRes.data.map((a: any) => ({
+        ? accRes.data
+            .filter((a: any) => !isSpecificBranch || String(a.branch_id || '') === selectedBranchId)
+            .map((a: any) => ({
             id: String(a.id),
             accountType: a.account_type === 'bank' ? 'bank' : 'cashbox',
             name: String(a.name || ''),
             currency: String(a.currency || 'EGP'),
             openingBalance: Number(a.opening_balance || 0),
             openingBalanceDate: String(a.opening_balance_date || ''),
+            branchId: a.branch_id ? String(a.branch_id) : undefined,
             isActive: a.is_active !== false,
             createdAt: String(a.created_at || ''),
             updatedAt: String(a.updated_at || ''),
@@ -389,8 +405,13 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
     };
   }, []);
 
-  // Filter payments based on search criteria
+  // Filter payments based on selected branch and search criteria
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
   const filteredPayments = payments.filter(p => {
+    if (isSpecificBranch) {
+      const pBranch = p.branch_id || (p.booking_id ? bookingBranchMap.get(p.booking_id) : undefined);
+      if (pBranch !== selectedBranchId) return false;
+    }
     let matches = true;
     
     if (searchName) {
@@ -415,6 +436,25 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
     
     return matches;
   });
+
+  const branchPaymentIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of payments) {
+      const pBranch = p.branch_id || (p.booking_id ? bookingBranchMap.get(p.booking_id) : undefined);
+      if (!isSpecificBranch || pBranch === selectedBranchId) {
+        set.add(p.id);
+      }
+    }
+    return set;
+  }, [payments, bookingBranchMap, isSpecificBranch, selectedBranchId]);
+
+  const visibleNotifications = useMemo(
+    () =>
+      isSpecificBranch
+        ? notifications.filter(n => Boolean(n.payment_id && branchPaymentIdSet.has(n.payment_id)))
+        : notifications,
+    [isSpecificBranch, notifications, branchPaymentIdSet],
+  );
 
   // Calculate totals
   const totalPaidAmount = filteredPayments
@@ -463,14 +503,14 @@ export const PaymentsTab: React.FC<PaymentsTabProps> = ({
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
       {/* Notifications Section */}
-      {notifications.length > 0 && (
+      {visibleNotifications.length > 0 && (
         <div className={cardClass}>
           <h3 className="text-xl font-black text-[#172B3A] mb-4 flex items-center gap-2">
             <CheckCircle className="text-emerald-600" />
-            إشعارات المدفوعات الجديدة <span className="fv-num text-[#087F8C]">({notifications.length})</span>
+            إشعارات المدفوعات الجديدة <span className="fv-num text-[#087F8C]">({visibleNotifications.length})</span>
           </h3>
           <div className="space-y-3">
-            {notifications.map(notif => {
+            {visibleNotifications.map(notif => {
               const cancelled = isCancellationNotice(notif.message);
               const amt = Number(notif.amount || 0);
               return (

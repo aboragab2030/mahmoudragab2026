@@ -81,6 +81,7 @@ interface EmrHubProps {
   doctors: Array<{ id: number; name: string }>;
   allBookings: EmrBookingSummary[];
   operations: EmrOperationSummary[];
+  selectedBranchId?: string;
   initialContext?: EmrDeepLinkContext | null;
   onClearInitialContext?: () => void;
   cardClass: string;
@@ -110,6 +111,7 @@ export function EmrHub({
   doctors,
   allBookings,
   operations,
+  selectedBranchId = 'all',
   initialContext,
   onClearInitialContext,
   cardClass,
@@ -135,7 +137,7 @@ export function EmrHub({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [patients, setPatients] = useState<PatientRecord[]>([]);
+  const [rawPatients, setPatients] = useState<PatientRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null);
   const [activeContext, setActiveContext] = useState<EmrDeepLinkContext | null>(null);
@@ -144,13 +146,83 @@ export function EmrHub({
   const [deletingFile, setDeletingFile] = useState(false);
 
   // Overview & worklist data
-  const [totalRecords, setTotalRecords] = useState(0);
-  const [totalEncounters, setTotalEncounters] = useState(0);
-  const [pendingInvestigations, setPendingInvestigations] = useState(0);
-  const [upcomingFollowups, setUpcomingFollowups] = useState(0);
-  const [recentEncounters, setRecentEncounters] = useState<EmrEncounter[]>([]);
-  const [recentFollowups, setRecentFollowups] = useState<EmrFollowup[]>([]);
-  const [recentInvestigations, setRecentInvestigations] = useState<EmrInvestigation[]>([]);
+  const [rawTotalRecords, setTotalRecords] = useState(0);
+  const [rawTotalEncounters, setTotalEncounters] = useState(0);
+  const [rawPendingInvestigations, setPendingInvestigations] = useState(0);
+  const [rawUpcomingFollowups, setUpcomingFollowups] = useState(0);
+  const [rawRecentEncounters, setRecentEncounters] = useState<EmrEncounter[]>([]);
+  const [rawRecentFollowups, setRecentFollowups] = useState<EmrFollowup[]>([]);
+  const [rawRecentInvestigations, setRecentInvestigations] = useState<EmrInvestigation[]>([]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const branchBookingIdSet = useMemo(
+    () => new Set(allBookings.map((b) => String(b.databaseId || b.id || '')).filter(Boolean)),
+    [allBookings],
+  );
+  const branchOpIdSet = useMemo(
+    () => new Set(operations.map((o) => String(o.dbId || o.id || '')).filter(Boolean)),
+    [operations],
+  );
+  const branchPatientIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of allBookings) if (b.patientId) set.add(String(b.patientId));
+    for (const o of operations) if (o.patientId) set.add(String(o.patientId));
+    for (const e of rawRecentEncounters) {
+      if (e.branchId === selectedBranchId && e.patientId) set.add(String(e.patientId));
+    }
+    return set;
+  }, [allBookings, operations, rawRecentEncounters, selectedBranchId]);
+  const recentEncounters = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawRecentEncounters.filter(
+            (e) =>
+              e.branchId === selectedBranchId ||
+              (!e.branchId &&
+                ((e.bookingId && branchBookingIdSet.has(String(e.bookingId))) ||
+                  (e.operationId && branchOpIdSet.has(String(e.operationId))) ||
+                  branchPatientIdSet.has(String(e.patientId)))),
+          )
+        : rawRecentEncounters,
+    [isSpecificBranch, rawRecentEncounters, selectedBranchId, branchBookingIdSet, branchOpIdSet, branchPatientIdSet],
+  );
+  const recentFollowups = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawRecentFollowups.filter((f) => branchPatientIdSet.has(String(f.patientId)))
+        : rawRecentFollowups,
+    [isSpecificBranch, rawRecentFollowups, branchPatientIdSet],
+  );
+  const recentInvestigations = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawRecentInvestigations.filter((i) => branchPatientIdSet.has(String(i.patientId)))
+        : rawRecentInvestigations,
+    [isSpecificBranch, rawRecentInvestigations, branchPatientIdSet],
+  );
+  const patients = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawPatients.filter((p) => branchPatientIdSet.has(String(p.id)))
+        : rawPatients,
+    [isSpecificBranch, rawPatients, branchPatientIdSet],
+  );
+  const totalRecords = isSpecificBranch ? patients.length : rawTotalRecords;
+  const totalEncounters = isSpecificBranch ? recentEncounters.length : rawTotalEncounters;
+  const pendingInvestigations = useMemo(
+    () =>
+      isSpecificBranch
+        ? recentInvestigations.filter((i) => i.status === 'requested' || i.status === 'scheduled').length
+        : rawPendingInvestigations,
+    [isSpecificBranch, recentInvestigations, rawPendingInvestigations],
+  );
+  const upcomingFollowups = useMemo(
+    () =>
+      isSpecificBranch
+        ? recentFollowups.filter((f) => f.status === 'scheduled').length
+        : rawUpcomingFollowups,
+    [isSpecificBranch, recentFollowups, rawUpcomingFollowups],
+  );
 
   // Patients directory filters
   const [patientGovFilter, setPatientGovFilter] = useState('');

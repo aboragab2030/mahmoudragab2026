@@ -17,6 +17,7 @@ export interface ContractingCompany {
   documents: string[];
   managerName?: string;
   managerPhone?: string;
+  branchId?: string;
 }
 
 const DEFAULT_COMPANIES: ContractingCompany[] = [

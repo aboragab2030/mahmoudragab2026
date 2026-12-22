@@ -171,6 +171,7 @@ export interface MarketingLeadRecord {
   inquiryDate: string;
   marketingSource: string;
   campaignId?: string | null;
+  branchId?: string | null;
   interestedService?: string | null;
   responsibleStaffId?: string | null;
   responsibleStaffName?: string | null;

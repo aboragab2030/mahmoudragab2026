@@ -119,6 +119,7 @@ const mapAccount = (r: Row): AccountingAccount => ({
   notes: r.notes ? String(r.notes) : undefined,
   isActive: r.is_active !== false,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: String(r.created_at || ''),
   updatedAt: String(r.updated_at || ''),
 });
@@ -153,6 +154,7 @@ const mapRevenue = (r: Row): AccountingRevenue => ({
   sourceTable: r.source_table ? String(r.source_table) : undefined,
   sourceId: r.source_id ? String(r.source_id) : undefined,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: String(r.created_at || ''),
 });
 
@@ -186,6 +188,7 @@ const mapExpense = (r: Row): AccountingExpense => {
     reversedByName: r.reversed_by_name ? String(r.reversed_by_name) : undefined,
     reversedAt: r.reversed_at ? String(r.reversed_at) : undefined,
     createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
+    branchId: r.branch_id ? String(r.branch_id) : undefined,
     createdAt: String(r.created_at || ''),
   };
 };
@@ -214,6 +217,9 @@ const mapTransfer = (r: Row): AccountingTransfer => ({
   status: r.status === 'reversed' ? 'reversed' : 'posted',
   reversalReason: r.reversal_reason ? String(r.reversal_reason) : undefined,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
+  fromBranchId: r.from_branch_id ? String(r.from_branch_id) : undefined,
+  toBranchId: r.to_branch_id ? String(r.to_branch_id) : undefined,
   createdAt: String(r.created_at || ''),
 });
 
@@ -238,6 +244,7 @@ const mapVoucher = (r: Row): AccountingVoucher => ({
   status: r.status === 'reversed' ? 'reversed' : 'posted',
   reversalReason: r.reversal_reason ? String(r.reversal_reason) : undefined,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: String(r.created_at || ''),
 });
 

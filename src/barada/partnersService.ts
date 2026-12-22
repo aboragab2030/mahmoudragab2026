@@ -56,6 +56,7 @@ export const mapOrganizationRow = (r: RowRecord): PartnerOrganization => ({
   assignedStaffName: String(r.assigned_staff_name || ''),
   adminNotes: String(r.admin_notes || ''),
   isActive: r.is_active !== false,
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: r.created_at ? String(r.created_at) : undefined,
   updatedAt: r.updated_at ? String(r.updated_at) : undefined,
 });
@@ -112,6 +113,7 @@ export const mapActivityRow = (r: RowRecord): PartnerActivity => ({
   nextFollowupDate: String(r.next_followup_date || ''),
   followupStatus: (r.followup_status as ActivityFollowupStatus) || 'pending',
   attachments: Array.isArray(r.attachments) ? (r.attachments as unknown as PartnerAttachment[]) : [],
+  branchId: r.branch_id ? String(r.branch_id) : undefined,
   createdAt: String(r.created_at || ''),
   updatedAt: String(r.updated_at || ''),
 });
@@ -268,6 +270,7 @@ function extractOrgExtras(payload: Omit<PartnerOrganization, 'id'>): PartnerOrgE
     assignedStaffName: payload.assignedStaffName || '',
     adminNotes: payload.adminNotes || '',
     isActive: payload.isActive !== false,
+    branchId: payload.branchId || undefined,
   };
 }
 
@@ -1002,6 +1005,7 @@ export async function savePartnerActivity(params: {
   attachments: PartnerAttachment[];
   createAutoFollowup: boolean;
   canCreateFollowup: boolean;
+  branchId?: string | null;
   actorName: string;
   actorUserId?: string;
 }): Promise<{ error: string | null }> {
@@ -1022,11 +1026,12 @@ export async function savePartnerActivity(params: {
     next_followup_date: params.nextFollowupDate || null,
     followup_status: params.followupStatus,
     attachments: params.attachments as unknown as Json,
+    branch_id: params.branchId || null,
   };
 
   const res = params.editingId
-    ? await supabase.from('partner_activities').update(payload).eq('id', params.editingId).select('id').single()
-    : await supabase.from('partner_activities').insert(payload).select('id').single();
+    ? await supabase.from('partner_activities').update(payload as any).eq('id', params.editingId).select('id').single()
+    : await supabase.from('partner_activities').insert(payload as any).select('id').single();
 
   let savedActId = (res.data as { id?: string } | null)?.id || params.editingId;
   let usedFallback = false;

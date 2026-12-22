@@ -18,6 +18,9 @@ export interface StaffMember {
   role: 'admin' | 'staff';
   permissions: string[];
   is_active: boolean;
+  branch_scope?: 'all' | 'assigned';
+  default_branch_id?: string | null;
+  assigned_branch_ids?: string[];
 }
 
 export interface RealtimeData {
@@ -36,6 +39,9 @@ export interface RealtimeData {
   medicalVideoCategories: any[];
   contractingCompanies: any[];
   locations: any[];
+  staffBranchAssignments: any[];
+  doctorBranchAssignments: any[];
+  serviceBranchAssignments: any[];
   emrFollowups: any[];
   patients: any[];
   staffMembers: StaffMember[];
@@ -100,6 +106,9 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
     medicalVideoCategories: [],
     contractingCompanies: [],
     locations: [],
+    staffBranchAssignments: [],
+    doctorBranchAssignments: [],
+    serviceBranchAssignments: [],
     emrFollowups: [],
     patients: [],
     staffMembers: [],
@@ -143,6 +152,9 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalCategoriesRes,
         contractingCompaniesRes,
         locationsRes,
+        staffBranchRes,
+        doctorBranchRes,
+        serviceBranchRes,
         emrFollowupsRes,
         patientsRes,
         profilesRes,
@@ -163,6 +175,9 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         supabase.from('medical_video_categories').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
         supabase.from('contracting_companies').select('*').order('name', { ascending: true }),
         supabase.from('clinic_locations').select('*').order('display_order', { ascending: true }).order('created_at', { ascending: true }),
+        supabase.from('staff_branch_assignments' as any).select('*'),
+        supabase.from('doctor_branch_assignments' as any).select('*'),
+        supabase.from('service_branch_assignments' as any).select('*'),
         supabase.from('emr_followups' as any).select('*').order('scheduled_date', { ascending: true }),
         supabase.from('patients' as any).select('id, full_name, phone, phone2'),
         supabase.from('profiles').select('user_id, name, username, login_username, permissions, is_active'),
@@ -206,6 +221,9 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
         medicalVideoCategories: medicalCategoriesData,
         contractingCompanies: contractingCompaniesRes.data || [],
         locations: locationsRes.error ? [] : (locationsRes.data || []),
+        staffBranchAssignments: staffBranchRes.error ? [] : (staffBranchRes.data || []),
+        doctorBranchAssignments: doctorBranchRes.error ? [] : (doctorBranchRes.data || []),
+        serviceBranchAssignments: serviceBranchRes.error ? [] : (serviceBranchRes.data || []),
         emrFollowups: emrFollowupsRes.error ? [] : (emrFollowupsRes.data || []),
         patients: patientsRes.error ? [] : (patientsRes.data || []),
         staffMembers,
@@ -434,6 +452,21 @@ export function useRealtimeSync(options: UseRealtimeSyncOptions = {}) {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'clinic_locations' },
           (payload) => handleRealtimeChange('locations', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'staff_branch_assignments' },
+          (payload) => handleRealtimeChange('staffBranchAssignments', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'doctor_branch_assignments' },
+          (payload) => handleRealtimeChange('doctorBranchAssignments', payload)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'service_branch_assignments' },
+          (payload) => handleRealtimeChange('serviceBranchAssignments', payload)
         )
         .on(
           'postgres_changes',

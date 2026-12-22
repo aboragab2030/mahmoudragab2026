@@ -59,6 +59,7 @@ export interface OrgFormState {
   isActive: boolean;
   documents: string[];
   newDoc: string;
+  branchId: string;
 }
 
 export const EMPTY_ORG_FORM: OrgFormState = {
@@ -83,6 +84,7 @@ export const EMPTY_ORG_FORM: OrgFormState = {
   isActive: true,
   documents: [],
   newDoc: '',
+  branchId: '',
 };
 
 interface OrgFormModalProps {
@@ -91,6 +93,7 @@ interface OrgFormModalProps {
   form: OrgFormState;
   setForm: React.Dispatch<React.SetStateAction<OrgFormState>>;
   staffMembers: { user_id: string; name: string }[];
+  locations?: { id: string; name: string }[];
   errorMsg: string | null;
   saving: boolean;
   inputClass: string;
@@ -104,6 +107,7 @@ export const PartnerOrgFormModal: React.FC<OrgFormModalProps> = ({
   form,
   setForm,
   staffMembers,
+  locations = [],
   errorMsg,
   saving,
   inputClass,
@@ -154,6 +158,24 @@ export const PartnerOrgFormModal: React.FC<OrgFormModalProps> = ({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+          {locations.length > 0 && (
+            <div className="md:col-span-3">
+              <label className="text-xs font-bold text-[#718394] mb-1.5 block">الفرع *</label>
+              <select
+                value={form.branchId || ''}
+                onChange={(e) => setForm({ ...form, branchId: e.target.value })}
+                className={inputClass}
+                required
+              >
+                <option value="">-- اختر الفرع --</option>
+                {locations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="md:col-span-2">
             <label className="text-xs font-bold text-[#718394] mb-1.5 block">اسم الجهة / الشركة *</label>
             <input

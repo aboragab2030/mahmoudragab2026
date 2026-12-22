@@ -47,6 +47,7 @@ export interface PartnerOrganization {
   assignedStaffName: string;
   adminNotes: string;
   isActive: boolean;
+  branchId?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -94,6 +95,7 @@ export interface PartnerActivity {
   nextFollowupDate: string;
   followupStatus: ActivityFollowupStatus;
   attachments: PartnerAttachment[];
+  branchId?: string;
   createdAt: string;
   updatedAt: string;
 }

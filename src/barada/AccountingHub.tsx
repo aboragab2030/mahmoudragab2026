@@ -126,6 +126,7 @@ interface AccountingHubProps {
   services: { title: string; price: number }[];
   contractingList: { id: number; name: string }[];
   staffMembers: { user_id: string; name: string }[];
+  selectedBranchId?: string;
   cardClass: string;
   inputClass: string;
   onPrint: (title: string, contentHtml: string) => void;
@@ -144,6 +145,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
   services,
   contractingList,
   staffMembers,
+  selectedBranchId = 'all',
   cardClass,
   inputClass,
   onPrint,
@@ -255,15 +257,112 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
     }
   }, [availableTabs, subTab]);
 
-  const [bundle, setBundle] = useState<AccountingBundle | null>(null);
-  const [payrollBundle, setPayrollBundle] = useState<AccountingPayrollBundle>({
+  const [rawBundle, setBundle] = useState<AccountingBundle | null>(null);
+  const [rawPayrollBundle, setPayrollBundle] = useState<AccountingPayrollBundle>({
     payrolls: [],
     payrollItems: [],
     syncEvents: [],
     approvedAdvances: [],
     employeeNames: {},
   });
-  const [externalPayments, setExternalPayments] = useState<ExternalPaymentSourceRow[]>([]);
+  const [rawExternalPayments, setExternalPayments] = useState<ExternalPaymentSourceRow[]>([]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const scopedBookingIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of rawBookings || []) {
+      if (b?.id) set.add(String(b.id));
+    }
+    return set;
+  }, [rawBookings]);
+
+  const bundle = useMemo<AccountingBundle | null>(() => {
+    if (!rawBundle || !isSpecificBranch) return rawBundle;
+    const accounts = rawBundle.accounts.filter((a) => a.branchId === selectedBranchId);
+    const accountIdSet = new Set(accounts.map((a) => a.id));
+    const revenues = rawBundle.revenues.filter(
+      (r) =>
+        r.branchId === selectedBranchId ||
+        (!r.branchId &&
+          ((r.bookingId && scopedBookingIdSet.has(r.bookingId)) ||
+            (r.accountId && accountIdSet.has(r.accountId)))),
+    );
+    const expenses = rawBundle.expenses.filter(
+      (e) =>
+        e.branchId === selectedBranchId ||
+        (!e.branchId && Boolean(e.accountId && accountIdSet.has(e.accountId))),
+    );
+    const expenseIdSet = new Set(expenses.map((e) => e.id));
+    const expensePayments = rawBundle.expensePayments.filter(
+      (ep) => expenseIdSet.has(ep.expenseId) || accountIdSet.has(ep.accountId),
+    );
+    const transfers = rawBundle.transfers.filter(
+      (t) =>
+        t.branchId === selectedBranchId ||
+        t.fromBranchId === selectedBranchId ||
+        t.toBranchId === selectedBranchId ||
+        accountIdSet.has(t.fromAccountId) ||
+        accountIdSet.has(t.toAccountId),
+    );
+    const vouchers = rawBundle.vouchers.filter(
+      (v) =>
+        v.branchId === selectedBranchId ||
+        (!v.branchId &&
+          ((v.bookingId && scopedBookingIdSet.has(v.bookingId)) ||
+            (v.accountId && accountIdSet.has(v.accountId)))),
+    );
+    const transactions = rawBundle.transactions.filter((tx) => accountIdSet.has(tx.accountId));
+    const billingRecords = rawBundle.billingRecords.filter(
+      (br) =>
+        br.branchId === selectedBranchId ||
+        (!br.branchId && scopedBookingIdSet.has(br.bookingId)),
+    );
+    const billingIdSet = new Set(billingRecords.map((b) => b.id));
+    const billingTransactions = rawBundle.billingTransactions.filter(
+      (bt) =>
+        bt.branchId === selectedBranchId ||
+        billingIdSet.has(bt.billingRecordId) ||
+        scopedBookingIdSet.has(bt.bookingId),
+    );
+    return {
+      ...rawBundle,
+      accounts,
+      revenues,
+      expenses,
+      expensePayments,
+      transfers,
+      vouchers,
+      transactions,
+      billingRecords,
+      billingTransactions,
+    };
+  }, [rawBundle, isSpecificBranch, selectedBranchId, scopedBookingIdSet]);
+
+  const payrollBundle = useMemo<AccountingPayrollBundle>(() => {
+    if (!isSpecificBranch) return rawPayrollBundle;
+    const payrolls = rawPayrollBundle.payrolls.filter((p) => p.branchId === selectedBranchId);
+    const payrollIds = new Set(payrolls.map((p) => p.id));
+    const payrollItems = rawPayrollBundle.payrollItems.filter((i) => payrollIds.has(i.payrollId));
+    const empIds = new Set(payrollItems.map((i) => i.employeeId));
+    return {
+      ...rawPayrollBundle,
+      payrolls,
+      payrollItems,
+      syncEvents: rawPayrollBundle.syncEvents.filter((e) => !e.payrollId || payrollIds.has(e.payrollId)),
+      approvedAdvances: rawPayrollBundle.approvedAdvances.filter((a) => empIds.has(a.employeeId)),
+    };
+  }, [rawPayrollBundle, isSpecificBranch, selectedBranchId]);
+
+  const externalPayments = useMemo(() => {
+    if (!isSpecificBranch) return rawExternalPayments;
+    return rawExternalPayments.filter((p: any) =>
+      p.branchId
+        ? p.branchId === selectedBranchId
+        : p.branch_id
+          ? p.branch_id === selectedBranchId
+          : Boolean(p.bookingId && scopedBookingIdSet.has(String(p.bookingId))),
+    );
+  }, [rawExternalPayments, isSpecificBranch, selectedBranchId, scopedBookingIdSet]);
   const [loading, setLoading] = useState(true);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [busy, setBusy] = useState(false);

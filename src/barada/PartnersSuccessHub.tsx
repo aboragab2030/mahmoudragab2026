@@ -190,6 +190,8 @@ export interface PartnersSuccessHubProps {
   doctors: { id: number | string; name: string; fee: number }[];
   services: { id: number | string; title: string; price: number }[];
   staffMembers: { user_id: string; name: string; role?: string }[];
+  locations?: { id: string; name: string }[];
+  selectedBranchId?: string;
   cardClass: string;
   inputClass: string;
   onPrint: (title: string, html: string) => void;
@@ -297,6 +299,8 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
   doctors,
   services,
   staffMembers,
+  locations = [],
+  selectedBranchId = 'all',
   cardClass,
   inputClass,
   onPrint,
@@ -386,15 +390,60 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
   // Core loaded state
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [organizations, setOrganizations] = useState<PartnerOrganization[]>([]);
-  const [contacts, setContacts] = useState<PartnerContact[]>([]);
-  const [activities, setActivities] = useState<PartnerActivity[]>([]);
-  const [contracts, setContracts] = useState<PartnerContract[]>([]);
-  const [renewals, setRenewals] = useState<PartnerContractRenewal[]>([]);
-  const [followups, setFollowups] = useState<PartnerFollowup[]>([]);
+  const [rawOrganizations, setOrganizations] = useState<PartnerOrganization[]>([]);
+  const [rawContacts, setContacts] = useState<PartnerContact[]>([]);
+  const [rawActivities, setActivities] = useState<PartnerActivity[]>([]);
+  const [rawContracts, setContracts] = useState<PartnerContract[]>([]);
+  const [rawRenewals, setRenewals] = useState<PartnerContractRenewal[]>([]);
+  const [rawFollowups, setFollowups] = useState<PartnerFollowup[]>([]);
   const [alertSettings, setAlertSettings] = useState<PartnerAlertSettings>(DEFAULT_ALERT_SETTINGS);
-  const [alertLogs, setAlertLogs] = useState<PartnerRenewalAlertLog[]>([]);
+  const [rawAlertLogs, setAlertLogs] = useState<PartnerRenewalAlertLog[]>([]);
   const [auditLogs, setAuditLogs] = useState<PartnerAuditLog[]>([]);
+
+  const isSpecificBranch = Boolean(selectedBranchId && selectedBranchId !== 'all');
+  const organizations = useMemo(
+    () => (isSpecificBranch ? rawOrganizations.filter((o) => o.branchId === selectedBranchId) : rawOrganizations),
+    [isSpecificBranch, rawOrganizations, selectedBranchId],
+  );
+  const orgIdSet = useMemo(() => new Set(organizations.map((o) => o.id)), [organizations]);
+  const contacts = useMemo(
+    () => (isSpecificBranch ? rawContacts.filter((c) => orgIdSet.has(c.companyId)) : rawContacts),
+    [isSpecificBranch, rawContacts, orgIdSet],
+  );
+  const activities = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawActivities.filter(
+            (a) => a.branchId === selectedBranchId || (!a.branchId && orgIdSet.has(a.companyId)),
+          )
+        : rawActivities,
+    [isSpecificBranch, rawActivities, selectedBranchId, orgIdSet],
+  );
+  const contracts = useMemo(
+    () => (isSpecificBranch ? rawContracts.filter((c) => orgIdSet.has(c.companyId)) : rawContracts),
+    [isSpecificBranch, rawContracts, orgIdSet],
+  );
+  const contractIdSet = useMemo(() => new Set(contracts.map((c) => c.id)), [contracts]);
+  const renewals = useMemo(
+    () =>
+      isSpecificBranch
+        ? rawRenewals.filter(
+            (r) =>
+              orgIdSet.has(r.companyId) ||
+              contractIdSet.has(r.renewedContractId) ||
+              contractIdSet.has(r.previousContractId),
+          )
+        : rawRenewals,
+    [isSpecificBranch, rawRenewals, orgIdSet, contractIdSet],
+  );
+  const followups = useMemo(
+    () => (isSpecificBranch ? rawFollowups.filter((f) => orgIdSet.has(f.companyId)) : rawFollowups),
+    [isSpecificBranch, rawFollowups, orgIdSet],
+  );
+  const alertLogs = useMemo(
+    () => (isSpecificBranch ? rawAlertLogs.filter((l) => contractIdSet.has(l.contractId)) : rawAlertLogs),
+    [isSpecificBranch, rawAlertLogs, contractIdSet],
+  );
 
   const reloadAll = useCallback(async () => {
     setLoading(true);
@@ -649,12 +698,17 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
       isActive: org.isActive,
       documents: org.documents || [],
       newDoc: '',
+      branchId: org.branchId || '',
     });
     setOrgError(null);
     setOrgModalOpen(true);
   };
 
   const handleSaveOrg = async () => {
+    if (locations.length > 0 && !orgForm.branchId) {
+      setOrgError('يرجى تحديد الفرع للجهة المتعاقدة');
+      return;
+    }
     setSavingOrg(true);
     setOrgError(null);
     const res = await savePartnerOrganization(
@@ -679,6 +733,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
         assignedStaffName: orgForm.assignedStaffName,
         adminNotes: orgForm.adminNotes.trim(),
         isActive: orgForm.isActive,
+        branchId: orgForm.branchId || undefined,
       },
       organizations,
       editingOrgId,
@@ -800,6 +855,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
     followupStatus: 'pending' as ActivityFollowupStatus,
     attachments: [] as PartnerAttachment[],
     createAutoFollowup: true,
+    branchId: '',
   });
 
   const filteredActivities = useMemo(() => {
@@ -830,6 +886,10 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
       toast.error('يرجى تحديد الجهة والتاريخ والهدف من الزيارة/الاجتماع');
       return;
     }
+    if (locations.length > 0 && !actForm.branchId) {
+      toast.error('يرجى تحديد الفرع للنشاط');
+      return;
+    }
     const companyId = Number(actForm.companyId);
     const contactObj = contacts.find((c) => c.id === actForm.contactId);
     const res = await savePartnerActivity({
@@ -854,6 +914,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
       attachments: actForm.attachments,
       createAutoFollowup: actForm.createAutoFollowup,
       canCreateFollowup: perm('partners_create_followups'),
+      branchId: actForm.branchId || null,
       actorName: currentUser.name,
       actorUserId: currentUserUuid,
     });
@@ -2051,6 +2112,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
                     followupStatus: 'pending',
                     attachments: [],
                     createAutoFollowup: true,
+                    branchId: '',
                   });
                   setActFormOpen(true);
                 }}
@@ -2113,6 +2175,24 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {locations.length > 0 && (
+                  <div>
+                    <label className="text-xs font-bold text-[#718394] mb-1 block">الفرع *</label>
+                    <select
+                      value={actForm.branchId}
+                      onChange={(e) => setActForm({ ...actForm, branchId: e.target.value })}
+                      className={inputClass}
+                      required
+                    >
+                      <option value="">اختر الفرع...</option>
+                      {locations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="text-xs font-bold text-[#718394] mb-1 block">الجهة *</label>
                   <select
@@ -2369,6 +2449,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
                               followupStatus: act.followupStatus,
                               attachments: act.attachments,
                               createAutoFollowup: false,
+                              branchId: act.branchId || '',
                             });
                             setActFormOpen(true);
                           }}
@@ -3937,6 +4018,7 @@ export const PartnersSuccessHub: React.FC<PartnersSuccessHubProps> = ({
         form={orgForm}
         setForm={setOrgForm}
         staffMembers={staffMembers}
+        locations={locations}
         errorMsg={orgError}
         saving={savingOrg}
         inputClass={inputClass}

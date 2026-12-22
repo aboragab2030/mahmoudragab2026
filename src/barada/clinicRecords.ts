@@ -27,6 +27,8 @@ export const mapOperationRow = (o: any) => ({
   notes: o.notes || undefined,
   eyeSide: (o.eye_side === 'right' || o.eye_side === 'left' || o.eye_side === 'both' ? o.eye_side : undefined) as 'right' | 'left' | 'both' | undefined,
   contractingCompanyId: o.contracting_company_id ?? undefined,
+  branchId: o.branch_id ? String(o.branch_id) : undefined,
+  branchName: o.branch_name ? String(o.branch_name) : undefined,
 });
 
 export const mapComplaintRow = (c: any) => ({
@@ -66,6 +68,7 @@ export const mapComplaintRow = (c: any) => ({
   repliedByStaffId: c.replied_by_staff_id || undefined,
   repliedByName: c.replied_by_name || undefined,
   updatedAt: c.updated_at || undefined,
+  branchId: c.branch_id ? String(c.branch_id) : undefined,
 });
 
 const operationToRow = (op: any) => ({
@@ -82,6 +85,8 @@ const operationToRow = (op: any) => ({
   notes: op.notes || null,
   eye_side: op.eyeSide || null,
   contracting_company_id: op.contractingCompanyId ?? null,
+  ...(op.branchId ? { branch_id: String(op.branchId) } : {}),
+  ...(op.branchName ? { branch_name: String(op.branchName) } : {}),
 });
 
 const fail = (action: string, error: any) => {
@@ -129,13 +134,14 @@ export async function deleteOperation(dbId: string) {
 }
 
 /** Visitor contact form: saved for the staff (visitors can write but never read messages). */
-export async function submitComplaint(form: { name: string; phone: string; type: string; message: string; date?: string }) {
+export async function submitComplaint(form: { name: string; phone: string; type: string; message: string; date?: string; branchId?: string }) {
   const { error } = await supabase.from('complaints').insert({
     name: form.name.trim().slice(0, 200),
     phone: form.phone.trim().slice(0, 30),
     type: form.type === 'complaint' ? 'complaint' : 'suggestion',
     message: form.message.trim().slice(0, 5000),
     ...(form.date ? { date: form.date } : {}),
+    ...(form.branchId ? { branch_id: form.branchId } : {}),
   } as any);
   if (error) console.error('Complaint insert failed:', error);
   return !error;

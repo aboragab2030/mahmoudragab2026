@@ -32,6 +32,7 @@ export interface OfferRecord {
   showOnHomepage: boolean;
   displayOrder: number;
   buttonText: string;
+  branchId?: string;
   createdAt: string;
   updatedAt: string;
   createdBy: string | null;
@@ -40,6 +41,7 @@ export interface OfferRecord {
 export interface OfferFormInput {
   title: string;
   doctorId: string;
+  branchId?: string;
   description: string;
   offerPrice: string | number;
   originalPrice?: string | number | null;
@@ -78,7 +80,14 @@ export function calculateDiscountPercentage(offerPriceInput: unknown, originalPr
   return pct > 0 && pct <= 100 ? pct : null;
 }
 
-export function validateOfferInput(input: OfferFormInput): { valid: true } | { valid: false; error: string } {
+export function validateOfferInput(
+  input: OfferFormInput,
+  options?: { requireBranch?: boolean },
+): { valid: true } | { valid: false; error: string } {
+  if (options?.requireBranch && !(input.branchId || '').trim()) {
+    return { valid: false, error: 'يرجى تحديد الفرع المرتبط بالعرض.' };
+  }
+
   const title = (input.title || '').trim();
   if (!title) return { valid: false, error: 'عنوان العرض مطلوب.' };
   if (title.length > 200) return { valid: false, error: 'عنوان العرض طويل جداً (الحد الأقصى 200 حرف).' };
@@ -347,6 +356,7 @@ export function mapOfferRow(
     showOnHomepage: row.show_on_homepage !== false,
     displayOrder: Number(row.display_order ?? 0),
     buttonText: typeof row.button_text === 'string' && row.button_text.trim() ? row.button_text.trim() : 'احجز الآن',
+    branchId: row.branch_id ? String(row.branch_id) : undefined,
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
     createdBy: typeof row.created_by === 'string' ? row.created_by : null,
