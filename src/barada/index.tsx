@@ -126,6 +126,7 @@ import {
 } from './branchService';
 import { canAccessBranch, filterRowsByBranchScope } from './permissions';
 import {
+  extractBranchContactSettings,
   filterSameDaySlotsFromCurrentHour,
   formatFooterLocationSchedule,
   formatLocationFullAddress,
@@ -137,7 +138,9 @@ import {
   isSlotInLocationShifts,
   parseFlexibleTimeToMinutes,
   rowToClinicLocation,
+  saveBranchContactSettings,
   translateLocationBookingError,
+  type BranchContactSettingsData,
   type ClinicLocation,
 } from './clinicLocations';
 
@@ -2954,6 +2957,11 @@ const AdminPanel = ({
   const [tempSettings, setTempSettings] = useState<AppSettings>(settings);
   const [phonesInput, setPhonesInput] = useState(settings.phones.join('\n'));
   const [addressesInput, setAddressesInput] = useState(settings.addresses.join('\n'));
+  const [contactBranchId, setContactBranchId] = useState<string>(() =>
+    selectedBranchId !== 'all' ? selectedBranchId : '',
+  );
+  const [branchContactDrafts, setBranchContactDrafts] = useState<Record<string, BranchContactSettingsData>>({});
+  const [dirtyUnscopedContact, setDirtyUnscopedContact] = useState(false);
   const [bookingStart, setBookingStart] = useState('');
   const [bookingEnd, setBookingEnd] = useState('');
   const [bookingDoctorId, setBookingDoctorId] = useState('');
@@ -3085,13 +3093,141 @@ const AdminPanel = ({
       return () => window.removeEventListener(CONTRACTING_CHANGED_EVENT, load);
   }, []);
 
+  const applyBranchContactToInputs = useCallback(
+    (branchId: string, draftsOverride?: Record<string, BranchContactSettingsData>) => {
+      if (!branchId) {
+        setPhonesInput(settings.phones.join('\n'));
+        setAddressesInput(settings.addresses.join('\n'));
+        setTempSettings(prev => ({
+          ...prev,
+          whatsappNumber: settings.whatsappNumber,
+          facebookUrl: settings.facebookUrl,
+          mapLocationUrl: settings.mapLocationUrl,
+        }));
+        return;
+      }
+      const drafts = draftsOverride ?? branchContactDrafts;
+      const draft = drafts[branchId];
+      const loc = accessibleBranches.find(b => b.id === branchId);
+      const source: BranchContactSettingsData = draft
+        ? draft
+        : loc
+          ? extractBranchContactSettings(loc)
+          : { phones: [], addresses: [], whatsappNumber: '', facebookUrl: '', mapLocationUrl: '' };
+      setPhonesInput(source.phones.join('\n'));
+      setAddressesInput(source.addresses.join('\n'));
+      setTempSettings(prev => ({
+        ...prev,
+        whatsappNumber: source.whatsappNumber,
+        facebookUrl: source.facebookUrl,
+        mapLocationUrl: source.mapLocationUrl,
+      }));
+    },
+    [accessibleBranches, branchContactDrafts, settings],
+  );
+
+  const handleSelectContactBranch = (nextBranchId: string) => {
+    setContactBranchId(nextBranchId);
+    setDirtyUnscopedContact(false);
+    applyBranchContactToInputs(nextBranchId);
+  };
+
+  const updateContactField = (patch: {
+    phonesText?: string;
+    addressesText?: string;
+    whatsappNumber?: string;
+    facebookUrl?: string;
+    mapLocationUrl?: string;
+  }) => {
+    if (patch.phonesText !== undefined) setPhonesInput(patch.phonesText);
+    if (patch.addressesText !== undefined) setAddressesInput(patch.addressesText);
+    if (
+      patch.whatsappNumber !== undefined ||
+      patch.facebookUrl !== undefined ||
+      patch.mapLocationUrl !== undefined
+    ) {
+      setTempSettings(prev => ({
+        ...prev,
+        ...(patch.whatsappNumber !== undefined ? { whatsappNumber: patch.whatsappNumber } : {}),
+        ...(patch.facebookUrl !== undefined ? { facebookUrl: patch.facebookUrl } : {}),
+        ...(patch.mapLocationUrl !== undefined ? { mapLocationUrl: patch.mapLocationUrl } : {}),
+      }));
+    }
+    if (contactBranchId) {
+      setBranchContactDrafts(prev => {
+        const loc = accessibleBranches.find(b => b.id === contactBranchId);
+        const existing =
+          prev[contactBranchId] ||
+          (loc
+            ? extractBranchContactSettings(loc)
+            : { phones: [], addresses: [], whatsappNumber: '', facebookUrl: '', mapLocationUrl: '' });
+        const nextPhones =
+          patch.phonesText !== undefined
+            ? patch.phonesText.split('\n').map(p => p.trim()).filter(Boolean)
+            : existing.phones;
+        const nextAddresses =
+          patch.addressesText !== undefined
+            ? patch.addressesText.split('\n').map(a => a.trim()).filter(Boolean)
+            : existing.addresses;
+        return {
+          ...prev,
+          [contactBranchId]: {
+            phones: nextPhones,
+            addresses: nextAddresses,
+            whatsappNumber:
+              patch.whatsappNumber !== undefined ? patch.whatsappNumber : existing.whatsappNumber,
+            facebookUrl: patch.facebookUrl !== undefined ? patch.facebookUrl : existing.facebookUrl,
+            mapLocationUrl:
+              patch.mapLocationUrl !== undefined ? patch.mapLocationUrl : existing.mapLocationUrl,
+          },
+        };
+      });
+    } else if (accessibleBranches.length > 0) {
+      setDirtyUnscopedContact(true);
+    }
+  };
+
+  useEffect(() => {
+    if (isSpecificBranchSelected && selectedBranchId !== contactBranchId) {
+      setContactBranchId(selectedBranchId);
+      setDirtyUnscopedContact(false);
+    } else if (contactBranchId && accessibleBranches.length > 0 && !accessibleBranches.some(b => b.id === contactBranchId)) {
+      setContactBranchId('');
+    }
+  }, [isSpecificBranchSelected, selectedBranchId, contactBranchId, accessibleBranches]);
+
+  useEffect(() => {
+    if (!contactBranchId) return;
+    if (branchContactDrafts[contactBranchId]) return;
+    const loc = accessibleBranches.find(b => b.id === contactBranchId);
+    if (!loc) return;
+    const data = extractBranchContactSettings(loc);
+    setPhonesInput(data.phones.join('\n'));
+    setAddressesInput(data.addresses.join('\n'));
+    setTempSettings(prev => ({
+      ...prev,
+      whatsappNumber: data.whatsappNumber,
+      facebookUrl: data.facebookUrl,
+      mapLocationUrl: data.mapLocationUrl,
+    }));
+  }, [contactBranchId, accessibleBranches, branchContactDrafts]);
+
   // Keep the settings form in step with the settings saved in the database (they can finish
   // loading after the dashboard opens), so saving never sends older values back.
   useEffect(() => {
+      if (contactBranchId) {
+        setTempSettings(prev => ({
+          ...settings,
+          whatsappNumber: prev.whatsappNumber,
+          facebookUrl: prev.facebookUrl,
+          mapLocationUrl: prev.mapLocationUrl,
+        }));
+        return;
+      }
       setTempSettings(settings);
       setPhonesInput(settings.phones.join('\n'));
       setAddressesInput(settings.addresses.join('\n'));
-  }, [settings]);
+  }, [settings, contactBranchId]);
 
 const handlePrint = (title: string, contentHtml: string) => {
   // Sanitize all HTML content to prevent XSS attacks
@@ -3541,7 +3677,68 @@ const handlePrint = (title: string, contentHtml: string) => {
       toast.error('يرجى تحديد الفرع لكل وسيلة دفع قبل الحفظ');
       return;
     }
-    const nextSettings = { ...tempSettings, phones: phonesInput.split('\n').filter(Boolean), addresses: addressesInput.split('\n').filter(Boolean) };
+    if (accessibleBranches.length > 0 && !contactBranchId && dirtyUnscopedContact) {
+      toast.error('يرجى تحديد الفرع لأرقام الهواتف والعناوين وروابط التواصل والموقع قبل الحفظ');
+      return;
+    }
+
+    const actorInfo = { userId: currentUserUuid, name: currentUser.name };
+    const editedBranchIds = Object.keys(branchContactDrafts);
+    const mainBranch = resolveMainBranch(accessibleBranches);
+
+    if (editedBranchIds.length > 0) {
+      try {
+        for (const bid of editedBranchIds) {
+          const targetLoc = accessibleBranches.find((b) => b.id === bid);
+          if (!targetLoc) continue;
+          await saveBranchContactSettings(targetLoc, branchContactDrafts[bid], actorInfo);
+        }
+      } catch (err: any) {
+        console.error('Failed to save branch contact settings:', err);
+        toast.error(err?.message || 'تعذر حفظ بيانات التواصل للفرع المحدد');
+        return;
+      }
+    }
+
+    const shouldSyncMainContact =
+      accessibleBranches.length === 0
+        ? true
+        : Boolean(
+            (mainBranch && branchContactDrafts[mainBranch.id]) ||
+              (accessibleBranches.length === 1 && branchContactDrafts[accessibleBranches[0].id]),
+          );
+    const mainDraft =
+      mainBranch && branchContactDrafts[mainBranch.id]
+        ? branchContactDrafts[mainBranch.id]
+        : accessibleBranches.length === 1 && branchContactDrafts[accessibleBranches[0].id]
+          ? branchContactDrafts[accessibleBranches[0].id]
+          : null;
+
+    const nextSettings =
+      accessibleBranches.length === 0
+        ? {
+            ...tempSettings,
+            phones: phonesInput.split('\n').filter(Boolean),
+            addresses: addressesInput.split('\n').filter(Boolean),
+          }
+        : shouldSyncMainContact && mainDraft
+          ? {
+              ...tempSettings,
+              phones: mainDraft.phones,
+              addresses: mainDraft.addresses,
+              whatsappNumber: mainDraft.whatsappNumber,
+              facebookUrl: mainDraft.facebookUrl,
+              mapLocationUrl: mainDraft.mapLocationUrl,
+            }
+          : {
+              ...tempSettings,
+              phones: settings.phones,
+              addresses: settings.addresses,
+              whatsappNumber: settings.whatsappNumber,
+              facebookUrl: settings.facebookUrl,
+              mapLocationUrl: settings.mapLocationUrl,
+            };
+
     setSettings(nextSettings);
     const values = settingsToRow(nextSettings) as any;
     const { data: row } = await supabase.from('app_settings').select('id').order('updated_at', { ascending: false }).limit(1).maybeSingle();
@@ -3549,9 +3746,14 @@ const handlePrint = (title: string, contentHtml: string) => {
       ? await supabase.from('app_settings').update({ ...values, updated_at: new Date().toISOString() }).eq('id', row.id)
       : await supabase.from('app_settings').insert(values);
     if (error) { console.error('Failed to save settings:', error); alert('تعذر حفظ الإعدادات لكل الزوار. حاول مرة أخرى.'); return; }
+    setBranchContactDrafts({});
+    setDirtyUnscopedContact(false);
+    if (editedBranchIds.length > 0) {
+      await handleRefreshAll();
+    }
     alert('تم حفظ الإعدادات بنجاح');
   };
-  const handleGetCurrentLocation = () => { if (navigator.geolocation) { navigator.geolocation.getCurrentPosition((position) => { const lat = position.coords.latitude; const lng = position.coords.longitude; setTempSettings(prev => ({ ...prev, mapLocationUrl: `https://www.google.com/maps?q=${lat},${lng}` })); }, (error) => alert('تعذر تحديد الموقع.')); } else alert('المتصفح لا يدعم تحديد الموقع.'); };
+  const handleGetCurrentLocation = () => { if (navigator.geolocation) { navigator.geolocation.getCurrentPosition((position) => { const lat = position.coords.latitude; const lng = position.coords.longitude; updateContactField({ mapLocationUrl: `https://www.google.com/maps?q=${lat},${lng}` }); }, (error) => alert('تعذر تحديد الموقع.')); } else alert('المتصفح لا يدعم تحديد الموقع.'); };
 
   // Helper function to validate operation input
   const canLookupOpPatient = canLookupOperationPatientDemographics(currentUser);
@@ -4548,13 +4750,29 @@ const handlePrint = (title: string, contentHtml: string) => {
                            </div>
 
                            <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">اسم المركز</label><input type="text" value={tempSettings.appName} onChange={e => setTempSettings({...tempSettings, appName: e.target.value})} className={inputClass} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم واتساب الأساسي</label><input type="text" value={tempSettings.whatsappNumber} onChange={e => setTempSettings({...tempSettings, whatsappNumber: e.target.value})} className={`${inputClass} fv-num`} /></div>
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">رقم واتساب الأساسي</label><input type="text" value={tempSettings.whatsappNumber} onChange={e => updateContactField({ whatsappNumber: e.target.value })} className={`${inputClass} fv-num`} /></div>
                            
                            <div className="md:col-span-2"><label className="text-xs font-bold text-[#718394] mb-1.5 block">عنوان الترحيب الرئيسي</label><input type="text" value={tempSettings.heroTitle} onChange={e => setTempSettings({...tempSettings, heroTitle: e.target.value})} className={inputClass} /></div>
                            <div className="md:col-span-2"><label className="text-xs font-bold text-[#718394] mb-1.5 block">وصف الترحيب</label><textarea value={tempSettings.heroDescription} onChange={e => setTempSettings({...tempSettings, heroDescription: e.target.value})} className={inputClass} rows={2} /></div>
                            
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">أرقام الهواتف (كل رقم في سطر)</label><textarea value={phonesInput} onChange={e => setPhonesInput(e.target.value)} className={`${inputClass} fv-num`} rows={3} /></div>
-                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">العناوين (كل عنوان في سطر)</label><textarea value={addressesInput} onChange={e => setAddressesInput(e.target.value)} className={inputClass} rows={3} /></div>
+                           {accessibleBranches.length > 0 && (
+                             <div className="md:col-span-2">
+                               <label className="text-xs font-bold text-[#718394] mb-1.5 block">الفرع (لأرقام الهواتف والواتساب والعناوين) *</label>
+                               <select
+                                 value={contactBranchId}
+                                 onChange={e => handleSelectContactBranch(e.target.value)}
+                                 className={inputClass}
+                                 required
+                               >
+                                 <option value="">-- اختر الفرع --</option>
+                                 {accessibleBranches.map(loc => (
+                                   <option key={loc.id} value={loc.id}>{loc.name}</option>
+                                 ))}
+                               </select>
+                             </div>
+                           )}
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">أرقام الهواتف (كل رقم في سطر)</label><textarea value={phonesInput} onChange={e => updateContactField({ phonesText: e.target.value })} className={`${inputClass} fv-num`} rows={3} /></div>
+                           <div><label className="text-xs font-bold text-[#718394] mb-1.5 block">العناوين (كل عنوان في سطر)</label><textarea value={addressesInput} onChange={e => updateContactField({ addressesText: e.target.value })} className={inputClass} rows={3} /></div>
                            
                         </div>
 
@@ -4669,12 +4887,28 @@ const handlePrint = (title: string, contentHtml: string) => {
                             <h3 className="text-lg font-black text-[#172B3A]">روابط التواصل والموقع</h3>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                          {accessibleBranches.length > 0 && (
+                            <div className="md:col-span-2">
+                              <label className="text-xs font-bold text-[#718394] mb-1.5 block">الفرع (لروابط التواصل والموقع) *</label>
+                              <select
+                                value={contactBranchId}
+                                onChange={e => handleSelectContactBranch(e.target.value)}
+                                className={inputClass}
+                                required
+                              >
+                                <option value="">-- اختر الفرع --</option>
+                                {accessibleBranches.map(loc => (
+                                  <option key={loc.id} value={loc.id}>{loc.name}</option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                           <div>
                             <label className="text-xs font-bold text-[#718394] mb-1.5 block">رابط الفيسبوك</label>
                             <input 
                               type="text" 
                               value={tempSettings.facebookUrl} 
-                              onChange={e => setTempSettings({...tempSettings, facebookUrl: e.target.value})}
+                              onChange={e => updateContactField({ facebookUrl: e.target.value })}
                               className={inputClass}
                               placeholder="https://facebook.com/..."
                             />
@@ -4685,7 +4919,7 @@ const handlePrint = (title: string, contentHtml: string) => {
                                 <input 
                                 type="text" 
                                 value={tempSettings.mapLocationUrl} 
-                                onChange={e => setTempSettings({...tempSettings, mapLocationUrl: e.target.value})}
+                                onChange={e => updateContactField({ mapLocationUrl: e.target.value })}
                                 className={inputClass}
                                 placeholder="https://maps.google.com/..."
                                 />
@@ -4696,11 +4930,11 @@ const handlePrint = (title: string, contentHtml: string) => {
                               isOpen={isMapPickerOpen}
                               onClose={() => setIsMapPickerOpen(false)}
                               clinicName={tempSettings.appName}
-                              addresses={tempSettings.addresses}
+                              addresses={addressesInput.split('\n').filter(Boolean)}
                               mapLocationUrl={tempSettings.mapLocationUrl}
                               language={tempSettings.language}
                               mode="picker"
-                              onSelectLocationUrl={(url) => setTempSettings((prev) => ({ ...prev, mapLocationUrl: url }))}
+                              onSelectLocationUrl={(url) => updateContactField({ mapLocationUrl: url })}
                             />
                           </div>
                         </div>

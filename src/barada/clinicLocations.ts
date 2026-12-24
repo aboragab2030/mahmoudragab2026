@@ -23,7 +23,40 @@ export interface BranchSettings {
   receiptFooter?: string;
   maxDailyBookingsOverride?: number | null;
   defaultCurrency?: string;
+  phones?: string[];
+  addresses?: string[];
+  whatsappNumber?: string;
+  facebookUrl?: string;
+  mapLocationUrl?: string;
   [key: string]: unknown;
+}
+
+export interface BranchContactSettingsData {
+  phones: string[];
+  addresses: string[];
+  whatsappNumber: string;
+  facebookUrl: string;
+  mapLocationUrl: string;
+}
+
+export function extractBranchContactSettings(loc: ClinicLocation): BranchContactSettingsData {
+  const bs = loc.branchSettings || {};
+  const phones = Array.isArray(bs.phones)
+    ? bs.phones.map((p) => String(p).trim()).filter(Boolean)
+    : loc.phone
+      ? [loc.phone]
+      : [];
+  const addresses = Array.isArray(bs.addresses)
+    ? bs.addresses.map((a) => String(a).trim()).filter(Boolean)
+    : loc.address
+      ? [loc.address]
+      : [];
+  const whatsappNumber =
+    typeof bs.whatsappNumber === "string" ? bs.whatsappNumber : loc.whatsappNumber || "";
+  const facebookUrl = typeof bs.facebookUrl === "string" ? bs.facebookUrl : "";
+  const mapLocationUrl =
+    typeof bs.mapLocationUrl === "string" ? bs.mapLocationUrl : loc.mapLocationUrl || "";
+  return { phones, addresses, whatsappNumber, facebookUrl, mapLocationUrl };
 }
 
 export interface ClinicLocation {
@@ -619,6 +652,69 @@ export async function updateClinicLocation(
     entityId: id,
     summary: `تحديث بيانات ومواعيد المكان: ${updated.name}`,
     previousValues: previousLocation ? clinicLocationToRow(previousLocation) : undefined,
+    newValues: updatePayload,
+  });
+
+  return updated;
+}
+
+export async function saveBranchContactSettings(
+  loc: ClinicLocation,
+  data: BranchContactSettingsData,
+  actor?: StaffActor,
+): Promise<ClinicLocation> {
+  const cleanPhones = (data.phones || []).map((p) => p.trim()).filter(Boolean);
+  const cleanAddresses = (data.addresses || []).map((a) => a.trim()).filter(Boolean);
+  const cleanWhatsapp = (data.whatsappNumber || "").trim();
+  const cleanFacebook = (data.facebookUrl || "").trim();
+  const cleanMapUrl = (data.mapLocationUrl || "").trim();
+
+  const mergedBranchSettings: BranchSettings = {
+    ...(loc.branchSettings || {}),
+    phones: cleanPhones,
+    addresses: cleanAddresses,
+    whatsappNumber: cleanWhatsapp,
+    facebookUrl: cleanFacebook,
+    mapLocationUrl: cleanMapUrl,
+  };
+
+  const updatePayload = {
+    phone: cleanPhones[0] || null,
+    whatsapp_number: cleanWhatsapp || null,
+    address: cleanAddresses[0] || loc.address,
+    map_location_url: cleanMapUrl || null,
+    branch_settings: mergedBranchSettings as unknown as Json,
+    updated_by: actor?.userId || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data: updatedRow, error } = await supabase
+    .from("clinic_locations")
+    .update(updatePayload as any)
+    .eq("id", loc.id)
+    .select("*")
+    .single();
+
+  if (error) {
+    throw new Error(translateLocationBookingError(error.message) || error.message);
+  }
+
+  const updated = rowToClinicLocation(updatedRow || { id: loc.id, ...updatePayload });
+  await recordClinicAudit({
+    actorUserId: actor?.userId,
+    actorName: actor?.name || "موظف",
+    module: "system",
+    action: "LOCATION_CONTACT_UPDATED",
+    entityType: "clinic_location",
+    entityId: loc.id,
+    summary: `تحديث بيانات التواصل والموقع للفرع: ${updated.name}`,
+    previousValues: {
+      phone: loc.phone ?? null,
+      whatsapp_number: loc.whatsappNumber ?? null,
+      address: loc.address,
+      map_location_url: loc.mapLocationUrl ?? null,
+      branch_settings: loc.branchSettings ?? {},
+    },
     newValues: updatePayload,
   });
 
