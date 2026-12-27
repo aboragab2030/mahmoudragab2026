@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { withMinSpin } from '@/lib/refreshSpin';
 import { normalizePhone } from './bookingValidation';
 import { EmrCatalogManager } from './EmrCatalogManager';
+import { DeviceSettingsPanel } from './DeviceSettingsPanel';
 import {
   ENCOUNTER_TYPE_LABELS,
   INVESTIGATION_STATUS_LABELS,
@@ -72,6 +73,10 @@ export interface EmrDeepLinkContext {
   doctorName?: string;
   visitDate?: string;
   encounterType?: EncounterType;
+  branchId?: string;
+  queueEntryId?: string;
+  clinicalStage?: string;
+  autoCreateEncounter?: boolean;
 }
 
 interface EmrHubProps {
@@ -663,6 +668,10 @@ export function EmrHub({
                   doctorName: activeContext.doctorName,
                   visitDate: activeContext.visitDate,
                   encounterType: activeContext.encounterType,
+                  branchId: activeContext.branchId,
+                  queueEntryId: activeContext.queueEntryId,
+                  clinicalStage: activeContext.clinicalStage,
+                  autoCreateEncounter: activeContext.autoCreateEncounter,
                 }
               : null
           }
@@ -1401,23 +1410,32 @@ export function EmrHub({
 
       {/* Settings Tab */}
       {activeSubTab === 'settings' && canManageSettings && (
-        <EmrCatalogManager
-          currentUser={currentUser}
-          actor={actor}
-          cardClass={cardClass}
-          inputClass={inputClass}
-          diagnoses={diagnoses}
-          investigations={investigationsCatalog}
-          medications={medications}
-          procedures={procedures}
-          templates={templates}
-          prescriptionTemplates={prescriptionTemplates}
-          anesthesiaOptions={anesthesiaOptions}
-          surgicalPresets={surgicalPresets}
-          settings={emrSettings}
-          mode="settings"
-          onReload={() => loadData(false)}
-        />
+        <div className="space-y-6">
+          <EmrCatalogManager
+            currentUser={currentUser}
+            actor={actor}
+            cardClass={cardClass}
+            inputClass={inputClass}
+            diagnoses={diagnoses}
+            investigations={investigationsCatalog}
+            medications={medications}
+            procedures={procedures}
+            templates={templates}
+            prescriptionTemplates={prescriptionTemplates}
+            anesthesiaOptions={anesthesiaOptions}
+            surgicalPresets={surgicalPresets}
+            settings={emrSettings}
+            mode="settings"
+            onReload={() => loadData(false)}
+          />
+          <DeviceSettingsPanel
+            currentUser={currentUser}
+            actor={actor}
+            selectedBranchId={selectedBranchId}
+            cardClass={cardClass}
+            inputClass={inputClass}
+          />
+        </div>
       )}
       {deleteConfirmationModal}
     </div>

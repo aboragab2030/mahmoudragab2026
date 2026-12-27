@@ -16,6 +16,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { withMinSpin } from '@/lib/refreshSpin';
+import {
+  formatLocationWeeklySummary,
+  type ClinicLocation,
+} from './clinicLocations';
 import { EGYPT_CENTERS } from './egyptData';
 import { operationBelongsToPatient } from './operationsPatientLink';
 import {
@@ -87,6 +91,7 @@ interface PatientManagementModalProps {
   actor: StaffActor;
   bookings: PatientModalBookingItem[];
   operations: PatientModalOperationItem[];
+  locations?: ClinicLocation[];
   inputClass: string;
   onPatientSaved?: (patient: PatientRecord) => void;
   onCreateBookingForPatient?: (patient: PatientRecord) => void;
@@ -115,6 +120,7 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
   actor,
   bookings,
   operations,
+  locations = [],
   inputClass,
   onPatientSaved,
   onCreateBookingForPatient,
@@ -608,6 +614,37 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
                 </div>
               </div>
 
+              {locations.filter((l) => l.isActive).length > 0 && (
+                <div className="bg-[#F5FAFC] border border-[#25B8C7]/35 rounded-2xl p-3.5 space-y-2 text-xs">
+                  <div className="font-black text-[#172B3A]">جدول مواعيد الفروع:</div>
+                  <div className="space-y-2">
+                    {locations.filter((l) => l.isActive).map((loc) => {
+                      const summary = formatLocationWeeklySummary(loc);
+                      return (
+                        <div key={loc.id} className="space-y-1">
+                          <div className="font-bold text-[#087F8C]">{loc.name}</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {summary.openDays.map((d) => (
+                              <span
+                                key={d.key}
+                                className="bg-white border border-[#DFEAF0] px-2 py-0.5 rounded-lg text-[10px] font-bold text-[#087F8C] fv-num"
+                              >
+                                {d.dayLabel}: {d.shiftsText}
+                              </span>
+                            ))}
+                          </div>
+                          {summary.closedDaysLabel && (
+                            <div className="text-[10px] font-bold text-[#718394]">
+                              أيام الإجازة: {summary.closedDaysLabel}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="flex gap-3 pt-2">
                 <button
                   type="submit"
@@ -690,6 +727,37 @@ export const PatientManagementModal: React.FC<PatientManagementModalProps> = ({
                   )}
                 </div>
               </div>
+
+              {locations.filter((l) => l.isActive).length > 0 && (
+                <div className="bg-[#F5FAFC] border border-[#25B8C7]/35 rounded-2xl p-3.5 space-y-2 text-xs">
+                  <div className="font-black text-[#172B3A]">جدول مواعيد الفروع:</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {locations.filter((l) => l.isActive).map((loc) => {
+                      const summary = formatLocationWeeklySummary(loc);
+                      return (
+                        <div key={loc.id} className="bg-white border border-[#DFEAF0] rounded-xl p-2.5 space-y-1">
+                          <div className="font-bold text-[#087F8C]">{loc.name}</div>
+                          <div className="flex flex-wrap gap-1">
+                            {summary.openDays.map((d) => (
+                              <span
+                                key={d.key}
+                                className="bg-[#F5FAFC] border border-[#DFEAF0] px-1.5 py-0.5 rounded-md text-[10px] font-bold text-[#087F8C] fv-num"
+                              >
+                                {d.dayLabel}: {d.shiftsText}
+                              </span>
+                            ))}
+                          </div>
+                          {summary.closedDaysLabel && (
+                            <div className="text-[10px] font-bold text-[#718394]">
+                              أيام الإجازة: {summary.closedDaysLabel}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {canViewHistory && (
                 <div className="space-y-4">

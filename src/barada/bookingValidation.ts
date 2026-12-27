@@ -316,20 +316,24 @@ export function validateBookingRules(input: BookingRuleValidationInput): Booking
     }
   }
 
-  const effectiveDoctorDates =
-    input.doctorBranchAssignment?.availableDates && input.doctorBranchAssignment.availableDates.length > 0
-      ? input.doctorBranchAssignment.availableDates
+  const hasExplicitBranchDates = Boolean(
+    input.doctorBranchAssignment?.availableDates && input.doctorBranchAssignment.availableDates.length > 0,
+  );
+  if (hasExplicitBranchDates || !input.location) {
+    const effectiveDoctorDates = hasExplicitBranchDates
+      ? input.doctorBranchAssignment!.availableDates!
       : input.doctor.availableDates || [];
 
-  if (!effectiveDoctorDates.includes(input.date)) {
-    return {
-      ok: false,
-      code: 'DOCTOR_UNAVAILABLE_DATE',
-      message: input.location
-        ? `الطبيب المختار لا يعمل في فرع (${input.location.name}) في هذا التاريخ.`
-        : 'التاريخ المختار ليس ضمن أيام عمل الطبيب المحددة في النظام.',
-      overridable: true,
-    };
+    if (!effectiveDoctorDates.includes(input.date)) {
+      return {
+        ok: false,
+        code: 'DOCTOR_UNAVAILABLE_DATE',
+        message: input.location
+          ? `الطبيب المختار لا يعمل في فرع (${input.location.name}) في هذا التاريخ.`
+          : 'التاريخ المختار ليس ضمن أيام عمل الطبيب المحددة في النظام.',
+        overridable: true,
+      };
+    }
   }
 
   if (

@@ -105,6 +105,7 @@ import {
   type AccountingPayrollBundle,
 } from './hrService';
 import { AccountingPayrollTab } from './AccountingPayrollTab';
+import { AccountingInventoryOpsTab } from './AccountingInventoryOpsTab';
 
 type AccountingSubTab =
   | 'dashboard'
@@ -112,6 +113,7 @@ type AccountingSubTab =
   | 'revenues'
   | 'expenses'
   | 'payroll'
+  | 'inventory-ops'
   | 'accounts'
   | 'vouchers'
   | 'integration'
@@ -204,6 +206,10 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
     hasPatientBillingPermission(currentUser, 'accounting_view_patient_balances') || canViewPatientAccounts;
 
   const canViewPayrollTab = hasAnyAccountingPayrollPermission(currentUser);
+  const canViewInventoryOpsTab =
+    hasAccountingPermission(currentUser, 'accounting_view_operation_costs') ||
+    hasAccountingPermission(currentUser, 'accounting_view_inventory_financials') ||
+    hasAccountingPermission(currentUser, 'accounting_approve_purchase_expenses');
 
   const availableTabs = useMemo<{ id: AccountingSubTab; label: string; show: boolean }[]>(
     () => [
@@ -212,6 +218,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
       { id: 'revenues', label: 'الإيرادات', show: canViewRevenues || canCreateRevenue },
       { id: 'expenses', label: 'المصروفات', show: canViewExpenses || canCreateExpense },
       { id: 'payroll', label: 'مرتبات الموظفين', show: canViewPayrollTab },
+      { id: 'inventory-ops', label: 'المخزون والعمليات', show: canViewInventoryOpsTab },
       { id: 'accounts', label: 'الخزائن والبنوك', show: canViewAccounts || canManageAccounts || canCreateTransfer },
       {
         id: 'vouchers',
@@ -235,6 +242,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
       canViewExpenses,
       canCreateExpense,
       canViewPayrollTab,
+      canViewInventoryOpsTab,
       canViewAccounts,
       canManageAccounts,
       canCreateTransfer,
@@ -2617,6 +2625,22 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
           onPrint={onPrint}
           onNotify={onNotify}
           onReloadAll={async () => {
+            await Promise.all([refreshAccounting(true), Promise.resolve(onRefresh?.())]);
+          }}
+        />
+      )}
+
+      {/* INVENTORY & PATIENT OPERATIONS FINANCIAL INTEGRATION SUB-TAB */}
+      {subTab === 'inventory-ops' && canViewInventoryOpsTab && bundle && (
+        <AccountingInventoryOpsTab
+          currentUser={currentUser}
+          actor={actor}
+          expenses={bundle.expenses}
+          revenues={bundle.revenues}
+          selectedBranchId={selectedBranchId}
+          cardClass={cardClass}
+          inputClass={inputClass}
+          onChanged={async () => {
             await Promise.all([refreshAccounting(true), Promise.resolve(onRefresh?.())]);
           }}
         />

@@ -155,6 +155,7 @@ const mapRevenue = (r: Row): AccountingRevenue => ({
   sourceId: r.source_id ? String(r.source_id) : undefined,
   createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
   branchId: r.branch_id ? String(r.branch_id) : undefined,
+  patientOperationId: r.patient_operation_id ? String(r.patient_operation_id) : undefined,
   createdAt: String(r.created_at || ''),
 });
 
@@ -189,6 +190,8 @@ const mapExpense = (r: Row): AccountingExpense => {
     reversedAt: r.reversed_at ? String(r.reversed_at) : undefined,
     createdByName: r.created_by_name ? String(r.created_by_name) : undefined,
     branchId: r.branch_id ? String(r.branch_id) : undefined,
+    inventoryPurchaseId: r.inventory_purchase_id ? String(r.inventory_purchase_id) : undefined,
+    expenseNature: r.expense_nature ? String(r.expense_nature) : 'operating',
     createdAt: String(r.created_at || ''),
   };
 };
@@ -448,6 +451,8 @@ export async function recordAccountingRevenue(
     attachments?: AccountingAttachment[];
     sourceTable?: string;
     sourceId?: string;
+    branchId?: string;
+    patientOperationId?: string;
   },
   actor: StaffActor,
   options?: { issueReceiptVoucher?: boolean },
@@ -483,6 +488,8 @@ export async function recordAccountingRevenue(
     status: 'posted',
     source_table: input.sourceTable || null,
     source_id: input.sourceId || null,
+    branch_id: input.branchId || null,
+    patient_operation_id: input.patientOperationId || null,
     created_by: actor.userId || null,
     created_by_name: actor.name,
   };

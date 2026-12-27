@@ -209,6 +209,43 @@ export const mapQueueEntryRow = (r: Record<string, unknown>): QueueEntryRecord =
   lastUpdatedByName: r.last_updated_by_name ? String(r.last_updated_by_name) : undefined,
   lastUpdatedAt: String(r.last_updated_at || r.updated_at || r.created_at || ''),
   notes: r.notes ? String(r.notes) : undefined,
+  clinicalStage: r.clinical_stage ? String(r.clinical_stage) : undefined,
+  stageStates:
+    r.stage_states && typeof r.stage_states === 'object' && !Array.isArray(r.stage_states)
+      ? (r.stage_states as QueueEntryRecord['stageStates'])
+      : undefined,
+  dilationRequired:
+    typeof r.dilation_required === 'boolean' ? r.dilation_required : null,
+  dilationDropName: r.dilation_drop_name ? String(r.dilation_drop_name) : undefined,
+  dilationDosage: r.dilation_dosage ? String(r.dilation_dosage) : undefined,
+  dilationEye:
+    r.dilation_eye === 'OD' || r.dilation_eye === 'OS' || r.dilation_eye === 'OU'
+      ? r.dilation_eye
+      : undefined,
+  dilationAdministeredAt: r.dilation_administered_at ? String(r.dilation_administered_at) : undefined,
+  dilationAdministeredById: r.dilation_administered_by_id ? String(r.dilation_administered_by_id) : undefined,
+  dilationAdministeredByName: r.dilation_administered_by_name ? String(r.dilation_administered_by_name) : undefined,
+  dilationWaitMinutes:
+    typeof r.dilation_wait_minutes === 'number'
+      ? r.dilation_wait_minutes
+      : r.dilation_wait_minutes !== null && r.dilation_wait_minutes !== undefined && r.dilation_wait_minutes !== ''
+        ? Number(r.dilation_wait_minutes)
+        : undefined,
+  dilationReadyAt: r.dilation_ready_at ? String(r.dilation_ready_at) : undefined,
+  dilationInstructions: r.dilation_instructions ? String(r.dilation_instructions) : undefined,
+  dilationSkipReason: r.dilation_skip_reason ? String(r.dilation_skip_reason) : undefined,
+  dilationDecidedByName: r.dilation_decided_by_name ? String(r.dilation_decided_by_name) : undefined,
+  clinicRoom: r.clinic_room ? String(r.clinic_room) : undefined,
+  displayToken: r.display_token
+    ? String(r.display_token)
+    : `Q-${String(Math.max(Number(r.queue_number || 1), 1)).padStart(3, '0')}`,
+  activeEncounterId: r.active_encounter_id ? String(r.active_encounter_id) : undefined,
+  measurementsSummary:
+    r.measurements_summary &&
+    typeof r.measurements_summary === 'object' &&
+    !Array.isArray(r.measurements_summary)
+      ? (r.measurements_summary as QueueEntryRecord['measurementsSummary'])
+      : undefined,
   createdAt: String(r.created_at || ''),
   updatedAt: String(r.updated_at || ''),
 });
@@ -492,6 +529,7 @@ export async function syncBookingsToQueue(
   bookings: QueueBookingInput[],
   queueDate: string,
   actor: StaffActor,
+  fallbackBranchId?: string,
 ): Promise<QueueEntryRecord[]> {
   if (!hasQueuePermission(user, 'queue_view') && !user?.permissions?.some((p) => p.startsWith('queue_'))) {
     throw new Error('ليس لديك صلاحية عرض قائمة انتظار المرضى');
@@ -533,8 +571,10 @@ export async function syncBookingsToQueue(
       existingEntry.primaryStatus === 'تم إلغاء الزيارة' ||
       (existingEntry.primaryStatus === 'لم يحضر' && existingEntry.bookingStatusSnapshot === 'cancelled');
 
+    const resolvedBranchId = b.branchId || b.locationId || fallbackBranchId || undefined;
     const needsFieldSync =
       reactivateCancelled ||
+      Boolean(resolvedBranchId && existingEntry.branchId !== resolvedBranchId) ||
       existingEntry.patientName !== resolvedName ||
       existingEntry.patientPhone !== resolvedPhone ||
       (resolvedAddress !== undefined && (existingEntry.patientAddress || undefined) !== resolvedAddress) ||
@@ -578,6 +618,7 @@ export async function syncBookingsToQueue(
                 cancellation_reason: null,
               }
             : {}),
+          branch_id: resolvedBranchId || existingEntry.branchId || null,
           patient_id: b.patientId || existingEntry.patientId || null,
           patient_code: resolvedCode || existingEntry.patientCode || null,
           patient_name: resolvedName,
@@ -627,6 +668,7 @@ export async function syncBookingsToQueue(
     const resolvedAge =
       demo?.resolvedAge ?? (b.age !== undefined ? calculatePatientAge(demo?.dateOfBirth, b.age) : undefined);
     const resolvedCode = demo?.fileNumber || demo?.mrn || undefined;
+    const resolvedBranchId = b.branchId || b.locationId || fallbackBranchId || undefined;
 
     // Re-check DB by booking_id to avoid races AND move/reactivate entries previously scheduled for another date
     const { data: dupeCheck } = await supabase
@@ -676,6 +718,7 @@ export async function syncBookingsToQueue(
             cancelled_by_staff_id: null,
             cancelled_by_name: null,
             cancellation_reason: null,
+            branch_id: resolvedBranchId || null,
             patient_id: b.patientId || null,
             patient_code: resolvedCode || null,
             patient_name: resolvedName,
@@ -710,6 +753,7 @@ export async function syncBookingsToQueue(
         queue_number: num,
         call_order: num,
         booking_id: bookingId,
+        branch_id: resolvedBranchId || null,
         booking_ref: buildAppointmentDisplayNumber(b),
         patient_id: b.patientId || null,
         patient_code: resolvedCode || null,
@@ -767,6 +811,7 @@ export async function createOrGetQueueEntryFromBookingOrPatient(
   user: PermissionUser,
   input: {
     queueDate?: string;
+    branchId?: string;
     booking?: QueueBookingInput;
     patient?: PatientDemographicSummary;
     doctorName?: string;
@@ -797,7 +842,20 @@ export async function createOrGetQueueEntryFromBookingOrPatient(
       .maybeSingle();
 
     if (existingRow) {
-      const existingEntry = mapQueueEntryRow(existingRow as unknown as Record<string, unknown>);
+      let existingEntry = mapQueueEntryRow(existingRow as unknown as Record<string, unknown>);
+      const backfilledBranchId =
+        booking?.branchId || booking?.locationId || input.branchId || undefined;
+      if (!existingEntry.branchId && backfilledBranchId) {
+        const { data: patched } = await supabase
+          .from('patient_queue_entries' as any)
+          .update({ branch_id: backfilledBranchId } as any)
+          .eq('id', existingEntry.id)
+          .select()
+          .maybeSingle();
+        if (patched) {
+          existingEntry = mapQueueEntryRow(patched as unknown as Record<string, unknown>);
+        }
+      }
       if (targetStatus === 'وصل المريض') {
         if (existingEntry.primaryStatus === 'وصل المريض') {
           throw new Error('تم تسجيل وصول المريض لهذا الموعد مسبقاً');
@@ -834,6 +892,7 @@ export async function createOrGetQueueEntryFromBookingOrPatient(
     queue_number: queueNum,
     call_order: queueNum,
     booking_id: bookingId || null,
+    branch_id: booking?.branchId || booking?.locationId || input.branchId || null,
     booking_ref: booking ? buildAppointmentDisplayNumber(booking) : null,
     patient_id: resolvedPatientId || null,
     patient_code: patient?.fileNumber || patient?.mrn || null,

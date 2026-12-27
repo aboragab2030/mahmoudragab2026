@@ -3,8 +3,8 @@
 // server only lets the manager change passwords, roles and payment keys.
 
 export type DashboardSection =
-  | 'overview' | 'doctors' | 'bookings' | 'patient-queue' | 'operations' | 'emr' | 'reminders' | 'patient-stats'
-  | 'intelligence' | 'payments' | 'accounting' | 'contact-logs' | 'partners' | 'marketing' | 'hr' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
+  | 'overview' | 'doctors' | 'bookings' | 'patient-queue' | 'operations' | 'patient-operations' | 'emr' | 'reminders' | 'patient-stats'
+  | 'intelligence' | 'payments' | 'accounting' | 'inventory' | 'contact-logs' | 'partners' | 'marketing' | 'hr' | 'services' | 'offers' | 'medical-videos' | 'hero-images'
   | 'complaints' | 'general-evaluation' | 'settings' | 'backup' | 'reports' | 'users' | 'paymob-settings';
 
 export const PATIENT_PERMISSIONS: { id: string; label: string; group: string }[] = [
@@ -57,6 +57,9 @@ export const ACCOUNTING_PERMISSIONS: { id: string; label: string; group: string 
   { id: 'accounting_payroll_approve', label: 'اعتماد ورفض وإعادة كشف المرتبات للموارد البشرية', group: 'قسم الحسابات' },
   { id: 'accounting_payroll_register', label: 'ترحيل وتسجيل مصروف المرتبات في الحسابات', group: 'قسم الحسابات' },
   { id: 'accounting_payroll_pay', label: 'صرف رواتب وسلف الموظفين من الخزائن والبنوك', group: 'قسم الحسابات' },
+  { id: 'accounting_view_operation_costs', label: 'عرض تكاليف وربحية عمليات المرضى', group: 'قسم الحسابات' },
+  { id: 'accounting_view_inventory_financials', label: 'عرض السجلات والتقييم المالي للمخزن', group: 'قسم الحسابات' },
+  { id: 'accounting_approve_purchase_expenses', label: 'اعتماد مصروفات وفواتير مشتريات المخزن', group: 'قسم الحسابات' },
 ];
 
 export const PATIENT_BILLING_PAYMENT_PERMISSIONS: { id: string; label: string; group: string }[] = [
@@ -179,6 +182,28 @@ export const QUEUE_PERMISSIONS: { id: string; label: string; group: string }[] =
   { id: 'queue_manage_settings', label: 'إدارة إعدادات انتظار المرضى', group: 'إدارة انتظار المرضى' },
 ];
 
+export const CLINICAL_WORKFLOW_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'queue_view_examination_stages', label: 'عرض مراحل الفحص الإكلينيكي (1–4) في قائمة الانتظار', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_open_emr', label: 'فتح الملف الطبي تلقائياً أو يدوياً من قائمة الانتظار', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_correct_clinical_stage', label: 'تصحيح أو تخطي المراحل الطبية بمبرر موثق', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_view_stage_journey', label: 'عرض سجل رحلة المريض عبر المراحل الطبية', group: 'إدارة انتظار المرضى' },
+  { id: 'queue_manage_public_display', label: 'إدارة إعدادات شاشة عرض الانتظار العامة', group: 'إدارة انتظار المرضى' },
+  { id: 'emr_stage_measurements_manage', label: 'تسجيل وتعديل قياسات المرحلة الأولى (القياسات والفحوصات)', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_measurements_complete', label: 'إنهاء مرحلة القياسات والفحوصات والانتقال للتحضير', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_preparation_manage', label: 'إدارة مرحلة التحضير واتخاذ قرار قطرة التوسيع', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_dilation_administer', label: 'تسجيل إعطاء قطرة التوسيع ومؤقت الانتظار', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_dilation_complete', label: 'إنهاء مرحلة قطرة التوسيع أو تأكيد عدم الحاجة إليها', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_consultant_view', label: 'عرض مرحلة كشف الاستشاري والوصول لبياناتها', group: 'مراحل الكشف والفحص الإكلينيكي' },
+  { id: 'emr_stage_consultant_finalize', label: 'اعتماد كشف الاستشاري وإنهاء الزيارة', group: 'مراحل الكشف والفحص الإكلينيكي' },
+];
+
+export const DEVICE_INTEGRATION_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'devices_manage_settings', label: 'إدارة إعدادات وربط الأجهزة الطبية', group: 'ربط الأجهزة الطبية' },
+  { id: 'devices_receive_measurements', label: 'استقبال قراءات الأجهزة الطبية عبر الجسر المحلي', group: 'ربط الأجهزة الطبية' },
+  { id: 'devices_approve_pending_imports', label: 'مراجعة واعتماد أو رفض قراءات الأجهزة المعلقة', group: 'ربط الأجهزة الطبية' },
+  { id: 'devices_view_logs', label: 'عرض سجلات اتصال وأخطاء الأجهزة الطبية', group: 'ربط الأجهزة الطبية' },
+];
+
 export const MARKETING_PERMISSIONS: { id: string; label: string; group: string }[] = [
   { id: 'marketing_view_dashboard', label: 'عرض لوحة مؤشرات التسويق', group: 'إدارة التسويق والحملات التسويقية' },
   { id: 'marketing_view_campaigns', label: 'عرض الحملات التسويقية', group: 'إدارة التسويق والحملات التسويقية' },
@@ -226,6 +251,35 @@ export const HR_PERMISSIONS: { id: string; label: string; group: string }[] = [
   { id: 'hr_manage_settings', label: 'إدارة إعدادات وسياسات الموارد البشرية', group: 'الموارد البشرية (HR)' },
 ];
 
+export const INVENTORY_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'inventory_view', label: 'عرض المخزن والأرصدة', group: 'المخزن' },
+  { id: 'inventory_manage_items', label: 'إضافة وتعديل وأرشفة الأصناف', group: 'المخزن' },
+  { id: 'inventory_manage_suppliers', label: 'إدارة الموردين', group: 'المخزن' },
+  { id: 'inventory_manage_warehouses', label: 'إدارة المستودعات وربطها بالفروع', group: 'المخزن' },
+  { id: 'inventory_create_purchases', label: 'إنشاء فواتير المشتريات (مسودة)', group: 'المخزن' },
+  { id: 'inventory_receive_purchases', label: 'اعتماد استلام المشتريات وإضافة الرصيد', group: 'المخزن' },
+  { id: 'inventory_view_batches', label: 'عرض تفاصيل التشغيلات وتواريخ الصلاحية', group: 'المخزن' },
+  { id: 'inventory_issue', label: 'صرف وإرجاع المخزون', group: 'المخزن' },
+  { id: 'inventory_transfer', label: 'التحويل بين المستودعات والفروع', group: 'المخزن' },
+  { id: 'inventory_manage_expired_damaged', label: 'إدارة المخزون المنتهي والتالف والمحجور والإعدام', group: 'المخزن' },
+  { id: 'inventory_approve_movements', label: 'اعتماد وعكس حركات المخزون', group: 'المخزن' },
+  { id: 'inventory_stock_count', label: 'إجراء الجرد والتسويات المخزنية', group: 'المخزن' },
+  { id: 'inventory_view_reports', label: 'عرض وتصدير تقارير المخزن', group: 'المخزن' },
+  { id: 'inventory_view_financials', label: 'عرض الأسعار والتقييم المالي للمخزون', group: 'المخزن' },
+];
+
+export const PATIENT_OPS_PERMISSIONS: { id: string; label: string; group: string }[] = [
+  { id: 'patient_ops_view', label: 'عرض قسم عمليات المرضى', group: 'عمليات المرضى' },
+  { id: 'patient_ops_create', label: 'إنشاء عملية مريض جديدة', group: 'عمليات المرضى' },
+  { id: 'patient_ops_edit', label: 'تعديل بيانات وتواريخ العمليات', group: 'عمليات المرضى' },
+  { id: 'patient_ops_record_consumables', label: 'إضافة وحجز مستهلكات العملية (مخطط)', group: 'عمليات المرضى' },
+  { id: 'patient_ops_record_actual_consumption', label: 'تسجيل الاستهلاك الفعلي والتشغيلات بعد العملية', group: 'عمليات المرضى' },
+  { id: 'patient_ops_approve_consumption', label: 'اعتماد إتمام العملية والخصم الفعلي من المخزن', group: 'عمليات المرضى' },
+  { id: 'patient_ops_cancel', label: 'إلغاء العمليات وفك حجوزات المخزن', group: 'عمليات المرضى' },
+  { id: 'patient_ops_view_reports', label: 'عرض وتصدير تقارير عمليات المرضى', group: 'عمليات المرضى' },
+  { id: 'patient_ops_view_costs', label: 'عرض تكاليف المستهلكات وربحية العمليات', group: 'عمليات المرضى' },
+];
+
 export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string }[] = [
   { id: 'view_overview', label: 'نظرة عامة' },
   { id: 'manage_doctors', label: 'إدارة الأطباء' },
@@ -235,6 +289,8 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   ...QUEUE_PERMISSIONS,
   { id: 'manage_operations', label: 'إدارة سجل العمليات' },
   ...EMR_PERMISSIONS,
+  ...CLINICAL_WORKFLOW_PERMISSIONS,
+  ...DEVICE_INTEGRATION_PERMISSIONS,
   { id: 'manage_reminders', label: 'إدارة التذكيرات' },
   { id: 'view_reports', label: 'إحصائيات المرضى' },
   { id: 'view_intelligence', label: 'الذكاء الإداري' },
@@ -246,6 +302,8 @@ export const DASHBOARD_PERMISSIONS: { id: string; label: string; group?: string 
   ...PARTNER_PERMISSIONS,
   ...MARKETING_PERMISSIONS,
   ...HR_PERMISSIONS,
+  ...INVENTORY_PERMISSIONS,
+  ...PATIENT_OPS_PERMISSIONS,
   { id: 'manage_content', label: 'إدارة الخدمات' },
   ...OFFER_PERMISSIONS,
   ...MEDICAL_VIDEO_PERMISSIONS,
@@ -276,9 +334,17 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
     ...STAFF_BOOKING_PERMISSIONS.map(p => p.id),
     ...PATIENT_PERMISSIONS.map(p => p.id),
   ],
-  'patient-queue': QUEUE_PERMISSIONS.map(p => p.id),
+  'patient-queue': [
+    ...QUEUE_PERMISSIONS.map(p => p.id),
+    ...CLINICAL_WORKFLOW_PERMISSIONS.map(p => p.id),
+  ],
   operations: ['manage_operations'],
-  emr: EMR_PERMISSIONS.map(p => p.id),
+  'patient-operations': PATIENT_OPS_PERMISSIONS.map(p => p.id),
+  emr: [
+    ...EMR_PERMISSIONS.map(p => p.id),
+    ...CLINICAL_WORKFLOW_PERMISSIONS.map(p => p.id),
+    ...DEVICE_INTEGRATION_PERMISSIONS.map(p => p.id),
+  ],
   reminders: ['manage_reminders'],
   'patient-stats': ['view_reports'],
   reports: ['view_reports'],
@@ -296,6 +362,7 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
     ...ACCOUNTING_PERMISSIONS.map(p => p.id),
     ...PATIENT_BILLING_PAYMENT_PERMISSIONS.map(p => p.id),
   ],
+  inventory: INVENTORY_PERMISSIONS.map(p => p.id),
   'contact-logs': ['view_contact_logs'],
   partners: PARTNER_PERMISSIONS.map(p => p.id),
   marketing: MARKETING_PERMISSIONS.map(p => p.id),
@@ -314,8 +381,8 @@ export const SECTION_PERMISSIONS: Record<DashboardSection, string[]> = {
 
 // Side menu order, used to pick the first section a staff member may open.
 export const SECTION_ORDER: DashboardSection[] = [
-  'overview', 'doctors', 'bookings', 'patient-queue', 'operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
-  'payments', 'accounting', 'contact-logs', 'partners', 'marketing', 'hr', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
+  'overview', 'doctors', 'bookings', 'patient-queue', 'operations', 'patient-operations', 'emr', 'reminders', 'patient-stats', 'intelligence',
+  'payments', 'accounting', 'inventory', 'contact-logs', 'partners', 'marketing', 'hr', 'services', 'offers', 'medical-videos', 'hero-images', 'general-evaluation', 'users',
   'settings', 'backup', 'paymob-settings',
 ];
 
@@ -430,6 +497,22 @@ export function hasEmrPermission(user: PermissionUser, perm: string): boolean {
 }
 
 /**
+ * Strict permission checks for the 4-stage clinical workflow and medical device integration.
+ * Device settings & pending import approval stay admin-only unless explicitly granted.
+ */
+export function hasClinicalWorkflowPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.permissions || []).includes(perm);
+}
+
+export function hasDevicePermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.permissions || []).includes(perm);
+}
+
+/**
  * Allows looking up minimal patient demographics (name, phone, address, age) by Patient Code
  * inside the Operations Log without granting access to clinical EMR data or patient editing.
  */
@@ -512,6 +595,36 @@ export function canViewHrFinancials(user: PermissionUser): boolean {
     hasHrPermission(user, 'hr_pay_payroll') ||
     hasHrPermission(user, 'hr_export_payroll')
   );
+}
+
+/**
+ * Strict permission checks for Inventory (المخزن) and Patient Operations (عمليات المرضى).
+ * Never auto-granted by existing staff permissions.
+ */
+export function hasInventoryPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.permissions || []).includes(perm);
+}
+
+export function hasAnyInventoryPermission(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return INVENTORY_PERMISSIONS.some(p => perms.includes(p.id));
+}
+
+export function hasPatientOpsPermission(user: PermissionUser, perm: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.permissions || []).includes(perm);
+}
+
+export function hasAnyPatientOpsPermission(user: PermissionUser): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const perms = user.permissions || [];
+  return PATIENT_OPS_PERMISSIONS.some(p => perms.includes(p.id));
 }
 
 /**

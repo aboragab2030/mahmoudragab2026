@@ -14,11 +14,13 @@ import {
   EMR_PERMISSIONS,
   GENERAL_EVALUATION_PERMISSIONS,
   HR_PERMISSIONS,
+  INVENTORY_PERMISSIONS,
   MARKETING_PERMISSIONS,
   MEDICAL_VIDEO_PERMISSIONS,
   OFFER_PERMISSIONS,
   PARTNER_PERMISSIONS,
   PATIENT_BILLING_PAYMENT_PERMISSIONS,
+  PATIENT_OPS_PERMISSIONS,
   PATIENT_PERMISSIONS,
   QUEUE_PERMISSIONS,
   STAFF_BOOKING_PERMISSIONS,
@@ -753,6 +755,8 @@ export function StaffManagement({ inputClass, cardClass, currentUserId, selected
                     { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                     { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
                     { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
+                    { title: 'المخزن', list: INVENTORY_PERMISSIONS },
+                    { title: 'عمليات المرضى', list: PATIENT_OPS_PERMISSIONS },
                     { title: 'إدارة الفروع المتعددة', list: BRANCH_PERMISSIONS },
                   ].map(group => (
                     <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">
@@ -1128,6 +1132,8 @@ export function StaffManagement({ inputClass, cardClass, currentUserId, selected
                               { title: 'التقييم العام', list: GENERAL_EVALUATION_PERMISSIONS },
                               { title: 'إدارة التسويق والحملات التسويقية', list: MARKETING_PERMISSIONS },
                               { title: 'الموارد البشرية (HR)', list: HR_PERMISSIONS },
+                              { title: 'المخزن', list: INVENTORY_PERMISSIONS },
+                              { title: 'عمليات المرضى', list: PATIENT_OPS_PERMISSIONS },
                               { title: 'إدارة الفروع المتعددة', list: BRANCH_PERMISSIONS },
                             ].map(group => (
                               <div key={group.title} className="pt-2 mt-2 border-t border-[#DFEAF0]">

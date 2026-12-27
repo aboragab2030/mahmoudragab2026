@@ -167,6 +167,24 @@ export interface QueueEntryRecord {
   lastUpdatedByName?: string;
   lastUpdatedAt: string;
   notes?: string;
+  clinicalStage?: string;
+  stageStates?: ClinicalStageStatesMap;
+  dilationRequired?: boolean | null;
+  dilationDropName?: string;
+  dilationDosage?: string;
+  dilationEye?: 'OD' | 'OS' | 'OU';
+  dilationAdministeredAt?: string;
+  dilationAdministeredById?: string;
+  dilationAdministeredByName?: string;
+  dilationWaitMinutes?: number;
+  dilationReadyAt?: string;
+  dilationInstructions?: string;
+  dilationSkipReason?: string;
+  dilationDecidedByName?: string;
+  clinicRoom?: string;
+  displayToken?: string;
+  activeEncounterId?: string;
+  measurementsSummary?: QueueMeasurementsSummary;
   createdAt: string;
   updatedAt: string;
 }
@@ -207,6 +225,8 @@ export interface QueueBookingInput {
   status: string;
   instapayBookingRef?: string;
   paymobReference?: string;
+  branchId?: string;
+  locationId?: string;
 }
 
 export interface QueueDoctorStatsRow {
@@ -258,3 +278,131 @@ export const JOURNEY_STAGE_BADGES: Record<QueueJourneyStage, string> = {
   'لم يحضر': 'bg-amber-50 text-amber-800 border-amber-200',
   'تم إلغاء الزيارة': 'bg-red-50 text-red-700 border-red-200',
 };
+
+// ---------------------------------------------------------------------------
+// 4-Stage Ophthalmology Clinical Workflow (Additive Extension)
+// ---------------------------------------------------------------------------
+export const CLINICAL_STAGE_KEYS = [
+  'measurements',
+  'preparation',
+  'dilation',
+  'consultant',
+] as const;
+
+export type ClinicalStageKey = (typeof CLINICAL_STAGE_KEYS)[number];
+
+export const CLINICAL_STAGE_LABELS: Record<ClinicalStageKey, string> = {
+  measurements: 'القياسات والفحوصات',
+  preparation: 'التحضير',
+  dilation: 'قطرة التوسيع',
+  consultant: 'كشف الاستشاري',
+};
+
+export const CLINICAL_STAGE_SHORT_LABELS: Record<ClinicalStageKey, string> = {
+  measurements: 'القياسات',
+  preparation: 'التحضير',
+  dilation: 'التوسيع',
+  consultant: 'الاستشاري',
+};
+
+export const CLINICAL_STAGE_NAME_TO_KEY: Record<string, ClinicalStageKey> = {
+  'القياسات والفحوصات': 'measurements',
+  'التحضير': 'preparation',
+  'قطرة التوسيع': 'dilation',
+  'كشف الاستشاري': 'consultant',
+};
+
+export const CLINICAL_STAGE_STATUSES = [
+  'لم تبدأ',
+  'جارية',
+  'مكتملة',
+  'غير مطلوبة',
+  'متوقفة / تحتاج مراجعة',
+] as const;
+
+export type ClinicalStageStatus = (typeof CLINICAL_STAGE_STATUSES)[number];
+
+export const CLINICAL_STAGE_STATUS_BADGES: Record<ClinicalStageStatus, string> = {
+  'لم تبدأ': 'bg-slate-50 text-slate-600 border-slate-200',
+  'جارية': 'bg-sky-50 text-sky-800 border-sky-300',
+  'مكتملة': 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'غير مطلوبة': 'bg-zinc-50 text-zinc-600 border-zinc-200',
+  'متوقفة / تحتاج مراجعة': 'bg-rose-50 text-rose-700 border-rose-300',
+};
+
+export interface ClinicalStageStateItem {
+  status: ClinicalStageStatus;
+  startedAt?: string;
+  completedAt?: string;
+  actorId?: string;
+  actorName?: string;
+  reason?: string;
+  notes?: string;
+  required?: boolean;
+}
+
+export type ClinicalStageStatesMap = Partial<Record<ClinicalStageKey, ClinicalStageStateItem>>;
+
+export interface QueueMeasurementsSummary {
+  vaRecorded?: boolean;
+  autoRefRecorded?: boolean;
+  refractionRecorded?: boolean;
+  iopRecorded?: boolean;
+  lensmeterRecorded?: boolean;
+  deviceName?: string;
+  completedAt?: string;
+  notes?: string;
+}
+
+export interface DilationInfo {
+  required: boolean;
+  dropName?: string;
+  dosage?: string;
+  eye?: 'OD' | 'OS' | 'OU';
+  administeredAt?: string;
+  administeredByName?: string;
+  waitMinutes?: number;
+  readyAt?: string;
+  instructions?: string;
+  skipReason?: string;
+  decidedByName?: string;
+}
+
+export interface QueueDisplaySettingsRecord {
+  id?: string;
+  branchId?: string | null;
+  displayTitle: string;
+  showMaskedName: boolean;
+  showDoctorName: boolean;
+  showRoomLabel: boolean;
+  showStageLabel: boolean;
+  refreshSeconds: number;
+  announcementText?: string;
+  updatedAt?: string;
+}
+
+export interface PublicQueueDisplayEntry {
+  id: string;
+  queueNumber: number;
+  displayToken: string;
+  displayName?: string | null;
+  doctorName?: string | null;
+  clinicRoom?: string | null;
+  primaryStatus: QueuePrimaryStatus;
+  currentStage?: string | null;
+  isCalled: boolean;
+  calledAt?: string | null;
+  branchId?: string | null;
+  queueDate: string;
+  updatedAt: string;
+}
+
+export interface PublicQueueDisplayPayload {
+  queueDate: string;
+  branchId?: string | null;
+  branchName?: string | null;
+  settings: QueueDisplaySettingsRecord;
+  entries: PublicQueueDisplayEntry[];
+  generatedAt: string;
+}
+

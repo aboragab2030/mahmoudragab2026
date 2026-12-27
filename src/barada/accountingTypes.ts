@@ -72,6 +72,7 @@ export interface AccountingRevenue {
   sourceId?: string;
   createdByName?: string;
   branchId?: string;
+  patientOperationId?: string;
   createdAt: string;
 }
 
@@ -103,6 +104,8 @@ export interface AccountingExpense {
   reversedAt?: string;
   createdByName?: string;
   branchId?: string;
+  inventoryPurchaseId?: string;
+  expenseNature?: 'operating' | 'inventory_asset' | string;
   createdAt: string;
 }
 

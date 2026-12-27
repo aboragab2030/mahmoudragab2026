@@ -25,6 +25,7 @@ import {
 } from './clinicLocations';
 import {
   filterDoctorsByBranch,
+  formatDoctorBranchWeeklySummary,
   getDoctorBranchSlotsForDate,
   isDoctorAssignedToBranch,
   resolveDoctorBranchShiftsForDate,
@@ -838,6 +839,29 @@ export const StaffBookingModal: React.FC<StaffBookingModalProps> = ({
                             : 'مغلق في هذا اليوم'}
                       </div>
                     )}
+                    {(() => {
+                      const summary = formatDoctorBranchWeeklySummary(
+                        selectedLocation,
+                        selectedDoctor ? (selectedDoctorBranchCheck?.assignment || null) : null,
+                      );
+                      return (
+                        <div className="pt-1 border-t border-[#DFEAF0]/70 space-y-1">
+                          <div className="text-[10px] font-black text-[#172B3A]">
+                            {summary.isDoctorSpecific ? 'الأيام والمواعيد المحددة للطبيب بهذا الفرع:' : 'جدول مواعيد الفرع:'}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {summary.openDays.map((d) => (
+                              <span
+                                key={d.key}
+                                className="bg-[#F5FAFC] border border-[#DFEAF0] px-1.5 py-0.5 rounded-md text-[10px] font-bold text-[#087F8C] fv-num"
+                              >
+                                {d.dayLabel}: {d.shiftsText}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

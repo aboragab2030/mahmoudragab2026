@@ -145,6 +145,7 @@ import type {
 } from './emrTypes';
 import type { PatientRecord, StaffActor } from './patientsService';
 import { hasEmrPermission, type PermissionUser } from './permissions';
+import { EmrClinicalStageBar } from './EmrClinicalStageBar';
 import { StructuredExamField } from './StructuredExamField';
 import {
   ADDITIONAL_EXAM_STRUCTURED_OPTIONS,
@@ -208,6 +209,10 @@ interface EmrPatientFileViewProps {
     doctorName?: string;
     visitDate?: string;
     encounterType?: EncounterType;
+    branchId?: string;
+    queueEntryId?: string;
+    clinicalStage?: string;
+    autoCreateEncounter?: boolean;
   } | null;
   onBack: () => void;
   onRequestDelete?: (mrn?: string) => void;
@@ -1155,6 +1160,36 @@ export function EmrPatientFileView({
             </button>
           </div>
         )}
+
+        <div className="mt-4">
+          <EmrClinicalStageBar
+            currentUser={currentUser}
+            actor={actor}
+            patientId={patient.id}
+            medicalRecordId={bundle.record.id}
+            encounterId={currentEncounter?.id}
+            bookingId={currentEncounter?.bookingId || initialContext?.bookingId}
+            queueEntryId={initialContext?.queueEntryId}
+            vaCount={
+              currentEncounter
+                ? bundle.visualAcuity.filter((v) => v.encounterId === currentEncounter.id).length
+                : 0
+            }
+            refractionCount={
+              currentEncounter
+                ? bundle.refraction.filter((r) => r.encounterId === currentEncounter.id).length
+                : 0
+            }
+            iopCount={
+              currentEncounter
+                ? bundle.iopMeasurements.filter((i) => i.encounterId === currentEncounter.id).length
+                : 0
+            }
+            onMeasurementsChanged={() => {
+              void loadBundle(false);
+            }}
+          />
+        </div>
 
         {allergyWarnings.length > 0 && (
           <div className="mt-4 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-red-800 flex items-start gap-2.5">

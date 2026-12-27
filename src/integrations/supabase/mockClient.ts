@@ -480,6 +480,22 @@ const createInitialTables = (): Record<string, Row[]> => ({
   ],
   patient_queue_entries: [],
   patient_queue_journey_events: [],
+  queue_display_settings: [
+    {
+      id: "queue-display-default",
+      branch_id: null,
+      display_title: "شاشة انتظار المرضى",
+      show_masked_name: false,
+      show_doctor_name: true,
+      show_room_label: true,
+      show_stage_label: true,
+      refresh_seconds: 10,
+      announcement_text: null,
+      updated_by_staff_id: null,
+      updated_by_staff_name: null,
+      updated_at: new Date().toISOString(),
+    },
+  ],
   marketing_settings: [
     {
       id: 1,
@@ -1014,6 +1030,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
       queue_number: queueNum,
       call_order: queueNum,
       booking_id: bookingId,
+      branch_id: nextRow.branch_id ?? nextRow.location_id ?? null,
       booking_ref: `APT-${bookingId.replace(/-/g, "").slice(-6).toUpperCase()}`,
       patient_id: resolvedPatientId,
       patient_code: patientRow?.file_number ?? null,
@@ -1128,6 +1145,7 @@ function syncBookingUpdateToMockQueue(prevRow: Row | null, nextRow: Row) {
 
   const updatedEntry: Row = {
     ...entry,
+    branch_id: nextRow.branch_id ?? nextRow.location_id ?? entry.branch_id ?? null,
     appointment_date: newDate || entry.appointment_date,
     appointment_time: nextRow.time ?? null,
     doctor_id: nextRow.doctor_id ?? null,
@@ -3415,6 +3433,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
               queue_number: queueNum,
               call_order: queueNum,
               booking_id: bId,
+              branch_id: bookingRow.branch_id ?? bookingRow.location_id ?? null,
               booking_ref: `APT-${bId.replace(/-/g, "").slice(-6).toUpperCase()}`,
               patient_id: resolvedPatientId,
               patient_code: patientRow?.file_number ?? null,
@@ -3472,6 +3491,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           const patientRow = findMockPatientForBooking(bookingRow);
           const updated: Row = {
             ...prevEntry,
+            branch_id: bookingRow.branch_id ?? bookingRow.location_id ?? prevEntry.branch_id ?? null,
             queue_date: bDate,
             queue_number: nextNum,
             call_order: needsMoveOrReset ? nextNum : prevEntry.call_order,
@@ -6974,6 +6994,126 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             data: {
               restored: summary,
               backup_date: (payload.exported_at as string | undefined) ?? null,
+            },
+            error: null,
+          };
+        }
+        case "get_public_queue_display": {
+          const rawBranch = params._branch_id;
+          const branchId =
+            typeof rawBranch === "string" && rawBranch.trim() && rawBranch !== "all"
+              ? rawBranch.trim()
+              : null;
+          const today = mockCairoTodayStr();
+          const allSettings = Array.isArray(tables.queue_display_settings)
+            ? tables.queue_display_settings
+            : [];
+          const cfg =
+            (branchId ? allSettings.find((s) => String(s.branch_id || "") === branchId) : undefined) ||
+            allSettings.find((s) => !s.branch_id) ||
+            null;
+          const displayTitle = String(cfg?.display_title || "شاشة انتظار المرضى");
+          const showMaskedName = Boolean(cfg?.show_masked_name);
+          const showDoctorName = cfg?.show_doctor_name !== false;
+          const showRoomLabel = cfg?.show_room_label !== false;
+          const showStageLabel = cfg?.show_stage_label !== false;
+          const refreshSeconds = Math.min(Math.max(Number(cfg?.refresh_seconds || 10), 5), 120);
+          const announcementText = cfg?.announcement_text ? String(cfg.announcement_text) : null;
+
+          const branchRow = branchId
+            ? tables.clinic_locations.find((loc) => String(loc.id || "") === branchId)
+            : undefined;
+          const branchName = branchRow?.name ? String(branchRow.name) : null;
+
+          const allowedStatuses = new Set(["تم الحجز", "وصل المريض", "تم إنهاء الزيارة"]);
+          const sortRank = (status: string) =>
+            status === "وصل المريض" ? 0 : status === "تم الحجز" ? 1 : 2;
+
+          const entries = (tables.patient_queue_entries || [])
+            .filter((q) => {
+              if (String(q.queue_date || "") !== today) return false;
+              if (!allowedStatuses.has(String(q.primary_status || ""))) return false;
+              if (branchId) {
+                const entryBranch = q.branch_id ? String(q.branch_id) : "";
+                if (entryBranch) {
+                  if (entryBranch !== branchId) return false;
+                } else if (q.booking_id) {
+                  const linkedBooking = (tables.bookings || []).find(
+                    (b) => String(b.id || "") === String(q.booking_id || ""),
+                  );
+                  const bookingBranch = String(
+                    linkedBooking?.branch_id || linkedBooking?.location_id || "",
+                  );
+                  if (bookingBranch !== branchId) return false;
+                } else {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .sort((a, b) => {
+              const rankDiff = sortRank(String(a.primary_status || "")) - sortRank(String(b.primary_status || ""));
+              if (rankDiff !== 0) return rankDiff;
+              const callDiff = Number(Boolean(b.is_called)) - Number(Boolean(a.is_called));
+              if (callDiff !== 0) return callDiff;
+              return Number(a.queue_number || 0) - Number(b.queue_number || 0);
+            })
+            .slice(0, 60)
+            .map((q) => {
+              const queueNumber = Number(q.queue_number || 1);
+              const rawName = String(q.patient_name || "").trim();
+              let displayName: string | null = null;
+              if (showMaskedName && rawName) {
+                const parts = rawName.split(/\s+/).filter(Boolean);
+                displayName = parts[0] + (parts[1] ? ` ${parts[1][0]}.` : "");
+              }
+              return {
+                id: String(q.id),
+                queueNumber,
+                displayToken: q.display_token
+                  ? String(q.display_token)
+                  : `Q-${String(Math.max(queueNumber, 1)).padStart(3, "0")}`,
+                displayName,
+                doctorName: showDoctorName && q.doctor_name ? String(q.doctor_name) : null,
+                clinicRoom: showRoomLabel && q.clinic_room ? String(q.clinic_room) : null,
+                primaryStatus: String(q.primary_status || ""),
+                currentStage: showStageLabel
+                  ? String(q.clinical_stage || q.current_stage || "") || null
+                  : null,
+                isCalled: Boolean(q.is_called),
+                calledAt: q.called_at ? String(q.called_at) : null,
+                branchId: (() => {
+                  if (q.branch_id) return String(q.branch_id);
+                  if (q.booking_id) {
+                    const b = (tables.bookings || []).find(
+                      (row) => String(row.id || "") === String(q.booking_id || ""),
+                    );
+                    const bBranch = b?.branch_id || b?.location_id;
+                    if (bBranch) return String(bBranch);
+                  }
+                  return null;
+                })(),
+                queueDate: String(q.queue_date || today),
+                updatedAt: q.updated_at ? String(q.updated_at) : null,
+              };
+            });
+
+          return {
+            data: {
+              queueDate: today,
+              branchId,
+              branchName,
+              settings: {
+                displayTitle,
+                showMaskedName,
+                showDoctorName,
+                showRoomLabel,
+                showStageLabel,
+                refreshSeconds,
+                announcementText,
+              },
+              entries,
+              generatedAt: new Date().toISOString(),
             },
             error: null,
           };

@@ -2,6 +2,10 @@
 // Keeps patients unified while isolating branch-specific operational records and assignments.
 import { supabase } from '@/integrations/supabase/client';
 import {
+  WEEKDAY_KEYS,
+  WEEKDAY_LABELS_AR,
+  formatLocationWeeklySummary,
+  formatShiftsArabic,
   generateSlotsForShifts,
   getLocationShiftsForDate,
   hhmmToMinutes,
@@ -11,7 +15,7 @@ import {
   type WeekdayKey,
   type WeeklySchedule,
 } from './clinicLocations';
-import { upcomingDates, weekdayOf } from './dateUtils';
+import { addDaysStr, upcomingDates, weekdayOf } from './dateUtils';
 import { recordClinicAudit, type StaffActor } from './patientsService';
 import {
   canAccessBranch,
@@ -760,7 +764,8 @@ export function getDoctorBranchSlotsForDate(
 
 /**
  * Resolves upcoming available dates for a doctor at a specific branch.
- * Respects per-branch availableDates, per-branch weeklySchedule, and branch operating days.
+ * Adopts the branch working schedule (intersected with any per-branch doctor weeklySchedule override)
+ * unless explicit per-branch custom availableDates are configured.
  */
 export function resolveDoctorDatesForBranch(params: {
   doctorAvailableDates: string[];
@@ -769,21 +774,46 @@ export function resolveDoctorDatesForBranch(params: {
   todayStr: string;
   allowSameDay?: boolean;
   preserveDate?: string;
+  horizonDays?: number;
 }): string[] {
-  const { doctorAvailableDates, branch, assignment, todayStr, allowSameDay = false, preserveDate } = params;
+  const {
+    doctorAvailableDates,
+    branch,
+    assignment,
+    todayStr,
+    allowSameDay = false,
+    preserveDate,
+    horizonDays = 30,
+  } = params;
   if (assignment && assignment.isActive === false) {
     return preserveDate ? [preserveDate] : [];
   }
 
-  const baseDates =
-    assignment?.availableDates && assignment.availableDates.length > 0
-      ? assignment.availableDates
-      : doctorAvailableDates || [];
+  const hasExplicitBranchDates = Boolean(
+    assignment?.availableDates && assignment.availableDates.length > 0,
+  );
+
+  let baseDates: string[];
+  if (hasExplicitBranchDates) {
+    baseDates = allowSameDay && !assignment!.availableDates!.includes(todayStr)
+      ? [todayStr, ...assignment!.availableDates!]
+      : assignment!.availableDates!;
+  } else if (branch) {
+    const startOffset = allowSameDay ? 0 : 1;
+    baseDates = Array.from({ length: horizonDays }, (_, i) =>
+      addDaysStr(todayStr, startOffset + i),
+    );
+  } else {
+    const legacy = doctorAvailableDates || [];
+    baseDates = allowSameDay && !legacy.includes(todayStr)
+      ? [todayStr, ...legacy]
+      : legacy;
+  }
 
   const upcoming = upcomingDates(baseDates, todayStr, allowSameDay);
   const withPreserve =
-    allowSameDay && preserveDate && preserveDate === todayStr && !upcoming.includes(todayStr)
-      ? [todayStr, ...upcoming]
+    preserveDate && /^\d{4}-\d{2}-\d{2}$/.test(preserveDate) && !upcoming.includes(preserveDate)
+      ? [preserveDate, ...upcoming].sort()
       : upcoming;
 
   return withPreserve.filter((d) => {
@@ -794,6 +824,62 @@ export function resolveDoctorDatesForBranch(params: {
     }
     return true;
   });
+}
+
+/**
+ * Formats the weekly schedule summary strictly for a doctor at a specific branch.
+ * When the doctor has a custom weeklySchedule on the branch assignment, only days where
+ * BOTH the branch is open and the doctor is enabled (with overlapping shifts) are listed.
+ */
+export function formatDoctorBranchWeeklySummary(
+  branch: ClinicLocation | null | undefined,
+  assignment: DoctorBranchAssignment | null | undefined,
+): {
+  openDays: { key: WeekdayKey; dayLabel: string; shiftsText: string }[];
+  closedDaysLabel: string[];
+  isDoctorSpecific: boolean;
+} {
+  if (!branch) {
+    return { openDays: [], closedDaysLabel: [], isDoctorSpecific: false };
+  }
+  if (assignment && assignment.isActive === false) {
+    return {
+      openDays: [],
+      closedDaysLabel: WEEKDAY_KEYS.map((k) => WEEKDAY_LABELS_AR[k]),
+      isDoctorSpecific: true,
+    };
+  }
+  const docSchedule = assignment?.weeklySchedule;
+  if (!docSchedule || Object.keys(docSchedule).length === 0) {
+    const base = formatLocationWeeklySummary(branch);
+    return { ...base, isDoctorSpecific: false };
+  }
+
+  const openDays: { key: WeekdayKey; dayLabel: string; shiftsText: string }[] = [];
+  const closedDaysLabel: string[] = [];
+
+  for (const key of WEEKDAY_KEYS) {
+    const branchDay = branch.weeklySchedule?.[key];
+    const branchShifts =
+      branchDay?.enabled && Array.isArray(branchDay.shifts) ? branchDay.shifts : [];
+    const docDay = docSchedule[key];
+    const docShifts = docDay?.enabled && Array.isArray(docDay.shifts) ? docDay.shifts : [];
+    const overlap =
+      branchShifts.length > 0 && docShifts.length > 0
+        ? intersectShiftRanges(branchShifts, docShifts)
+        : [];
+    if (overlap.length > 0) {
+      openDays.push({
+        key,
+        dayLabel: WEEKDAY_LABELS_AR[key],
+        shiftsText: formatShiftsArabic(overlap),
+      });
+    } else {
+      closedDaysLabel.push(WEEKDAY_LABELS_AR[key]);
+    }
+  }
+
+  return { openDays, closedDaysLabel, isDoctorSpecific: true };
 }
 
 /**

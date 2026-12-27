@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   Filter,
+  FolderOpen,
   History,
   Printer,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   Save,
   Search,
   Settings,
+  Tv,
   UserCheck,
   UserPlus,
   Users,
@@ -78,7 +80,21 @@ import {
   type QueuePriorityLevel,
   type QueueSettingsRecord,
   type QueueSortMode,
+  CLINICAL_STAGE_KEYS,
+  CLINICAL_STAGE_LABELS,
+  CLINICAL_STAGE_SHORT_LABELS,
+  CLINICAL_STAGE_STATUSES,
+  CLINICAL_STAGE_STATUS_BADGES,
+  type ClinicalStageKey,
+  type ClinicalStageStatus,
 } from './patientQueueTypes';
+import {
+  resolveEntryStageStates,
+  transitionQueueClinicalStage,
+} from './clinicalStageService';
+import type { EmrDeepLinkContext } from './EmrHub';
+import { QueueClinicalTable } from './QueueClinicalTable';
+import { QueueDisplaySettingsCard } from './QueueDisplaySettingsCard';
 
 interface PatientQueueHubProps {
   currentUser: PermissionUser;
@@ -86,10 +102,12 @@ interface PatientQueueHubProps {
   currentUserName: string;
   doctors: Array<{ id: number; name: string }>;
   allBookings: QueueBookingInput[];
+  branches?: Array<{ id: string; name: string }>;
   selectedBranchId?: string;
   cardClass: string;
   inputClass: string;
   onPrintReport: (title: string, html: string) => void;
+  onOpenEmrFromQueue?: (ctx: EmrDeepLinkContext) => void;
 }
 
 type QueueHubSubTab = 'queue' | 'reports' | 'settings';
@@ -110,10 +128,12 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   currentUserName,
   doctors,
   allBookings,
+  branches = [],
   selectedBranchId = 'all',
   cardClass,
   inputClass,
   onPrintReport,
+  onOpenEmrFromQueue,
 }) => {
   const actor: StaffActor = useMemo(
     () => ({ userId: currentUserUuid || undefined, name: currentUserName || 'موظف' }),
@@ -132,6 +152,23 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
   const canViewReports = hasQueuePermission(currentUser, 'queue_view_reports');
   const canExportReports = hasQueuePermission(currentUser, 'queue_export_reports');
   const canManageSettings = hasQueuePermission(currentUser, 'queue_manage_settings');
+  const canOpenEmrFromQueue =
+    hasQueuePermission(currentUser, 'queue_open_emr') ||
+    (currentUser?.permissions || []).includes('emr_view');
+  const canViewClinicalStages =
+    hasQueuePermission(currentUser, 'queue_view_examination_stages') || canViewQueue;
+  const [queueViewMode, setQueueViewMode] = useState<'cards' | 'table'>('cards');
+  const [clinicalStageFilter, setClinicalStageFilter] = useState<string>('');
+  const [clinicalStageStatusFilter, setClinicalStageStatusFilter] = useState<string>('');
+  const branchNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of branches) map.set(b.id, b.name);
+    return map;
+  }, [branches]);
+  const publicDisplayUrl =
+    selectedBranchId && selectedBranchId !== 'all'
+      ? `/queue-display?branch=${encodeURIComponent(selectedBranchId)}`
+      : '/queue-display';
 
   const todayStr = cairoTodayStr();
   const [subTab, setSubTab] = useState<QueueHubSubTab>('queue');
@@ -255,7 +292,13 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
 
         const loadedEntries =
           withSync && cfg.autoSyncTodayBookings
-            ? await syncBookingsToQueue(currentUser, allBookings, queueDate, actor)
+            ? await syncBookingsToQueue(
+                currentUser,
+                allBookings,
+                queueDate,
+                actor,
+                selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : undefined,
+              )
             : await loadQueueEntries({ queueDate });
 
         setEntries(loadedEntries);
@@ -469,6 +512,22 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
       if (statusFilter && e.primaryStatus !== statusFilter) return false;
       if (doctorFilter && e.doctorName !== doctorFilter) return false;
 
+      if (clinicalStageFilter) {
+        const stages = resolveEntryStageStates(e);
+        const key = clinicalStageFilter as ClinicalStageKey;
+        const label = CLINICAL_STAGE_LABELS[key];
+        const isCurrent = e.clinicalStage === label || stages[key]?.status === 'جارية';
+        if (!isCurrent) return false;
+      }
+
+      if (clinicalStageStatusFilter) {
+        const stages = resolveEntryStageStates(e);
+        const hasStatus = CLINICAL_STAGE_KEYS.some(
+          (k) => stages[k]?.status === (clinicalStageStatusFilter as ClinicalStageStatus),
+        );
+        if (!hasStatus) return false;
+      }
+
       if (timePeriodFilter !== 'all') {
         const mins = parseFlexibleTimeToMinutes(e.appointmentTime || '');
         if (mins === null) return false;
@@ -492,6 +551,8 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     filterChip,
     statusFilter,
     doctorFilter,
+    clinicalStageFilter,
+    clinicalStageStatusFilter,
     timePeriodFilter,
     searchQuery,
     settings.delayThresholdMinutes,
@@ -573,6 +634,10 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
         currentUser,
         {
           queueDate: selectedBooking?.date || queueDate,
+          branchId:
+            selectedBooking?.branchId ||
+            selectedBooking?.locationId ||
+            (selectedBranchId && selectedBranchId !== 'all' ? selectedBranchId : undefined),
           booking: selectedBooking,
           patient: lookupResult || undefined,
           doctorName: selectedBooking?.doctorName || manualDoctorName || doctors[0]?.name || 'العيادة العامة',
@@ -600,16 +665,61 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
     }
   };
 
+  const openEmrContextForEntry = (entry: QueueEntryRecord) => {
+    if (!onOpenEmrFromQueue) return;
+    const ctx: EmrDeepLinkContext = {
+      patientId: entry.patientId,
+      patientPhone: entry.patientPhone,
+      patientName: entry.patientName,
+      bookingId: entry.bookingId,
+      doctorName: entry.doctorName,
+      visitDate: entry.appointmentDate || entry.queueDate,
+      encounterType: 'consultation',
+      branchId: entry.branchId || (selectedBranchId !== 'all' ? selectedBranchId : undefined),
+      queueEntryId: entry.id,
+      clinicalStage: entry.clinicalStage || CLINICAL_STAGE_LABELS.measurements,
+      autoCreateEncounter: true,
+    };
+    onOpenEmrFromQueue(ctx);
+  };
+
   const handleMarkArrived = async (entry: QueueEntryRecord) => {
     setBusyId(entry.id);
+    let updatedEntry = entry;
     try {
-      await updateQueuePrimaryStatus(currentUser, entry, 'وصل المريض', actor);
+      updatedEntry = await updateQueuePrimaryStatus(currentUser, entry, 'وصل المريض', actor);
       toast.success(`تم تسجيل وصول المريض: ${entry.patientName}`);
+      try {
+        updatedEntry = await transitionQueueClinicalStage({
+          user: currentUser,
+          entry: updatedEntry,
+          stageKey: 'measurements',
+          status: 'جارية',
+          actor,
+          notes: 'بدأ مسار القياسات والفحوصات تلقائياً عند تسجيل الوصول',
+        });
+      } catch {
+        // Safe fallback if user lacks stage-transition perm or migration 0057 isn't applied yet
+      }
       await fetchQueueData(false, false, true);
     } catch (err: any) {
       toast.error(err?.message || 'تعذر تسجيل وصول المريض');
-    } finally {
       setBusyId(null);
+      return;
+    }
+
+    setBusyId(null);
+    if (canOpenEmrFromQueue && onOpenEmrFromQueue) {
+      try {
+        openEmrContextForEntry(updatedEntry);
+      } catch {
+        toast.error('تم تأكيد وصول المريض لكن تعذر فتح الملف الطبي تلقائياً', {
+          action: {
+            label: 'إعادة المحاولة',
+            onClick: () => openEmrContextForEntry(updatedEntry),
+          },
+        });
+      }
     }
   };
 
@@ -864,6 +974,14 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                 <UserPlus size={15} /> بحث بكود مريض / اختيار موعد
               </button>
             )}
+            <a
+              href={publicDisplayUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 bg-[#172B3A] hover:bg-[#0D2130] text-white rounded-xl text-xs font-black flex items-center gap-2 transition-colors"
+            >
+              <Tv size={15} /> شاشة الانتظار العامة
+            </a>
             <button
               type="button"
               onClick={() => void fetchQueueData(true, true)}
@@ -1041,11 +1159,50 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
 
           {/* Queue Entries List */}
           <div className={`${cardClass} p-0 overflow-hidden`}>
-            <div className="px-6 py-4 border-b border-[#DFEAF0] flex items-center justify-between bg-[#F5FAFC]">
-              <h3 className="text-sm font-black text-[#172B3A] flex items-center gap-2">
-                <Filter size={16} className="text-[#087F8C]" />
-                سجلات الانتظار ({filteredEntries.length})
-              </h3>
+            <div className="px-6 py-4 border-b border-[#DFEAF0] flex flex-wrap items-center justify-between gap-2 bg-[#F5FAFC]">
+              <div className="flex items-center gap-3 flex-wrap">
+                <h3 className="text-sm font-black text-[#172B3A] flex items-center gap-2">
+                  <Filter size={16} className="text-[#087F8C]" />
+                  سجلات الانتظار ({filteredEntries.length})
+                </h3>
+                {canViewClinicalStages && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <select
+                      aria-label="تصفية بالمرحلة الطبية"
+                      value={clinicalStageFilter}
+                      onChange={(e) => setClinicalStageFilter(e.target.value)}
+                      className="bg-white border border-[#DFEAF0] rounded-lg px-2 py-1 text-[11px] font-bold text-[#172B3A]"
+                    >
+                      <option value="">كل المراحل الطبية</option>
+                      {CLINICAL_STAGE_KEYS.map((k) => (
+                        <option key={k} value={k}>
+                          {CLINICAL_STAGE_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="تصفية بحالة المرحلة"
+                      value={clinicalStageStatusFilter}
+                      onChange={(e) => setClinicalStageStatusFilter(e.target.value)}
+                      className="bg-white border border-[#DFEAF0] rounded-lg px-2 py-1 text-[11px] font-bold text-[#172B3A]"
+                    >
+                      <option value="">كل حالات المراحل</option>
+                      {CLINICAL_STAGE_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setQueueViewMode((m) => (m === 'cards' ? 'table' : 'cards'))}
+                      className="px-2.5 py-1 rounded-lg bg-[#087F8C]/10 text-[#087F8C] text-[11px] font-black cursor-pointer"
+                    >
+                      {queueViewMode === 'cards' ? 'جدول المراحل (16 عمود)' : 'عرض البطاقات'}
+                    </button>
+                  </div>
+                )}
+              </div>
               <span className="text-[11px] font-bold text-[#718394] fv-num">
                 حد التنبيه للتأخير: {settings.delayThresholdMinutes} دقيقة
               </span>
@@ -1060,6 +1217,19 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                   يمكنك استخدام زر "بحث بكود مريض / اختيار موعد" لإدراج مريض أو تسجيل وصوله مباشرة.
                 </p>
               </div>
+            ) : queueViewMode === 'table' && canViewClinicalStages ? (
+              <QueueClinicalTable
+                entries={filteredEntries}
+                journeyEvents={journeyEvents}
+                branchNameById={branchNameById}
+                nowTick={nowTick}
+                canMarkArrived={canMarkArrived}
+                canOpenEmr={canOpenEmrFromQueue && Boolean(onOpenEmrFromQueue)}
+                busyId={busyId}
+                onMarkArrived={(e) => void handleMarkArrived(e)}
+                onOpenEmr={openEmrContextForEntry}
+                onViewHistory={(e) => void handleOpenJourneyModal(e)}
+              />
             ) : (
               <div className="divide-y divide-[#DFEAF0]">
                 {filteredEntries.map((entry) => {
@@ -1212,7 +1382,24 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
 
                         {/* Actions */}
                         <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#DFEAF0]/70">
-                          {/* Mark Arrived */}
+                          {/* 4-Stage Compact Clinical Status Strip */}
+                          {canViewClinicalStages && entry.primaryStatus !== 'تم الحجز' && (
+                            <div className="flex flex-wrap items-center gap-1.5 w-full pb-1">
+                              {CLINICAL_STAGE_KEYS.map((key, idx) => {
+                                const st = resolveEntryStageStates(entry)[key];
+                                return (
+                                  <span
+                                    key={key}
+                                    className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${CLINICAL_STAGE_STATUS_BADGES[st.status]}`}
+                                  >
+                                    {idx + 1}. {CLINICAL_STAGE_SHORT_LABELS[key]}: {st.status}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Mark Arrived (auto-opens EMR) */}
                           {canMarkArrived && entry.primaryStatus === 'تم الحجز' && (
                             <button
                               type="button"
@@ -1221,6 +1408,17 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
                               className="px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
                             >
                               <UserCheck size={14} /> وصل المريض
+                            </button>
+                          )}
+
+                          {/* Manual Open EMR button */}
+                          {canOpenEmrFromQueue && onOpenEmrFromQueue && (
+                            <button
+                              type="button"
+                              onClick={() => openEmrContextForEntry(entry)}
+                              className="px-3 py-2 bg-[#087F8C]/10 hover:bg-[#087F8C]/20 text-[#087F8C] rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <FolderOpen size={14} /> فتح الملف الطبي
                             </button>
                           )}
 
@@ -1625,6 +1823,7 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
 
       {/* TAB 3: SETTINGS */}
       {subTab === 'settings' && canManageSettings && (
+        <>
         <div className={cardClass}>
           <h3 className="text-lg font-black text-[#172B3A] mb-5 flex items-center gap-2">
             <Settings size={20} className="text-[#087F8C]" /> إعدادات نظام انتظار المرضى
@@ -1733,6 +1932,14 @@ export const PatientQueueHub: React.FC<PatientQueueHubProps> = ({
             </button>
           </div>
         </div>
+        <QueueDisplaySettingsCard
+          currentUser={currentUser}
+          actor={actor}
+          selectedBranchId={selectedBranchId}
+          cardClass={cardClass}
+          inputClass={inputClass}
+        />
+      </>
       )}
 
       {/* MODAL: Patient Code Lookup & Existing Appointment Selection */}

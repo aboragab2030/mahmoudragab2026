@@ -140,7 +140,7 @@ export const mapPatientRow = (r: Record<string, unknown>): PatientRecord => ({
 export async function recordClinicAudit(entry: {
   actorUserId?: string;
   actorName: string;
-  module: 'bookings' | 'patients' | 'accounting' | 'permissions' | 'system';
+  module: 'bookings' | 'patients' | 'accounting' | 'permissions' | 'system' | 'inventory' | 'patient_operations';
   action: string;
   entityType: string;
   entityId?: string;
