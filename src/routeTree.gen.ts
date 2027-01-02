@@ -10,7 +10,9 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as QueueDisplayRouteImport } from './routes/queue-display'
 import { Route as ApiPublicBackupExportRouteImport } from './routes/api/public/backup-export'
+import { Route as ApiPublicDeviceIngestRouteImport } from './routes/api/public/device-ingest'
 import { Route as ApiPublicPaymentWebhookRouteImport } from './routes/api/public/payment-webhook'
 import { Route as ApiPublicPaymobWebhookRouteImport } from './routes/api/public/paymob-webhook'
 
@@ -19,9 +21,19 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const QueueDisplayRoute = QueueDisplayRouteImport.update({
+  id: '/queue-display',
+  path: '/queue-display',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicBackupExportRoute = ApiPublicBackupExportRouteImport.update({
   id: '/api/public/backup-export',
   path: '/api/public/backup-export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicDeviceIngestRoute = ApiPublicDeviceIngestRouteImport.update({
+  id: '/api/public/device-ingest',
+  path: '/api/public/device-ingest',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicPaymentWebhookRoute = ApiPublicPaymentWebhookRouteImport.update({
@@ -37,20 +49,26 @@ const ApiPublicPaymobWebhookRoute = ApiPublicPaymobWebhookRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/queue-display': typeof QueueDisplayRoute
   '/api/public/backup-export': typeof ApiPublicBackupExportRoute
+  '/api/public/device-ingest': typeof ApiPublicDeviceIngestRoute
   '/api/public/payment-webhook': typeof ApiPublicPaymentWebhookRoute
   '/api/public/paymob-webhook': typeof ApiPublicPaymobWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/queue-display': typeof QueueDisplayRoute
   '/api/public/backup-export': typeof ApiPublicBackupExportRoute
+  '/api/public/device-ingest': typeof ApiPublicDeviceIngestRoute
   '/api/public/payment-webhook': typeof ApiPublicPaymentWebhookRoute
   '/api/public/paymob-webhook': typeof ApiPublicPaymobWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/queue-display': typeof QueueDisplayRoute
   '/api/public/backup-export': typeof ApiPublicBackupExportRoute
+  '/api/public/device-ingest': typeof ApiPublicDeviceIngestRoute
   '/api/public/payment-webhook': typeof ApiPublicPaymentWebhookRoute
   '/api/public/paymob-webhook': typeof ApiPublicPaymobWebhookRoute
 }
@@ -58,26 +76,34 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/queue-display'
     | '/api/public/backup-export'
+    | '/api/public/device-ingest'
     | '/api/public/payment-webhook'
     | '/api/public/paymob-webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/queue-display'
     | '/api/public/backup-export'
+    | '/api/public/device-ingest'
     | '/api/public/payment-webhook'
     | '/api/public/paymob-webhook'
   id:
     | '__root__'
     | '/'
+    | '/queue-display'
     | '/api/public/backup-export'
+    | '/api/public/device-ingest'
     | '/api/public/payment-webhook'
     | '/api/public/paymob-webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  QueueDisplayRoute: typeof QueueDisplayRoute
   ApiPublicBackupExportRoute: typeof ApiPublicBackupExportRoute
+  ApiPublicDeviceIngestRoute: typeof ApiPublicDeviceIngestRoute
   ApiPublicPaymentWebhookRoute: typeof ApiPublicPaymentWebhookRoute
   ApiPublicPaymobWebhookRoute: typeof ApiPublicPaymobWebhookRoute
 }
@@ -91,11 +117,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/queue-display': {
+      id: '/queue-display'
+      path: '/queue-display'
+      fullPath: '/queue-display'
+      preLoaderRoute: typeof QueueDisplayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/backup-export': {
       id: '/api/public/backup-export'
       path: '/api/public/backup-export'
       fullPath: '/api/public/backup-export'
       preLoaderRoute: typeof ApiPublicBackupExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/device-ingest': {
+      id: '/api/public/device-ingest'
+      path: '/api/public/device-ingest'
+      fullPath: '/api/public/device-ingest'
+      preLoaderRoute: typeof ApiPublicDeviceIngestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/payment-webhook': {
@@ -117,7 +157,9 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  QueueDisplayRoute: QueueDisplayRoute,
   ApiPublicBackupExportRoute: ApiPublicBackupExportRoute,
+  ApiPublicDeviceIngestRoute: ApiPublicDeviceIngestRoute,
   ApiPublicPaymentWebhookRoute: ApiPublicPaymentWebhookRoute,
   ApiPublicPaymobWebhookRoute: ApiPublicPaymobWebhookRoute,
 }
